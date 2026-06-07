@@ -1,0 +1,87 @@
+import "dotenv/config";
+
+import { LoopForgeError } from "../utils/errors.js";
+import type { LlmProviderId } from "../llm/provider.js";
+
+/**
+ * v0.1 阶段支持的默认 provider。
+ *
+ * 这里使用 OpenAI-compatible 协议作为默认值，而不是写死某个具体模型服务。
+ * 这样 CLI 和 main loop 只理解 LoopForge 的统一配置，不关心底层模型服务是谁。
+ */
+const DEFAULT_PROVIDER: LlmProviderId = "openai-compatible";
+
+/**
+ * v0.1 不给模型名和 base URL 设具体默认值。
+ *
+ * 原因是 LoopForge 当前采用 provider-neutral 配置设计：项目不应该在核心配置层
+ * 假设用户一定使用某个具体服务。用户需要在 `.env` 中显式声明实际模型和地址。
+ */
+const REQUIRED_ENV_MESSAGE =
+  "Missing LoopForge LLM configuration. Please set LOOPFORGE_API_KEY, LOOPFORGE_MODEL, and LOOPFORGE_BASE_URL.";
+
+/**
+ * LoopForge v0.1 运行时需要的 LLM 配置。
+ *
+ * 这些字段都使用 `LOOPFORGE_*` 前缀，避免把 harness 的配置接口绑定到具体模型服务。
+ * provider adapter 可以在内部把这些值映射到 SDK 需要的参数。
+ */
+export type LoopForgeEnv = {
+  provider: LlmProviderId;
+  apiKey: string;
+  model: string;
+  baseUrl: string;
+};
+
+/**
+ * 从环境变量读取 LoopForge 配置。
+ *
+ * 这里是配置读取的唯一入口。CLI、main loop、session log 等模块不应该直接访问
+ * `process.env.LOOPFORGE_API_KEY`，否则会让配置细节泄漏到 harness 核心逻辑中。
+ */
+export function loadEnv(): LoopForgeEnv {
+  const provider = readProvider(process.env.LOOPFORGE_PROVIDER);
+  const apiKey = readRequiredEnv("LOOPFORGE_API_KEY");
+  const model = readRequiredEnv("LOOPFORGE_MODEL");
+  const baseUrl = readRequiredEnv("LOOPFORGE_BASE_URL");
+
+  return {
+    provider,
+    apiKey,
+    model,
+    baseUrl,
+  };
+}
+
+/**
+ * 读取 provider 类型。
+ *
+ * v0.1 只支持 OpenAI-compatible provider，因此如果用户配置了其他值，要尽早给出
+ * 明确错误，而不是等到 provider 初始化阶段才失败。
+ */
+function readProvider(value: string | undefined): LlmProviderId {
+  const provider = value?.trim() || DEFAULT_PROVIDER;
+
+  if (provider === "openai-compatible" || provider === "custom") {
+    return provider;
+  }
+
+  throw new LoopForgeError(
+    `Unsupported LOOPFORGE_PROVIDER: ${provider}. Supported values: openai-compatible, custom.`,
+  );
+}
+
+/**
+ * 读取必填环境变量，并统一处理缺失值。
+ *
+ * 这里会 trim 字符串，避免 `.env` 中出现空白字符时被误认为有效配置。
+ */
+function readRequiredEnv(name: string): string {
+  const value = process.env[name]?.trim();
+
+  if (!value) {
+    throw new LoopForgeError(`${REQUIRED_ENV_MESSAGE} Missing: ${name}.`);
+  }
+
+  return value;
+}

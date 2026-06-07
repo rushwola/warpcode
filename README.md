@@ -78,15 +78,34 @@ LoopForge 不会使用任何 agent / harness 框架。模型 SDK 只负责发送
 npm install
 npm run dev
 npm test
+npm test -- --run
 npm run typecheck
 ```
 
 命令说明：
 
 - `npm install`：安装项目依赖。
-- `npm run dev`：运行最小 CLI 入口。
-- `npm test`：运行测试。
+- `npm run dev`：启动当前 CLI 入口。v0.1 阶段会进入交互式聊天模式。
+- `npm test`：以 watch 模式运行测试。
+- `npm test -- --run`：单次运行全部测试，适合提交前验证。
 - `npm run typecheck`：执行 TypeScript 类型检查。
+
+## 本地配置
+
+v0.1 使用 OpenAI-compatible provider adapter 连接模型服务。请复制 [.env.example](.env.example) 为 `.env`，并填写实际配置：
+
+```env
+LOOPFORGE_PROVIDER=openai-compatible
+LOOPFORGE_API_KEY=<api-key>
+LOOPFORGE_MODEL=<model-name>
+LOOPFORGE_BASE_URL=<openai-compatible-base-url>
+```
+
+配置原则：
+
+- LoopForge 对外只暴露 `LOOPFORGE_*` 配置名。
+- 具体模型服务的 API key、base URL、模型名都由 provider adapter 消化。
+- `.env` 不应提交到仓库。
 
 ## 产品形态
 

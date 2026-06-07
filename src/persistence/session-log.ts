@@ -1,0 +1,126 @@
+import { mkdir, open } from "node:fs/promises";
+import path from "node:path";
+
+import type { FileHandle } from "node:fs/promises";
+
+import type { LlmMessage } from "../llm/provider.js";
+
+/**
+ * session log 中的一行事件。
+ *
+ * 注意：SessionLogEvent 不是 LlmMessage。session_start / session_end 这类生命周期事件
+ * 不会进入 LLM 上下文；只有 type 为 message 的事件才携带一条可进入上下文的 LlmMessage。
+ */
+export type SessionLogEvent =
+  | {
+      type: "session_start";
+      id: string;
+      createdAt: string;
+    }
+  | {
+      type: "message";
+      message: LlmMessage;
+    }
+  | {
+      type: "session_end";
+      id: string;
+      endedAt: string;
+    };
+
+/**
+ * 一个打开中的 session log。
+ *
+ * v0.1 只负责写入 JSONL，不负责 replay / resume。后续 v0.7 可以基于这个文件格式
+ * 实现会话恢复和回放。
+ */
+export type SessionLog = {
+  id: string;
+  filePath: string;
+  write(event: SessionLogEvent): Promise<void>;
+  close(): Promise<void>;
+};
+
+/**
+ * 默认 session 日志目录。
+ *
+ * 放在项目工作区的 `.loopforge/sessions/` 下，便于后续做项目级 session 管理。
+ */
+const DEFAULT_SESSION_DIR = path.join(".loopforge", "sessions");
+
+/**
+ * 创建一个新的 JSONL session log。
+ *
+ * 每次启动 CLI 都会生成一个新的 session id 和对应文件。创建完成后立即写入
+ * session_start 事件，让日志从第一行就能标识这次会话。
+ */
+export async function createSessionLog(options: {
+  cwd?: string;
+  now?: () => Date;
+} = {}): Promise<SessionLog> {
+  const cwd = options.cwd ?? process.cwd();
+  const now = options.now ?? (() => new Date());
+  const id = createSessionId(now());
+  const sessionsDir = path.join(cwd, DEFAULT_SESSION_DIR);
+
+  await mkdir(sessionsDir, { recursive: true });
+
+  const filePath = path.join(sessionsDir, `${id}.jsonl`);
+  const file = await open(filePath, "a");
+  const log = createSessionLogWriter({ id, filePath, file });
+
+  await log.write({
+    type: "session_start",
+    id,
+    createdAt: now().toISOString(),
+  });
+
+  return log;
+}
+
+/**
+ * 创建 session log 写入器。
+ *
+ * 单独抽出这个函数，是为了让文件句柄生命周期集中管理。后续如果要把日志写入数据库
+ * 或者增加 flush / rotation，也可以从这里替换实现。
+ */
+function createSessionLogWriter(input: {
+  id: string;
+  filePath: string;
+  file: FileHandle;
+}): SessionLog {
+  return {
+    id: input.id,
+    filePath: input.filePath,
+
+    async write(event: SessionLogEvent): Promise<void> {
+      await writeJsonLine(input.file, event);
+    },
+
+    async close(): Promise<void> {
+      await input.file.close();
+    },
+  };
+}
+
+/**
+ * 把一个事件写成 JSONL 的一行。
+ *
+ * JSONL 的优势是 append-friendly：每个事件都是独立 JSON，程序崩溃时也更容易恢复
+ * 已经写入的部分。v0.1 只写，不读。
+ */
+async function writeJsonLine(file: FileHandle, event: SessionLogEvent): Promise<void> {
+  await file.write(`${JSON.stringify(event)}\n`);
+}
+
+/**
+ * 生成简单的 session id。
+ *
+ * id 中包含时间戳，方便人眼按文件名大致判断创建时间；后缀随机值用于避免同一毫秒
+ * 启动多个 session 时文件名冲突。
+ */
+function createSessionId(now: Date): string {
+  const timestamp = now.toISOString().replace(/[:.]/g, "-");
+  const random = Math.random().toString(36).slice(2, 8);
+
+  return `session-${timestamp}-${random}`;
+}
