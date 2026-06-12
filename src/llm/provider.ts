@@ -9,7 +9,7 @@
 /**
  * 当前配置选择的 provider adapter 类型。
  *
- * v0.1 只实现 OpenAI-compatible adapter。保留 `custom` 是为了给后续本地模型、
+ * v0.2 仍然只实现 OpenAI-compatible adapter。保留 `custom` 是为了给后续本地模型、
  * 私有模型服务或其他自定义 adapter 留扩展空间，同时避免 main loop 绑定具体服务。
  */
 export type LlmProviderId = "openai-compatible" | "custom";
@@ -17,16 +17,39 @@ export type LlmProviderId = "openai-compatible" | "custom";
 /**
  * LoopForge 内部对话记录中允许出现的角色。
  *
- * v0.1 只做纯文本聊天，所以这里只保留最小角色集合。tool call / tool result
- * 相关角色或内容块会在后续阶段引入。
+ * 注意：即使后续增加 tool call / tool result，它们也先作为 content block 存在，
+ * 不在 v0.2 额外引入 provider-specific 的角色类型。
  */
 export type LlmRole = "system" | "user" | "assistant";
 
 /**
- * LLM message 内部的纯文本内容块。
+ * v0.2 使用的最小 JSON Schema 类型。
  *
- * 虽然 v0.1 只支持文本，但 content 仍然设计为 block 结构。这样后续加入
- * tool call、tool result、file、image 等内容类型时，不需要重写整个 message 模型。
+ * 这里不引入 Zod，而是手写最小 schema，是为了直接学习 LLM tool calling 协议中
+ * “工具输入 schema 如何暴露给模型”这个底层机制。后续工具数量变多后，可以再考虑
+ * 引入 Zod 或其他 schema 库。
+ */
+export type JsonSchema = {
+  type: "object";
+  properties: Record<string, unknown>;
+  required?: string[];
+  additionalProperties?: boolean;
+};
+
+/**
+ * 暴露给 LLM 的工具描述。
+ *
+ * 它只包含模型需要知道的信息：工具名、工具说明和输入 schema。
+ * 它不是可执行工具定义，不包含 run 函数、权限、并发等 harness 内部字段。
+ */
+export type LlmToolDefinition = {
+  name: string;
+  description: string;
+  inputSchema: JsonSchema;
+};
+
+/**
+ * LLM message 内部的纯文本内容块。
  */
 export type LlmTextContent = {
   type: "text";
@@ -34,12 +57,42 @@ export type LlmTextContent = {
 };
 
 /**
- * v0.1 当前支持的所有 message content block。
+ * assistant message 内部的工具调用内容块。
  *
- * 这个类型现在故意保持很窄，只包含文本块。后续阶段加入工具调用、工具结果、
- * 图片或文件时，它会自然演进成 union 类型。
+ * 它表示“模型请求调用某个工具”，不是工具已经执行完成。
+ * input 保持 unknown，因为模型生成的参数在 ToolExecutor 校验之前都不可信。
  */
-export type LlmMessageContent = LlmTextContent[];
+export type LlmToolCallContent = {
+  type: "tool_call";
+  id: string;
+  name: string;
+  input: unknown;
+};
+
+/**
+ * user message 内部的工具结果内容块。
+ *
+ * 它表示 harness 已经执行某个工具，并把结果回灌给模型。toolCallId 用于把
+ * 结果和此前的 tool_call 关联起来。
+ */
+export type LlmToolResultContent = {
+  type: "tool_result";
+  toolCallId: string;
+  content: string;
+  isError?: boolean;
+};
+
+/**
+ * LoopForge 内部支持的所有 message content block。
+ *
+ * v0.2 在文本块基础上加入 tool_call / tool_result，这是手写 tool loop 的基础。
+ */
+export type LlmContentBlock =
+  | LlmTextContent
+  | LlmToolCallContent
+  | LlmToolResultContent;
+
+export type LlmMessageContent = LlmContentBlock[];
 
 /**
  * LoopForge 自己的、与 provider 无关的 message 类型。
@@ -55,27 +108,26 @@ export type LlmMessage = {
 /**
  * LLM provider adapter 向 main loop 发出的流式事件。
  *
- * `streamChat` 返回事件流，而不是直接返回单个完整 message，这样 CLI 可以实时渲染
- * 模型输出。与此同时，adapter 仍然负责累积最终 assistant 回复，并在模型调用完成后
- * 通过 `message_done` 事件交出完整的 assistant message。
- *
- * 这样 main loop 只需要处理统一事件：看到 `text_delta` 就显示，看到 `message_done`
- * 就写入历史，而不需要知道某个 SDK 的 stream chunk 长什么样。
+ * `tool_call_done` 是 content-block-level event，表示 provider adapter 已经把模型
+ * 生成的一次工具调用请求拼装完成，main loop 可以把它交给 ToolExecutor 执行。
+ * 它不表示工具执行完成；工具执行完成会通过 tool_result content block 回灌给模型。
  */
 export type LlmStreamEvent =
   | { type: "text_delta"; text: string }
+  | { type: "tool_call_done"; toolCall: LlmToolCallContent }
   | { type: "message_done"; message: LlmMessage }
   | { type: "error"; error: Error };
 
 /**
  * 与 provider 无关的聊天请求。
  *
- * main loop 从当前维护的 `LlmMessage[]` 状态构造这个请求。选中的 provider adapter
- * 再决定如何把它映射到外部模型 API。
+ * main loop 从当前维护的 `LlmMessage[]` 状态构造这个请求。tools 是给模型看的工具
+ * schema 描述，由 ToolRegistry 从内部 ToolDefinition 投影而来。
  */
 export type LlmChatRequest = {
   model: string;
   messages: LlmMessage[];
+  tools?: LlmToolDefinition[];
 };
 
 /**
@@ -92,13 +144,24 @@ export interface LlmProvider {
 /**
  * 从 LoopForge message 中提取所有文本块，并拼接为一个字符串。
  *
- * v0.1 的 message 只包含文本块，但把这个转换集中在 helper 里，可以避免 CLI、
- * logging、provider 等模块到处散落对 content block 结构的假设。后续加入更多 block
- * 类型时，只需要集中调整这里或新增更明确的转换函数。
+ * 这个 helper 只关心文本块，会忽略 tool_call / tool_result。provider adapter 在转换
+ * 不同 content block 时，需要分别处理各自语义，而不是把所有 block 都当作文本。
  */
 export function getMessageText(message: LlmMessage): string {
   return message.content
     .filter((block): block is LlmTextContent => block.type === "text")
     .map((block) => block.text)
     .join("");
+}
+
+/**
+ * 从 message 中提取所有工具调用块。
+ *
+ * main loop 和测试可以通过这个 helper 获取 assistant message 中的工具调用，避免
+ * 在多个地方重复手写 content block 过滤逻辑。
+ */
+export function getToolCalls(message: LlmMessage): LlmToolCallContent[] {
+  return message.content.filter(
+    (block): block is LlmToolCallContent => block.type === "tool_call",
+  );
 }

@@ -16,6 +16,13 @@ LoopForge 的迭代遵循以下原则：
 6. **先 JSONL / 文件存储，再数据库**
 7. **先支持一个模型 provider，再考虑多 provider**
 8. **每个版本都要能被真实使用和验证**
+9. **借鉴成熟 harness 的设计思想，但不复制其复杂度**
+
+## 架构参考
+
+LoopForge 的核心数据结构设计应遵循 [LoopForge 数据模型设计原则](architecture/data-modeling.md)。
+
+该文档用于指导 LLM message、stream event、tool、permission、workspace、session log、context、UI event 等核心数据结构的分层设计。
 
 ## v0.0 项目初始化：确立项目边界
 
@@ -104,12 +111,18 @@ LoopForge 可以流式输出回答，并把本次对话保存到本地日志。
 
 ### 要做
 
-- Tool 定义结构
-- Tool registry
-- Tool executor
-- 手写 agent loop
-- 解析 `tool_use`
-- 构造 `tool_result`
+- 定义 `ToolDefinition`，描述工具名称、说明、输入 schema 和执行函数
+- 定义 `ToolResult`，让工具结果保持结构化，而不是直接等于字符串
+- 定义 `ToolContext`，为工具执行预留 workspace、session、日志等上下文入口
+- 定义 `ToolRegistry`，负责注册和查找工具
+- 定义 `ToolExecutor`，负责执行工具并统一处理成功 / 失败结果
+- 定义最小 `Workspace` 抽象，绑定当前工作目录作为 workspace root
+- 实现 path safety，确保 `read_file` 只能读取 workspace root 内的文件
+- 扩展 `LlmMessage` content block，加入 tool call / tool result 表达能力
+- 扩展 `LlmStreamEvent`，加入工具调用完成事件
+- 手写最小 agent loop
+- 解析模型返回的工具调用
+- 构造工具结果并回灌给模型
 - 支持多轮工具调用
 - 支持最大循环次数
 - 实现第一个工具：`read_file`
@@ -128,6 +141,13 @@ LoopForge 可以流式输出回答，并把本次对话保存到本地日志。
 - manual agent loop
 - stop reason
 - tool result 回灌
+- 工具作为 harness 操作外部世界的边界
+- 为什么 `ToolResult` 不应该只是 string
+- 为什么要为只读、并发、安全、权限等工具元信息预留位置
+- provider adapter 如何隔离不同模型服务的 tool calling 格式差异
+- 为什么文件工具必须通过 workspace layer，而不能直接访问 fs
+- path traversal / workspace boundary 的基本安全模型
+- 为什么 session log 事件和 UI 展示事件不是同一层
 - 为什么 SDK tool runner 不适合第一阶段学习
 
 ### 验收标准
@@ -582,6 +602,8 @@ LoopForge 能启动多个只读 subagent 分别搜索，然后主 agent 汇总�
 - status line
 - approve / reject 操作
 - keyboard shortcuts
+- 定义 `UiEvent` / `CliEvent`，将运行时事件转换为用户可见的展示事件
+- 区分 `SessionLogEvent` 和 UI event：前者用于持久化 / replay，后者用于实时展示 / 交互
 
 ### 学习重点
 

@@ -1,12 +1,20 @@
 import OpenAI from "openai";
-import type { ChatCompletionMessageParam } from "openai/resources/chat/completions";
+import type {
+  ChatCompletionMessageParam,
+  ChatCompletionMessageToolCall,
+  ChatCompletionTool,
+} from "openai/resources/chat/completions";
 
 import {
   getMessageText,
+  getToolCalls,
   type LlmChatRequest,
   type LlmMessage,
   type LlmProvider,
   type LlmStreamEvent,
+  type LlmToolCallContent,
+  type LlmToolDefinition,
+  type LlmToolResultContent,
 } from "./provider.js";
 
 /**
@@ -18,6 +26,19 @@ import {
 export type OpenAICompatibleProviderOptions = {
   apiKey: string;
   baseUrl: string;
+};
+
+/**
+ * streaming 过程中暂存的工具调用片段。
+ *
+ * OpenAI-compatible streaming 里，tool call 的 id、name、arguments 可能分散在多个
+ * chunk 中到达。adapter 需要先按 index 累积，等流结束后再转换为 LoopForge 内部的
+ * LlmToolCallContent。
+ */
+type PendingToolCall = {
+  id?: string;
+  name?: string;
+  argumentsText: string;
 };
 
 /**
@@ -46,39 +67,126 @@ export class OpenAICompatibleProvider implements LlmProvider {
    * 发起一次流式聊天请求。
    *
    * 返回值是 LoopForge 内部的 `LlmStreamEvent` 事件流，而不是 OpenAI SDK 的原始
-   * stream chunk。adapter 会完成两件事：
+   * stream chunk。adapter 会完成三件事：
    *
    * 1. 把 OpenAI-compatible 的文本 delta 转换成 `text_delta` 事件，供 CLI 实时显示。
-   * 2. 在本地累积完整 assistant 文本，并在结束时发出 `message_done` 事件。
+   * 2. 累积 streaming tool call 片段，结束后转换为 `tool_call_done` 事件。
+   * 3. 在本地累积完整 assistant message，并在结束时发出 `message_done` 事件。
    *
-   * 这样 main loop 不需要知道 `choices[0].delta.content` 这类 provider-specific 结构。
+   * 这样 main loop 不需要知道 `choices[0].delta.content` 或 `delta.tool_calls` 这类
+   * provider-specific 结构。
    */
   async *streamChat(request: LlmChatRequest): AsyncIterable<LlmStreamEvent> {
+    /**
+     * 累积本轮 assistant 的文本输出。
+     *
+     * streaming 时文本会以 delta 形式一小段一小段返回。adapter 一方面把每段 delta
+     * 立即 yield 给 CLI 做实时显示，另一方面在本地累积完整文本，最后放进
+     * message_done.message，作为后续 LLM 上下文的 source of truth。
+     */
     let assistantText = "";
 
+    /**
+     * 暂存 streaming 中尚未拼装完成的工具调用。
+     *
+     * OpenAI-compatible 协议中，同一条 assistant message 里可能同时生成多个 tool call。
+     * streaming chunk 会用 index 标识它属于第几个 tool call，所以这里用 Map<index, ...>
+     * 按 index 累积 id、name 和 arguments 片段。
+     */
+    const pendingToolCalls = new Map<number, PendingToolCall>();
+
     try {
+      /**
+       * 将 LoopForge 内部请求转换成 OpenAI-compatible 请求。
+       *
+       * 注意：messages 和 tools 的转换都发生在 adapter 内部。main loop 只知道
+       * LlmMessage / LlmToolDefinition，不知道 OpenAI SDK 需要什么字段名。
+       */
       const stream = await this.client.chat.completions.create({
         model: request.model,
-        messages: request.messages.map(toOpenAIMessage),
+        messages: toOpenAIMessages(request.messages),
+        tools: request.tools?.map(toOpenAITool),
         stream: true,
       });
 
+      /**
+       * 消费底层 SDK 的 streaming chunk。
+       *
+       * 这里是 provider-specific 边界：`choices[0].delta.content`、`delta.tool_calls`
+       * 都是 OpenAI-compatible 协议细节，只能在 adapter 内部出现。
+       */
       for await (const chunk of stream) {
-        const textDelta = chunk.choices[0]?.delta?.content;
+        const delta = chunk.choices[0]?.delta;
+        const textDelta = delta?.content;
 
-        if (!textDelta) {
-          continue;
+        if (textDelta) {
+          /**
+           * 文本 delta 有两个去向：
+           *
+           * 1. 立即 yield 给 CLI，让用户实时看到模型输出。
+           * 2. 累积到 assistantText，最后形成完整 assistant message。
+           */
+          assistantText += textDelta;
+          yield { type: "text_delta", text: textDelta };
         }
 
-        assistantText += textDelta;
-        yield { type: "text_delta", text: textDelta };
+        /**
+         * 累积工具调用 delta。
+         *
+         * 工具调用参数通常是 JSON 字符串，但在 streaming 中可能被拆成多段。例如：
+         * `{ "path"`、`: "README.md"`、` }`。adapter 需要先把这些片段拼起来，
+         * 不能让 main loop 处理这种 SDK 细节。
+         */
+        for (const toolCallDelta of delta?.tool_calls ?? []) {
+          const index = toolCallDelta.index;
+          const current = pendingToolCalls.get(index) ?? { argumentsText: "" };
+
+          /**
+           * 同一个 tool call 的 id / name 可能不会在每个 chunk 都出现。
+           * 因此这里采用“有新值就更新，没有就保留旧值”的累积策略。
+           */
+          current.id = toolCallDelta.id ?? current.id;
+          current.name = toolCallDelta.function?.name ?? current.name;
+          current.argumentsText += toolCallDelta.function?.arguments ?? "";
+
+          pendingToolCalls.set(index, current);
+        }
       }
 
+      /**
+       * stream 结束后，所有 tool call 片段都已经收齐。
+       *
+       * 这里按 index 排序，保证多个工具调用的顺序与模型生成顺序一致，然后转换成
+       * LoopForge 内部的 LlmToolCallContent。
+       */
+      const toolCalls = [...pendingToolCalls.entries()]
+        .sort(([left], [right]) => left - right)
+        .map(([, pending], index) => toLlmToolCall(pending, index));
+
+      /**
+       * 先发出 block-level 的 tool_call_done 事件。
+       *
+       * 这个事件用于运行时调度和 CLI 展示，含义是“模型的工具调用请求已经生成完成”，
+       * 不表示工具已经执行完成。
+       */
+      for (const toolCall of toolCalls) {
+        yield { type: "tool_call_done", toolCall };
+      }
+
+      /**
+       * 最后发出 message-level 的 message_done 事件。
+       *
+       * 完整 assistant message 必须包含本轮生成的文本和工具调用 block。main loop 会把
+       * 这条完整 message 写入 LlmMessage[]，作为下一轮模型请求的上下文。
+       */
       yield {
         type: "message_done",
         message: {
           role: "assistant",
-          content: [{ type: "text", text: assistantText }],
+          content: [
+            ...(assistantText ? [{ type: "text" as const, text: assistantText }] : []),
+            ...toolCalls,
+          ],
         },
       };
     } catch (error) {
@@ -95,22 +203,119 @@ export class OpenAICompatibleProvider implements LlmProvider {
 }
 
 /**
- * 把 LoopForge 内部 message 转换为 OpenAI-compatible message。
+ * 把 LoopForge 内部 messages 转换为 OpenAI-compatible messages。
  *
- * v0.1 只支持 text content block，所以这里会把所有文本块拼接成 OpenAI-compatible
- * API 需要的字符串 content。未来加入 tool call / file / image 时，应在 adapter 内部
- * 扩展转换逻辑，而不是改变 main loop 的输入结构。
+ * 一条内部 LlmMessage 可能包含多个 content block，其中 tool_result 在 OpenAI-compatible
+ * 协议里需要转换成独立的 role=tool 消息。因此这里返回扁平数组，而不是一条输入对应
+ * 一条输出。
  */
-function toOpenAIMessage(message: LlmMessage): ChatCompletionMessageParam {
-  const content = getMessageText(message);
+function toOpenAIMessages(messages: LlmMessage[]): ChatCompletionMessageParam[] {
+  return messages.flatMap(toOpenAIMessageParts);
+}
 
-  switch (message.role) {
-    case "system":
-      return { role: "system", content };
-    case "user":
-      return { role: "user", content };
-    case "assistant":
-      return { role: "assistant", content };
+/**
+ * 把单条 LoopForge message 转换为一组 OpenAI-compatible message。
+ *
+ * v0.2 支持三类内容：text、tool_call、tool_result。provider adapter 负责在这里消化
+ * 外部协议差异，main loop 只维护统一的 LlmMessage。
+ */
+function toOpenAIMessageParts(message: LlmMessage): ChatCompletionMessageParam[] {
+  const text = getMessageText(message);
+
+  if (message.role === "system") {
+    return text ? [{ role: "system", content: text }] : [];
+  }
+
+  if (message.role === "assistant") {
+    const toolCalls = getToolCalls(message).map(toOpenAIToolCall);
+
+    return [
+      {
+        role: "assistant",
+        content: text || null,
+        ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+      },
+    ];
+  }
+
+  const toolResults = message.content.filter(
+    (block): block is LlmToolResultContent => block.type === "tool_result",
+  );
+  const outputMessages: ChatCompletionMessageParam[] = [];
+
+  if (text) {
+    outputMessages.push({ role: "user", content: text });
+  }
+
+  for (const toolResult of toolResults) {
+    outputMessages.push({
+      role: "tool",
+      tool_call_id: toolResult.toolCallId,
+      content: toolResult.content,
+    });
+  }
+
+  return outputMessages;
+}
+
+/**
+ * 把 LoopForge 内部工具 schema 转换为 OpenAI-compatible function tool。
+ */
+function toOpenAITool(tool: LlmToolDefinition): ChatCompletionTool {
+  return {
+    type: "function",
+    function: {
+      name: tool.name,
+      description: tool.description,
+      parameters: tool.inputSchema,
+    },
+  };
+}
+
+/**
+ * 把内部工具调用 block 转换为 OpenAI-compatible assistant tool_call。
+ */
+function toOpenAIToolCall(toolCall: LlmToolCallContent): ChatCompletionMessageToolCall {
+  return {
+    id: toolCall.id,
+    type: "function",
+    function: {
+      name: toolCall.name,
+      arguments: JSON.stringify(toolCall.input ?? {}),
+    },
+  };
+}
+
+/**
+ * 把 streaming 中累积的工具调用片段转换为 LoopForge 内部工具调用 block。
+ *
+ * arguments 是模型生成的 JSON 字符串，不能假设一定合法。解析失败时保留原始字符串，
+ * 后续 ToolExecutor 会根据 inputSchema 返回结构化错误结果。
+ */
+function toLlmToolCall(pending: PendingToolCall, index: number): LlmToolCallContent {
+  return {
+    type: "tool_call",
+    id: pending.id ?? `tool_call_${index}`,
+    name: pending.name ?? "unknown_tool",
+    input: parseToolArguments(pending.argumentsText),
+  };
+}
+
+/**
+ * 尝试解析工具参数 JSON。
+ *
+ * 如果模型生成了非法 JSON，这里不让 adapter 抛错中断整个 stream，而是把原始字符串
+ * 作为 unknown input 继续传下去，由 ToolExecutor 统一转换成工具错误结果。
+ */
+function parseToolArguments(argumentsText: string): unknown {
+  if (!argumentsText.trim()) {
+    return {};
+  }
+
+  try {
+    return JSON.parse(argumentsText) as unknown;
+  } catch {
+    return argumentsText;
   }
 }
 

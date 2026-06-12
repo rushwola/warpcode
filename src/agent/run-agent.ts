@@ -1,0 +1,377 @@
+import {
+  getToolCalls,
+  type LlmMessage,
+  type LlmProvider,
+  type LlmStreamEvent,
+  type LlmToolCallContent,
+  type LlmToolResultContent,
+} from "../llm/provider.js";
+import type { ToolContext } from "../tools/types.js";
+import { ToolExecutor } from "../tools/executor.js";
+import { ToolRegistry } from "../tools/registry.js";
+import { LoopForgeError } from "../utils/errors.js";
+
+/**
+ * v0.2 agent loop 的默认最大模型调用轮数。
+ *
+ * 这里的 turn 指“一次模型请求 + 对该请求返回事件的完整消费”。
+ * 正常 read_file 闭环通常只需要两轮：
+ *
+ * 1. 第一轮：模型看到用户问题，决定调用 read_file。
+ * 2. 第二轮：模型看到 tool_result，基于文件内容回答用户。
+ *
+ * 默认 5 轮是一个安全边界：它允许模型在路径写错等小问题上做少量修正，
+ * 但又能避免模型反复调用同一个工具导致无限循环。v0.2 还没有 timeout、
+ * token budget、runtime reminder 等更高级的 loop guard，因此必须保留硬限制。
+ */
+const DEFAULT_MAX_TURNS = 5;
+
+/**
+ * agent loop 停止原因常量。
+ *
+ * 这里不用到处散落 "done" / "max_turns" / "error" 字符串，是为了避免运行状态
+ * 相关的 magic string。相比 TypeScript enum，`as const` 对象更接近 JSON 字符串协议，
+ * 也更适合后续写入 session log 或 CLI 展示。
+ */
+export const AgentStopReasons = {
+  Done: "done",
+  MaxTurns: "max_turns",
+  Error: "error",
+} as const;
+
+/**
+ * agent loop 停止原因。
+ *
+ * - done：模型没有继续请求工具，本次任务自然结束。
+ * - max_turns：达到最大轮数，为了防止无限循环而停止。
+ * - error：provider 返回错误事件，当前 run 无法继续。
+ */
+export type AgentStopReason =
+  (typeof AgentStopReasons)[keyof typeof AgentStopReasons];
+
+/**
+ * agent loop 对外暴露的运行时事件回调。
+ *
+ * 注意：v0.2 为了保持 manual tool loop 实现简单，callback 暂时直接复用 LLM 层的
+ * LlmToolCallContent / LlmToolResultContent，让 CLI 能看到工具调用过程。
+ * 这不是长期 UI event 设计，而是当前阶段的最小展示入口。
+ *
+ * 后续引入 UiEvent / CliEvent 后，应在 agent runtime 层把这些内部事件转换成
+ * UI 专用事件，避免 UI 直接依赖 LLM message content block，也避免 UI 展示事件和
+ * SessionLogEvent 混用。
+ */
+export type RunAgentCallbacks = {
+  /** 模型文本增量，用于终端实时输出。 */
+  onTextDelta?: (text: string) => void | Promise<void>;
+
+  /** provider adapter 已经拼装完成的工具调用请求，用于显示工具即将执行。 */
+  onToolCall?: (toolCall: LlmToolCallContent) => void | Promise<void>;
+
+  /** ToolExecutor 执行后的工具结果，用于显示工具成功或失败。 */
+  onToolResult?: (toolResult: LlmToolResultContent) => void | Promise<void>;
+};
+
+/**
+ * runAgent 的输入依赖。
+ *
+ * 这里显式传入所有依赖，而不是在 runAgent 内部自行创建：
+ *
+ * - provider：模型调用抽象。
+ * - tools：工具注册表，用于导出 LLM 可见的工具 schema。
+ * - toolExecutor：工具执行入口。
+ * - toolContext：工具运行时上下文，例如 workspace。
+ *
+ * 这种依赖注入方式可以保持 main loop 极简，也让测试可以注入 mock provider / mock tool。
+ */
+export type RunAgentInput = {
+  provider: LlmProvider;
+  model: string;
+  messages: LlmMessage[];
+  tools: ToolRegistry;
+  toolExecutor: ToolExecutor;
+  toolContext: ToolContext;
+  maxTurns?: number;
+  callbacks?: RunAgentCallbacks;
+};
+
+/**
+ * runAgent 执行完成后的结果。
+ *
+ * messages 是本次 agent run 后的最新对话上下文，调用方需要保存它，
+ * 用于下一轮用户输入、session replay、context trimming 等后续能力。
+ */
+export type RunAgentResult = {
+  messages: LlmMessage[];
+  stopReason: AgentStopReason;
+  turnCount: number;
+};
+
+/**
+ * LoopForge 的 v0.2 agent main loop。
+ *
+ * 这是当前阶段最核心的 harness 逻辑：
+ *
+ * 1. 将当前 messages 和 tools 发给 LLM。
+ * 2. 消费 provider 返回的 LlmStreamEvent。
+ * 3. 如果模型只返回文本，则结束本次 run。
+ * 4. 如果模型请求工具，则交给 ToolExecutor 执行。
+ * 5. 把工具结果作为 tool_result message 追加回 messages。
+ * 6. 再次请求 LLM，让模型基于工具结果继续推理。
+ *
+ * 这个函数不直接依赖 OpenAI SDK，不直接读文件，也不直接知道 read_file 怎么实现。
+ * 它只协调 LoopForge 内部抽象：LlmProvider、LlmMessage、LlmStreamEvent、ToolExecutor。
+ */
+export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
+  const maxTurns = normalizeMaxTurns(input.maxTurns);
+
+  /**
+   * 复制一份 messages，避免直接修改调用方传入的数组。
+   *
+   * 这样 runAgent 的副作用更清晰：它通过返回 RunAgentResult.messages 告诉调用方
+   * “最新上下文是什么”，而不是悄悄 mutate 外部数组。
+   */
+  const messages = [...input.messages];
+
+  for (let turnIndex = 0; turnIndex < maxTurns; turnIndex++) {
+    /**
+     * 执行一轮模型调用。
+     *
+     * 这里把当前最新的 messages 显式传给 runOneModelTurn，而不是让它读取外部状态。
+     * 这样单轮模型调用是一个清晰的“输入 messages → 输出 assistant/tool calls”的过程，
+     * 更容易测试，也更符合 main loop 依赖内部数据结构的原则。
+     */
+    const turn = await runOneModelTurn({ ...input, messages });
+
+    /**
+     * 如果 provider 在本轮返回 error 事件，说明这次模型调用没有产生可靠的
+     * assistant message 或 tool call。此时不继续执行工具，也不伪造消息，直接把
+     * 当前 messages 原样返回给调用方，并标记 stopReason = "error"。
+     */
+    if (turn.stopReason === AgentStopReasons.Error) {
+      return {
+        messages,
+        stopReason: AgentStopReasons.Error,
+        turnCount: turnIndex + 1,
+      };
+    }
+
+    /**
+     * message_done 里的完整 assistant message 是 LLM 对话上下文的 source of truth。
+     * 即使本轮中已经通过 tool_call_done 事件看到了工具调用，也仍然要把完整
+     * assistant message 写入 messages，保证下一轮请求的上下文完整。
+     */
+    if (turn.assistantMessage) {
+      messages.push(turn.assistantMessage);
+    }
+
+    /**
+     * 没有工具调用，说明模型已经直接回答完用户，本次 agent run 自然结束。
+     */
+    if (turn.toolCalls.length === 0) {
+      return {
+        messages,
+        stopReason: AgentStopReasons.Done,
+        turnCount: turnIndex + 1,
+      };
+    }
+
+    /**
+     * 有工具调用时，交给 ToolExecutor 统一执行。
+     *
+     * runAgent 不自己查工具、不自己读文件、不自己包装错误结果；这些职责属于工具层。
+     */
+    const toolResults = await executeToolCalls({
+      toolCalls: turn.toolCalls,
+      toolExecutor: input.toolExecutor,
+      toolContext: input.toolContext,
+      callbacks: input.callbacks,
+    });
+
+    /**
+     * OpenAI-compatible 协议中，tool result 需要作为后续 user/tool 侧消息回灌给模型。
+     * 在 LoopForge 内部，我们统一表达为一条 role=user、content=tool_result[] 的 LlmMessage。
+     * provider adapter 再负责把它转换为外部模型服务需要的具体 message 格式。
+     */
+    messages.push({
+      role: "user",
+      content: toolResults,
+    });
+  }
+
+  return {
+    messages,
+    stopReason: AgentStopReasons.MaxTurns,
+    turnCount: maxTurns,
+  };
+}
+
+/**
+ * 单轮模型调用的内部结果。
+ *
+ * 一轮模型调用可能产生：
+ *
+ * - assistantMessage：完整 assistant message，用于写入对话上下文。
+ * - toolCalls：模型在该 message 中请求的工具调用。
+ * - stopReason=error：provider 发生错误，本轮不能继续。
+ */
+type ModelTurnResult = {
+  assistantMessage?: LlmMessage;
+  toolCalls: LlmToolCallContent[];
+  stopReason?: typeof AgentStopReasons.Error;
+};
+
+/**
+ * 执行一轮模型调用，并收集本轮产生的完整 assistant message 和 tool calls。
+ *
+ * provider adapter 已经负责把 SDK stream chunk 转成 LlmStreamEvent，因此这里不解析任何
+ * provider-specific 数据结构。这里处理的是 LoopForge 自己的事件协议。
+ */
+async function runOneModelTurn(
+  input: RunAgentInput & { messages: LlmMessage[] },
+): Promise<ModelTurnResult> {
+  /**
+   * 本轮模型调用最终完成的 assistant message。
+   *
+   * provider 会在流式输出结束时通过 message_done 事件交出完整消息。这里先用变量暂存，
+   * 等整个 stream 消费完后再返回给外层 runAgent，由外层统一决定是否写入 messages。
+   */
+  let assistantMessage: LlmMessage | undefined;
+
+  /**
+   * 本轮模型调用过程中产生的工具调用请求。
+   *
+   * tool_call_done 是 block-level 事件，可能在 message_done 之前出现。这里先收集起来，
+   * 让本轮 stream 完成后统一交给外层执行工具。
+   */
+  const toolCallsFromEvents: LlmToolCallContent[] = [];
+
+  /**
+   * 发起 provider-neutral 的模型请求。
+   *
+   * input.tools 是内部 ToolRegistry；这里调用 toLlmToolDefinitions()，只把模型需要看的
+   * name / description / inputSchema 暴露给 provider。工具的 run 函数、只读/并发等
+   * harness 内部字段不会传给模型。
+   */
+  for await (const event of input.provider.streamChat({
+    model: input.model,
+    messages: input.messages,
+    tools: input.tools.toLlmToolDefinitions(),
+  })) {
+    /**
+     * 统一事件分发。
+     *
+     * handleStreamEvent 只处理 LoopForge 内部的 LlmStreamEvent，不关心底层 SDK chunk。
+     * 它会把 text_delta 发给 CLI，把 tool_call_done 收集起来，把 message_done 写入
+     * assistantMessage 暂存变量。
+     */
+    await handleStreamEvent(event, {
+      callbacks: input.callbacks,
+      toolCalls: toolCallsFromEvents,
+      setAssistantMessage(message) {
+        assistantMessage = message;
+      },
+    });
+
+    /**
+     * provider 已经把底层 SDK 异常转换成 error 事件。
+     * main loop 只需要看到统一 error 事件并停止本次 run。
+     */
+    if (event.type === "error") {
+      return { toolCalls: [], stopReason: AgentStopReasons.Error };
+    }
+  }
+
+  /**
+   * 正常情况下 provider 会同时发出：
+   *
+   * - tool_call_done：block-level 事件，便于运行时调度和 UI 展示。
+   * - message_done：message-level 事件，携带完整 assistant message。
+   *
+   * 这里保留 fallback：如果某个 provider 只在 message_done 里放 tool_call，
+   * 也可以从完整 message 中提取 tool_call，避免 main loop 对 provider 行为过度敏感。
+   */
+  const toolCalls = toolCallsFromEvents.length > 0
+    ? toolCallsFromEvents
+    : assistantMessage
+      ? getToolCalls(assistantMessage)
+      : [];
+
+  return { assistantMessage, toolCalls };
+}
+
+/**
+ * 处理单个 LLM stream event。
+ *
+ * 这个函数只做事件分发：
+ *
+ * - text_delta：交给 UI callback 实时显示。
+ * - tool_call_done：收集工具调用，并通知 UI。
+ * - message_done：保存完整 assistant message。
+ * - error：不在这里处理，外层 runOneModelTurn 根据事件类型决定停止。
+ */
+async function handleStreamEvent(
+  event: LlmStreamEvent,
+  context: {
+    callbacks?: RunAgentCallbacks;
+    toolCalls: LlmToolCallContent[];
+    setAssistantMessage(message: LlmMessage): void;
+  },
+): Promise<void> {
+  switch (event.type) {
+    case "text_delta":
+      await context.callbacks?.onTextDelta?.(event.text);
+      break;
+
+    case "tool_call_done":
+      context.toolCalls.push(event.toolCall);
+      await context.callbacks?.onToolCall?.(event.toolCall);
+      break;
+
+    case "message_done":
+      context.setAssistantMessage(event.message);
+      break;
+
+    case "error":
+      break;
+  }
+}
+
+/**
+ * 顺序执行本轮所有工具调用，并返回可回灌给模型的 tool_result blocks。
+ *
+ * v0.2 暂不实现只读工具并发执行。即使 read_file 是只读且并发安全，当前阶段也先
+ * 串行执行，保持 tool loop 易理解。后续工具编排阶段再根据 isReadOnly /
+ * isConcurrencySafe 做并发分组。
+ */
+async function executeToolCalls(input: {
+  toolCalls: LlmToolCallContent[];
+  toolExecutor: ToolExecutor;
+  toolContext: ToolContext;
+  callbacks?: RunAgentCallbacks;
+}): Promise<LlmToolResultContent[]> {
+  const results: LlmToolResultContent[] = [];
+
+  for (const toolCall of input.toolCalls) {
+    const result = await input.toolExecutor.execute(toolCall, input.toolContext);
+    results.push(result);
+    await input.callbacks?.onToolResult?.(result);
+  }
+
+  return results;
+}
+
+/**
+ * 校验并归一化 maxTurns。
+ *
+ * v0.2 不支持 maxTurns = 0 表示无限制。无限 agent loop 需要 interrupt、timeout、
+ * token budget、runtime reminder 等多层保护；当前阶段只保留正整数硬限制。
+ */
+function normalizeMaxTurns(maxTurns: number | undefined): number {
+  const value = maxTurns ?? DEFAULT_MAX_TURNS;
+
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new LoopForgeError("maxTurns must be a positive integer.");
+  }
+
+  return value;
+}

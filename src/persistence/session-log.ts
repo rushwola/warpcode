@@ -3,13 +3,20 @@ import path from "node:path";
 
 import type { FileHandle } from "node:fs/promises";
 
-import type { LlmMessage } from "../llm/provider.js";
+import type {
+  LlmMessage,
+  LlmToolCallContent,
+  LlmToolResultContent,
+} from "../llm/provider.js";
 
 /**
  * session log 中的一行事件。
  *
  * 注意：SessionLogEvent 不是 LlmMessage。session_start / session_end 这类生命周期事件
  * 不会进入 LLM 上下文；只有 type 为 message 的事件才携带一条可进入上下文的 LlmMessage。
+ *
+ * v0.2 新增 tool_call / tool_result 事件，用于记录工具执行过程。这些事件用于
+ * persistence / replay / debug，不应该直接当作 LLM message 发送给模型。
  */
 export type SessionLogEvent =
   | {
@@ -22,6 +29,14 @@ export type SessionLogEvent =
       message: LlmMessage;
     }
   | {
+      type: "tool_call";
+      toolCall: LlmToolCallContent;
+    }
+  | {
+      type: "tool_result";
+      toolResult: LlmToolResultContent;
+    }
+  | {
       type: "session_end";
       id: string;
       endedAt: string;
@@ -30,7 +45,7 @@ export type SessionLogEvent =
 /**
  * 一个打开中的 session log。
  *
- * v0.1 只负责写入 JSONL，不负责 replay / resume。后续 v0.7 可以基于这个文件格式
+ * v0.2 仍然只负责写入 JSONL，不负责 replay / resume。后续 v0.7 可以基于这个文件格式
  * 实现会话恢复和回放。
  */
 export type SessionLog = {
@@ -106,7 +121,7 @@ function createSessionLogWriter(input: {
  * 把一个事件写成 JSONL 的一行。
  *
  * JSONL 的优势是 append-friendly：每个事件都是独立 JSON，程序崩溃时也更容易恢复
- * 已经写入的部分。v0.1 只写，不读。
+ * 已经写入的部分。v0.2 只写，不读。
  */
 async function writeJsonLine(file: FileHandle, event: SessionLogEvent): Promise<void> {
   await file.write(`${JSON.stringify(event)}\n`);

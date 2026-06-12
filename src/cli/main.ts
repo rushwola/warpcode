@@ -1,14 +1,17 @@
 import { loadEnv } from "../config/env.js";
 import { OpenAICompatibleProvider } from "../llm/openai-compatible.js";
 import { createSessionLog } from "../persistence/session-log.js";
+import { createWorkspace } from "../workspace/workspace.js";
+import { ToolExecutor } from "../tools/executor.js";
+import { readFileTool } from "../tools/read-file.js";
+import { ToolRegistry } from "../tools/registry.js";
 import { runRepl } from "./repl.js";
 
 /**
  * CLI 启动入口。
  *
- * v0.1 的 main 只负责组合依赖：读取配置、创建 provider、创建 session log，
- * 然后把这些抽象传给 REPL。它不直接调用模型 SDK，也不直接读取 provider-specific
- * 配置，从而保持 main loop 和具体模型服务解耦。
+ * main 只负责组合依赖：读取配置、创建 provider、创建 workspace、注册工具、创建
+ * session log，然后把这些抽象传给 REPL。它不直接调用模型 SDK，也不直接执行工具。
  */
 async function main(): Promise<void> {
   const env = loadEnv();
@@ -17,11 +20,20 @@ async function main(): Promise<void> {
     baseUrl: env.baseUrl,
   });
   const sessionLog = await createSessionLog();
+  const workspace = createWorkspace();
+  const tools = new ToolRegistry();
+
+  tools.register(readFileTool);
+
+  const toolExecutor = new ToolExecutor(tools);
 
   await runRepl({
     provider,
     model: env.model,
     sessionLog,
+    tools,
+    toolExecutor,
+    toolContext: { workspace },
   });
 }
 
