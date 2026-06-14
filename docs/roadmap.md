@@ -215,6 +215,40 @@ read_file("README.md")
 
 LoopForge 能通过 `glob` / `grep` / `read_file` 自己探索项目并总结。
 
+## v0.3.1 Provider Creation Cleanup：收敛模型创建入口
+
+### 目标
+
+在不引入多 provider 复杂度的前提下，把 CLI 中直接创建具体模型 adapter 的逻辑收敛到 LLM 层，让 provider 配置真正生效，并为后续多 provider 支持预留清晰扩展点。
+
+### 要做
+
+- 新增轻量 `createLlmProvider` 工厂函数
+- 让 `src/cli/main.ts` 不再直接 `new OpenAICompatibleProvider`
+- `createLlmProvider` 根据 `LOOPFORGE_PROVIDER` 创建 provider
+- 当前仍只支持 `openai-compatible`
+- 对暂未实现的 provider 给出明确错误
+- 保持 `LlmProvider`、agent loop、tool system 不变
+
+### 暂不做
+
+- 不新增第二个模型 provider
+- 不引入 provider registry
+- 不引入 dynamic import
+- 不拆分复杂 provider-specific config
+- 不引入额外模型 SDK
+
+### 学习重点
+
+- 为什么 CLI 入口不应该直接依赖具体模型 adapter
+- 工厂函数和完整多 provider 架构的边界
+- 如何让配置层读取到的 provider 字段真正参与依赖组装
+- 如何避免在单 provider 阶段过度设计
+
+### 验收标准
+
+`src/cli/main.ts` 只调用统一 provider 创建函数；替换 provider 创建方式不需要修改 REPL、agent loop、tool system 或 workspace。
+
 ## v0.4 File Edit Agent：最小代码修改能力
 
 ### 目标
@@ -674,7 +708,28 @@ LoopForge 不再只是流式打印，而是有基本终端布局。
 
 这是第一个真正意义上的主版本。
 
-## v1.1 MCP 支持
+## v1.1 Provider Factory：多模型服务支持
+
+目标：在核心本地 coding agent 能力稳定后，正式支持多个模型服务，并验证 `LlmProvider` 抽象是否能隔离不同 provider 的认证、消息格式、streaming 和 tool calling 差异。
+
+能力：
+
+- provider factory / provider registry
+- provider-specific config
+- 第二个真实 provider adapter
+- provider capability 描述
+- 大型 provider SDK 的按需加载
+- provider 初始化错误提示
+- 多 provider 创建逻辑测试
+
+学习重点：
+
+- 工厂函数、注册表和简单 switch 的适用边界
+- 不同模型服务认证方式和 tool calling 协议差异
+- common config 与 provider-specific config 如何分层
+- 如何保证新增 provider 不影响 agent loop、tool system、workspace 和 session log
+
+## v1.2 MCP 支持
 
 目标：支持标准外部工具生态。
 
@@ -692,7 +747,7 @@ LoopForge 不再只是流式打印，而是有基本终端布局。
 - 外部工具安全
 - tool schema 动态加载
 
-## v1.2 Plugin System
+## v1.3 Plugin System
 
 目标：让社区可以扩展 LoopForge。
 
@@ -704,7 +759,7 @@ LoopForge 不再只是流式打印，而是有基本终端布局。
 - custom hook
 - plugin manifest
 
-## v1.3 Project Index
+## v1.4 Project Index
 
 目标：提升大项目理解能力。
 
@@ -716,7 +771,7 @@ LoopForge 不再只是流式打印，而是有基本终端布局。
 - incremental update
 - search ranking
 
-## v1.4 IDE Integration
+## v1.5 IDE Integration
 
 目标：进入编辑器工作流。
 
@@ -728,7 +783,7 @@ LoopForge 不再只是流式打印，而是有基本终端布局。
 - diagnostics context
 - terminal bridge
 
-## v1.5 Advanced Agent Orchestration
+## v1.6 Advanced Agent Orchestration
 
 目标：支持更复杂的 agent 协作。
 
@@ -762,7 +817,9 @@ LoopForge 不再只是流式打印，而是有基本终端布局。
 14. hooks
 15. subagent
 16. TUI
-17. MCP
+17. provider creation cleanup
+18. multi-provider factory
+19. MCP
 ```
 
 不要跳过第 2 步。**Manual Tool Loop 是这个项目最重要的学习节点。**

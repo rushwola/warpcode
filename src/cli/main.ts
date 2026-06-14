@@ -1,5 +1,5 @@
 import { loadEnv } from "../config/env.js";
-import { OpenAICompatibleProvider } from "../llm/openai-compatible.js";
+import { createLlmProvider } from "../llm/factory.js";
 import { createSessionLog } from "../persistence/session-log.js";
 import { createWorkspace } from "../workspace/workspace.js";
 import { ToolExecutor } from "../tools/executor.js";
@@ -18,7 +18,8 @@ import { runRepl } from "./repl.js";
  */
 async function main(): Promise<void> {
   const env = loadEnv();
-  const provider = new OpenAICompatibleProvider({
+  const provider = createLlmProvider({
+    provider: env.provider,
     apiKey: env.apiKey,
     baseUrl: env.baseUrl,
   });
