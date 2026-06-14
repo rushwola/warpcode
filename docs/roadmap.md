@@ -24,6 +24,10 @@ LoopForge 的核心数据结构设计应遵循 [LoopForge 数据模型设计原�
 
 该文档用于指导 LLM message、stream event、tool、permission、workspace、session log、context、UI event 等核心数据结构的分层设计。
 
+LoopForge 的入口交互层设计应遵循 [入口交互层设计原则](architecture/entry-interaction-layer.md)。
+
+该文档用于指导 CLI、TUI、Web、SDK、IDE、飞书、微信等入口如何通过 `InteractionPort` / `UiEvent` 与 harness runtime 解耦。
+
 ## v0.0 项目初始化：确立项目边界
 
 ### 目标
@@ -121,6 +125,7 @@ LoopForge 可以流式输出回答，并把本次对话保存到本地日志。
 - 扩展 `LlmMessage` content block，加入 tool call / tool result 表达能力
 - 扩展 `LlmStreamEvent`，加入工具调用完成事件
 - 手写最小 agent loop
+- 使用 callbacks 作为入口交互层解耦的早期形态，避免 `runAgent` 直接绑定 CLI IO
 - 解析模型返回的工具调用
 - 构造工具结果并回灌给模型
 - 支持多轮工具调用
@@ -148,6 +153,7 @@ LoopForge 可以流式输出回答，并把本次对话保存到本地日志。
 - 为什么文件工具必须通过 workspace layer，而不能直接访问 fs
 - path traversal / workspace boundary 的基本安全模型
 - 为什么 session log 事件和 UI 展示事件不是同一层
+- CLI callbacks 如何作为入口交互层解耦的早期形态
 - 为什么 SDK tool runner 不适合第一阶段学习
 
 ### 验收标准
@@ -269,6 +275,7 @@ LoopForge 能：
 - tool-level permission
 - bash command 初步分类
 - 用户确认交互
+- 抽象 AskUser / Permission interaction 边界，避免权限确认逻辑写死为 CLI prompt
 - 拒绝后把结果反馈给模型
 - 配置文件 `.loopforge/config.json`
 
@@ -604,6 +611,7 @@ LoopForge 能启动多个只读 subagent 分别搜索，然后主 agent 汇总�
 - keyboard shortcuts
 - 定义 `UiEvent` / `CliEvent`，将运行时事件转换为用户可见的展示事件
 - 区分 `SessionLogEvent` 和 UI event：前者用于持久化 / replay，后者用于实时展示 / 交互
+- 定义 `InteractionPort`，将 CLI / TUI / Web / SDK 等入口交互层与 harness runtime 解耦
 
 ### 学习重点
 

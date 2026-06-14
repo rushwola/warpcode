@@ -591,6 +591,51 @@ StatusLineState
 
 如果混用这两类事件，会导致 session log 被 spinner、status line、render tick 等 UI 噪音污染；也会让 UI 难以表达进度、临时状态和交互反馈。
 
+### Entry Interaction Layer / InteractionPort
+
+UI / CLI Event 层还需要继续和具体输入输出 IO 解耦。
+
+CLI、TUI、Web、微信、飞书、IDE、SDK 都可以是 LoopForge 的入口交互层。它们负责接收用户输入、展示运行状态、请求用户确认，但不应该成为 harness runtime 本身。
+
+因此，长期应引入 `InteractionPort` 这类抽象接口：
+
+```ts
+export type UserInputEvent =
+  | { type: "user_message"; text: string }
+  | { type: "user_interrupt" }
+  | { type: "user_confirm"; id: string; approved: boolean };
+
+export interface InteractionPort {
+  read(): AsyncIterable<UserInputEvent>;
+  emit(event: UiEvent): Promise<void>;
+}
+```
+
+不同入口只需要实现这个接口：
+
+```text
+CliInteractionPort
+TuiInteractionPort
+WebSocketInteractionPort
+FeishuInteractionPort
+WechatInteractionPort
+IdeInteractionPort
+```
+
+也就是说：
+
+```text
+Agent Runtime 产生 UiEvent
+  ↓
+InteractionPort 负责传输和展示
+  ↓
+CLI / TUI / Web / 飞书 / 微信 / IDE 等具体入口
+```
+
+这样可以保证 harness runtime 不直接依赖 `readline`、`process.stdout`、React / Ink、WebSocket 或任何具体平台 SDK。
+
+v0.2 可以先使用 callbacks 作为轻量过渡；等到 TUI、Web 或多入口需求出现时，再正式抽象 `InteractionPort`。
+
 ## 8 层之间的关系
 
 可以这样理解：

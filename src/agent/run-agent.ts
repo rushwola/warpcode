@@ -24,7 +24,7 @@ import { LoopForgeError } from "../utils/errors.js";
  * 但又能避免模型反复调用同一个工具导致无限循环。v0.2 还没有 timeout、
  * token budget、runtime reminder 等更高级的 loop guard，因此必须保留硬限制。
  */
-const DEFAULT_MAX_TURNS = 5;
+const DEFAULT_MAX_TURNS = 50;
 
 /**
  * agent loop 停止原因常量。
