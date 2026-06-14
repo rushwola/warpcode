@@ -24,10 +24,10 @@ export type RunReplOptions = {
 };
 
 /**
- * v0.2 使用的最小 system message。
+ * v0.3 使用的只读 workspace inspection system message。
  *
- * 这里只声明当前阶段已经具备 read_file 工具，不提前声称拥有编辑、bash、搜索等能力。
- * 这样可以避免模型生成尚未实现的工具调用。
+ * 这里只声明当前阶段已经具备的只读读取 / 搜索工具，不提前声称拥有编辑、bash 等能力。
+ * prompt 里也不写入本机绝对 workspace root，避免把本地路径泄漏进 session log。
  */
 const SYSTEM_MESSAGE: LlmMessage = {
   role: "system",
@@ -36,9 +36,12 @@ const SYSTEM_MESSAGE: LlmMessage = {
       type: "text",
       text: [
         "You are LoopForge, a from-scratch local coding agent harness under development.",
-        "In this stage, you can chat with the user and use the read_file tool to inspect files inside the current workspace.",
-        "You cannot edit files, run shell commands, search with grep/glob, or access files outside the workspace.",
-        "When you need file contents, call read_file with a path relative to the workspace root.",
+        "You are operating in read-only workspace inspection mode.",
+        "You can inspect the current workspace using read_file, list_files, glob, and grep.",
+        "Use paths relative to the workspace root when calling file tools.",
+        "You cannot access files outside the workspace.",
+        "You cannot edit files, run shell commands, or modify the workspace.",
+        "For project understanding tasks, use list_files, glob, and grep to discover relevant files before reading many files one by one.",
         "Be concise and clear.",
       ].join("\n"),
     },

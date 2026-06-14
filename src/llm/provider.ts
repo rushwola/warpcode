@@ -80,6 +80,12 @@ export type LlmToolResultContent = {
   toolCallId: string;
   content: string;
   isError?: boolean;
+
+  /**
+   * 工具执行元信息只供 harness 调试、session log 和后续 context manager 使用。
+   * provider adapter 转换外部 API 消息时不应把 metadata 当作模型可见正文发送。
+   */
+  metadata?: Record<string, unknown>;
 };
 
 /**

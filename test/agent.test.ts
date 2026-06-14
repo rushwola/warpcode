@@ -1,8 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+
+import { afterEach, describe, expect, it } from "vitest";
 
 import { runAgent } from "../src/agent/run-agent.js";
 import type { LlmChatRequest, LlmProvider, LlmStreamEvent } from "../src/llm/provider.js";
 import { ToolExecutor } from "../src/tools/executor.js";
+import { globTool } from "../src/tools/glob.js";
+import { readFileTool } from "../src/tools/read-file.js";
 import { ToolRegistry } from "../src/tools/registry.js";
 import type { ToolDefinition } from "../src/tools/types.js";
 import { createWorkspace } from "../src/workspace/workspace.js";
@@ -13,6 +19,12 @@ const baseMessages = [
     content: [{ type: "text" as const, text: "hello" }],
   },
 ];
+
+const tempDirs: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
 
 describe("runAgent", () => {
   it("returns done when the model completes without tool calls", async () => {
@@ -91,6 +103,100 @@ describe("runAgent", () => {
     });
   });
 
+  it("feeds glob and read_file results back through the same manual loop", async () => {
+    const root = await createTempDir();
+    await writeFile(path.join(root, "README.md"), "LoopForge README", "utf8");
+    const provider = new MockProvider([
+      [
+        {
+          type: "tool_call_done",
+          toolCall: {
+            type: "tool_call",
+            id: "call_1",
+            name: "glob",
+            input: { pattern: "*.md" },
+          },
+        },
+        {
+          type: "message_done",
+          message: {
+            role: "assistant",
+            content: [
+              { type: "tool_call", id: "call_1", name: "glob", input: { pattern: "*.md" } },
+            ],
+          },
+        },
+      ],
+      [
+        {
+          type: "tool_call_done",
+          toolCall: {
+            type: "tool_call",
+            id: "call_2",
+            name: "read_file",
+            input: { path: "README.md" },
+          },
+        },
+        {
+          type: "message_done",
+          message: {
+            role: "assistant",
+            content: [
+              { type: "tool_call", id: "call_2", name: "read_file", input: { path: "README.md" } },
+            ],
+          },
+        },
+      ],
+      [
+        { type: "text_delta", text: "done" },
+        {
+          type: "message_done",
+          message: { role: "assistant", content: [{ type: "text", text: "done" }] },
+        },
+      ],
+    ]);
+    const registry = new ToolRegistry();
+    registry.register(globTool);
+    registry.register(readFileTool);
+
+    const result = await runAgent({
+      provider,
+      model: "test-model",
+      messages: baseMessages,
+      tools: registry,
+      toolExecutor: new ToolExecutor(registry),
+      toolContext: { workspace: createWorkspace(root) },
+    });
+
+    expect(provider.requests[0]?.tools?.map((tool) => tool.name)).toEqual(["glob", "read_file"]);
+    expect(result.stopReason).toBe("done");
+    expect(result.turnCount).toBe(3);
+    expect(result.messages).toContainEqual({
+      role: "user",
+      content: [
+        {
+          type: "tool_result",
+          toolCallId: "call_1",
+          content: "README.md",
+          isError: undefined,
+          metadata: { pattern: "*.md", matchCount: 1, truncated: false },
+        },
+      ],
+    });
+    expect(result.messages).toContainEqual({
+      role: "user",
+      content: [
+        {
+          type: "tool_result",
+          toolCallId: "call_2",
+          content: "LoopForge README",
+          isError: undefined,
+          metadata: { path: "README.md", sizeBytes: "LoopForge README".length, truncated: false },
+        },
+      ],
+    });
+  });
+
   it("stops when maxTurns is reached", async () => {
     const repeatingToolCall = [
       {
@@ -143,6 +249,12 @@ class MockProvider implements LlmProvider {
       yield event;
     }
   }
+}
+
+async function createTempDir(): Promise<string> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "loopforge-agent-"));
+  tempDirs.push(dir);
+  return dir;
 }
 
 const echoTool: ToolDefinition<{ value: string }> = {

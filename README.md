@@ -85,7 +85,7 @@ npm run typecheck
 命令说明：
 
 - `npm install`：安装项目依赖。
-- `npm run dev`：启动当前 CLI 入口。v0.1 阶段会进入交互式聊天模式。
+- `npm run dev`：启动当前 CLI 入口。v0.3 阶段会进入带只读工作区探索工具的交互式 agent 模式。
 - `npm test`：以 watch 模式运行测试。
 - `npm test -- --run`：单次运行全部测试，适合提交前验证。
 - `npm run typecheck`：执行 TypeScript 类型检查。
@@ -139,13 +139,13 @@ LoopForge 将逐步实现以下能力：
    手写模型调用循环，处理模型输出、工具调用、工具结果回灌和任务终止。
 
 2. **Tool System**  
-   提供文件读取、文件编辑、代码搜索、命令执行、git diff 等编程工具。
+   当前 v0.3 已提供 `read_file`、`list_files`、`glob`、`grep` 四个只读工作区探索工具。后续阶段会继续加入文件编辑、命令执行、git diff 等编程工具。
 
 3. **Permission Gate**  
    对文件写入、命令执行、删除、外部副作用等操作进行确认或拦截。
 
 4. **Workspace Management**  
-   限制工具只能在当前工作区内操作，保证路径安全和文件操作可控。
+   限制工具只能在当前工作区内操作，集中处理路径安全、目录遍历、默认忽略目录和工具结果大小边界。
 
 5. **Context Management**  
    管理 system prompt、对话历史、工具结果、摘要和长期上下文。
@@ -203,7 +203,7 @@ LoopForge 遵循以下原则：
 
 LoopForge 会按照渐进式原则迭代：先跑通最小 agent loop，再逐步加入工具系统、权限、上下文、memory、skills、hooks、subagent 和 TUI。
 
-详见 [docs/roadmap.md](docs/roadmap.md)。
+详见 [docs/roadmap.md](docs/roadmap.md)。当前实现阶段是 [v0.3 Workspace Read Agent](docs/stages/v0.3-workspace-read-agent.md)，重点是只读读取和搜索能力；它仍然不写文件、不执行 shell、不做自动修复。
 
 ## 安全说明
 

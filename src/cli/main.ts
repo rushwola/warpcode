@@ -3,6 +3,9 @@ import { OpenAICompatibleProvider } from "../llm/openai-compatible.js";
 import { createSessionLog } from "../persistence/session-log.js";
 import { createWorkspace } from "../workspace/workspace.js";
 import { ToolExecutor } from "../tools/executor.js";
+import { globTool } from "../tools/glob.js";
+import { grepTool } from "../tools/grep.js";
+import { listFilesTool } from "../tools/list-files.js";
 import { readFileTool } from "../tools/read-file.js";
 import { ToolRegistry } from "../tools/registry.js";
 import { runRepl } from "./repl.js";
@@ -24,6 +27,9 @@ async function main(): Promise<void> {
   const tools = new ToolRegistry();
 
   tools.register(readFileTool);
+  tools.register(listFilesTool);
+  tools.register(globTool);
+  tools.register(grepTool);
 
   const toolExecutor = new ToolExecutor(tools);
 

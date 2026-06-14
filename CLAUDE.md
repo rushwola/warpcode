@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 LoopForge 是一个从零实现的本地编程 Agent Harness。项目刻意避免使用 agent / harness 框架：模型 SDK 可以作为 API 通信层使用，但 agent loop、tool execution、permissions、context management、memory、skills、hooks、subagent orchestration 等核心 harness 能力都应在本仓库中自行实现。
 
-当前代码库处于 v0.1 Chat Runtime 阶段，包含 TypeScript 项目骨架、provider-independent LLM 抽象、OpenAI-compatible provider adapter、环境配置加载、JSONL session log 和交互式 CLI REPL。下一阶段是 v0.2 Manual Tool Loop。
+当前代码库处于 v0.3 Workspace Read Agent 阶段，包含 provider-independent LLM 抽象、OpenAI-compatible provider adapter、JSONL session log、manual tool loop，以及 `read_file` / `list_files` / `glob` / `grep` 四个只读 workspace 工具。下一阶段是 v0.4 File Edit Agent。
 
 ## 开发命令
 
@@ -23,7 +23,7 @@ LoopForge 是一个从零实现的本地编程 Agent Harness。项目刻意避�
 
 ## 本地配置
 
-v0.1 使用 OpenAI-compatible provider adapter。运行 `npm run dev` 前，需要提供 `.env` 配置。
+当前版本使用 OpenAI-compatible provider adapter。运行 `npm run dev` 前，需要提供 `.env` 配置。
 
 可从 [.env.example](.env.example) 复制：
 
@@ -44,16 +44,19 @@ LOOPFORGE_BASE_URL=<openai-compatible-base-url>
 
 当前结构：
 
-- `src/cli/main.ts` 是 CLI 启动入口。它只负责组合依赖：读取配置、创建 provider、创建 session log，然后启动 REPL。
-- `src/cli/repl.ts` 是 v0.1 的 main loop 雏形。它维护 `LlmMessage[]`，读取用户输入，消费 `LlmStreamEvent`，并把完整 assistant message 写回上下文和 session log。
+- `src/cli/main.ts` 是 CLI 启动入口。它只负责组合依赖：读取配置、创建 provider、创建 workspace、注册工具、创建 session log，然后启动 REPL。
+- `src/cli/repl.ts` 是当前交互入口。它维护 `LlmMessage[]`，读取用户输入，并通过 callbacks 展示工具调用 / 工具结果。
 - `src/config/env.ts` 负责读取 `.env` / 环境变量中的 `LOOPFORGE_*` 配置。
 - `src/llm/provider.ts` 定义 LoopForge 内部的 LLM message、stream event、chat request 和 provider interface。harness core 依赖这些抽象，而不是依赖具体 SDK 类型。
 - `src/llm/openai-compatible.ts` 使用 `openai` SDK 调用 OpenAI-compatible Chat Completions API，并把 SDK stream chunk 转换为 LoopForge 内部 `LlmStreamEvent`。
 - `src/persistence/session-log.ts` 定义 `SessionLogEvent`，并写入 `.loopforge/sessions/*.jsonl`。生命周期事件不是 `LlmMessage`，只有 `message` 事件携带 `message: LlmMessage`。
+- `src/agent/run-agent.ts` 实现 manual agent loop，负责模型调用、tool call 收集、ToolExecutor 执行和 tool_result 回灌。
+- `src/tools/` 定义工具类型、注册表、执行器，以及当前 v0.3 的四个只读工具：`read_file`、`list_files`、`glob`、`grep`。
+- `src/workspace/` 集中 workspace root 管理、path safety、目录读取、递归遍历和默认忽略目录。
 - `src/utils/product.ts` 保存 CLI 和测试共用的产品元信息。
 - `src/utils/errors.ts` 定义项目基础错误类型。
 - `docs/roadmap.md` 是长期渐进式产品路线图。
-- `docs/stages/v0.1-chat-runtime.md` 是当前阶段的实现指导和验收标准。
+- `docs/stages/v0.3-workspace-read-agent.md` 是当前阶段的实现指导和验收标准。
 
 根据 roadmap 规划，后续模块边界如下：
 

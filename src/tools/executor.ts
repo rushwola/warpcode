@@ -110,6 +110,7 @@ function createToolResult(
     toolCallId,
     content: result.content,
     isError: result.isError,
+    metadata: result.metadata,
   };
 }
 
