@@ -1,4 +1,4 @@
-import { lstat, open, readFile, readdir } from "node:fs/promises";
+import { lstat, open, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { MAX_FILE_BYTES } from "../tools/limits.js";
@@ -6,6 +6,14 @@ import { LoopForgeError } from "../utils/errors.js";
 import { isIgnoredDirectoryName } from "./ignore.js";
 import { resolveSafePath } from "./path-safety.js";
 import type { Workspace, WorkspaceDirEntry, WorkspaceFileEntry, WorkspacePathStat } from "./types.js";
+
+/**
+ * v0.x 阶段文件工具统一按 UTF-8 文本处理。
+ *
+ * 当前不做二进制写入、编码探测或多编码支持；后续如果要支持这些能力，应先扩展
+ * Workspace 的读写接口，而不是让各个工具散落不同编码字面量。
+ */
+const TEXT_FILE_ENCODING = "utf8";
 
 /**
  * 创建一个绑定到指定 root 的 Workspace。
@@ -39,7 +47,7 @@ export function createWorkspace(root: string = process.cwd()): Workspace {
        * 等安全检查集中在 workspace 层，而不是散落在各个工具里。
        */
       const filePath = resolveSafePath(workspaceRoot, inputPath);
-      return readFile(filePath, "utf8");
+      return readFile(filePath, TEXT_FILE_ENCODING);
     },
 
     async readFileWithMeta(inputPath: string) {
@@ -60,9 +68,65 @@ export function createWorkspace(root: string = process.cwd()): Workspace {
         : await readFile(filePath);
 
       return {
-        content: buffer.toString("utf8"),
+        content: buffer.toString(TEXT_FILE_ENCODING),
         sizeBytes: fileStat.size,
         truncated: fileStat.size > MAX_FILE_BYTES,
+      };
+    },
+
+    /**
+     * 向 workspace 内安全写入文本文件。
+     *
+     * Workspace 层只负责最底层的文件系统边界：路径必须在 workspace root 内、目标不能是目录、
+     * 写入使用固定 UTF-8 编码。至于 diff preview、用户确认、read-before-write 和 staleness
+     * check，都属于 edit_file / write_file 工具层职责，不放在这里。
+     */
+    async writeFile(inputPath: string, content: string) {
+      /**
+       * 写入工具传进来的 path 仍然来自模型 tool input，不能信任。
+       *
+       * 即使 edit_file / write_file 工具层已经做过校验，Workspace 作为文件系统边界也必须
+       * 再执行一次 resolveSafePath，确保 `../` 或 workspace 外绝对路径无法逃逸项目目录。
+       */
+      const filePath = resolveSafePath(workspaceRoot, inputPath);
+
+      /**
+       * lstat 有两个用途：
+       *
+       * 1. 如果路径已存在，检查它是不是目录，避免把目录当文件覆盖。
+       * 2. 如果路径不存在，把 ENOENT 视为“允许创建新文件”的正常情况。
+       *
+       * 其他错误，例如权限问题，需要继续抛出，让 ToolExecutor 转成 error tool_result。
+       */
+      const fileStat = await lstat(filePath).catch((error: unknown) => {
+        if (isNotFoundError(error)) {
+          return undefined;
+        }
+
+        throw error;
+      });
+
+      if (fileStat?.isDirectory()) {
+        throw new LoopForgeError(`Path is a directory: ${toWorkspacePath(workspaceRoot, filePath)}`);
+      }
+
+      /**
+       * v0.4 不自动创建父目录。这样 write_file 的副作用范围更可预测，也避免模型通过
+       * 一次工具调用悄悄创建复杂目录树。
+       */
+      await writeFile(filePath, content, TEXT_FILE_ENCODING);
+
+      /**
+       * 写入后重新 stat，而不是用 Buffer.byteLength(content) 直接返回。
+       *
+       * 这样返回的 sizeBytes 来自真实落盘文件，后续如果写入策略变成临时文件、rename、
+       * 或平台行为有差异，这里仍然以文件系统事实为准。
+       */
+      const writtenStat = await lstat(filePath);
+
+      return {
+        path: toWorkspacePath(workspaceRoot, filePath),
+        sizeBytes: writtenStat.size,
       };
     },
 
@@ -166,4 +230,11 @@ async function* walkWorkspaceFiles(
 function toWorkspacePath(workspaceRoot: string, absolutePath: string): string {
   const relativePath = path.relative(workspaceRoot, absolutePath);
   return relativePath === "" ? "." : relativePath.split(path.sep).join("/");
+}
+
+function isNotFoundError(error: unknown): boolean {
+  return typeof error === "object"
+    && error !== null
+    && "code" in error
+    && error.code === "ENOENT";
 }

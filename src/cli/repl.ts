@@ -5,7 +5,7 @@ import { runAgent } from "../agent/run-agent.js";
 import type { LlmMessage, LlmProvider } from "../llm/provider.js";
 import type { SessionLog } from "../persistence/session-log.js";
 import { ToolExecutor } from "../tools/executor.js";
-import type { ToolContext } from "../tools/types.js";
+import type { ToolApprovalRequest, ToolContext } from "../tools/types.js";
 import { ToolRegistry } from "../tools/registry.js";
 
 /**
@@ -24,9 +24,9 @@ export type RunReplOptions = {
 };
 
 /**
- * v0.3 使用的只读 workspace inspection system message。
+ * v0.4 使用的 workspace inspection + file edit system message。
  *
- * 这里只声明当前阶段已经具备的只读读取 / 搜索工具，不提前声称拥有编辑、bash 等能力。
+ * 这里只声明当前阶段已经具备的读取、搜索和受控写入工具，不提前声称拥有 bash、测试等能力。
  * prompt 里也不写入本机绝对 workspace root，避免把本地路径泄漏进 session log。
  */
 const SYSTEM_MESSAGE: LlmMessage = {
@@ -36,11 +36,14 @@ const SYSTEM_MESSAGE: LlmMessage = {
       type: "text",
       text: [
         "You are LoopForge, a from-scratch local coding agent harness under development.",
-        "You are operating in read-only workspace inspection mode.",
         "You can inspect the current workspace using read_file, list_files, glob, and grep.",
+        "You can propose file changes using edit_file and write_file.",
         "Use paths relative to the workspace root when calling file tools.",
         "You cannot access files outside the workspace.",
-        "You cannot edit files, run shell commands, or modify the workspace.",
+        "You cannot run shell commands, run tests, or commit changes in this stage.",
+        "Before modifying an existing file, read it first with read_file. Truncated read_file results are not safe for editing.",
+        "All file modifications require user approval after a diff preview. If the user rejects a change, do not try to force it.",
+        "Use edit_file for small targeted replacements. Use write_file only for creating files or full-file rewrites.",
         "For project understanding tasks, use list_files, glob, and grep to discover relevant files before reading many files one by one.",
         "Be concise and clear.",
       ].join("\n"),
@@ -56,6 +59,20 @@ const SYSTEM_MESSAGE: LlmMessage = {
  */
 export async function runRepl(options: RunReplOptions): Promise<void> {
   const rl = createInterface({ input, output });
+
+  /**
+   * 基于 main.ts 传入的基础 ToolContext，补上 REPL 专属的用户确认实现。
+   *
+   * `...options.toolContext` 是对象展开语法：它会先复制 workspace、readTracker 等已有字段。
+   * 后面重新定义的 requestApproval 会覆盖 main.ts 中的占位实现。这样工具层仍然只依赖
+   * ToolContext 抽象，而真正的终端提问逻辑留在 REPL 这一层，因为只有这里持有 readline。
+   */
+  const toolContext: ToolContext = {
+    ...options.toolContext,
+    requestApproval(request) {
+      return askApproval(rl, request);
+    },
+  };
   let messages: LlmMessage[] = [SYSTEM_MESSAGE];
 
   console.log("LoopForge");
@@ -65,7 +82,18 @@ export async function runRepl(options: RunReplOptions): Promise<void> {
   console.log("");
 
   try {
+    /**
+     * REPL 主循环：每次循环处理一条用户输入。
+     *
+     * 当前阶段没有复杂命令路由或 TUI 状态机，因此用 while(true) 保持最小实现；退出条件由
+     * `/exit` 命令显式触发。
+     */
     while (true) {
+      /**
+       * 从终端读取一行用户输入。
+       *
+       * trim 后的空输入直接忽略，避免把空消息写进 LLM 上下文和 session log。
+       */
       const userInput = (await rl.question("> ")).trim();
 
       if (!userInput) {
@@ -73,6 +101,11 @@ export async function runRepl(options: RunReplOptions): Promise<void> {
       }
 
       if (userInput === "/exit") {
+        /**
+         * /exit 表示用户主动结束当前 session。
+         *
+         * 这里写入 session_end 事件后直接 return；finally 中会统一关闭 readline 和 log writer。
+         */
         await options.sessionLog.write({
           type: "session_end",
           id: options.sessionLog.id,
@@ -91,27 +124,56 @@ export async function runRepl(options: RunReplOptions): Promise<void> {
         continue;
       }
 
+      /**
+       * 普通用户输入会先进入内存 messages，再写入 session log。
+       *
+       * 这样 runAgent 看到的是包含最新用户消息的完整上下文；session log 也能保留用户原始输入。
+       */
       const userMessage = createUserMessage(userInput);
       messages = [...messages, userMessage];
       await options.sessionLog.write({ type: "message", message: userMessage });
 
+      /**
+       * 记录 runAgent 调用前的 message 数量。
+       *
+       * runAgent 会追加 assistant message 和 tool_result message；运行结束后通过这个索引只把
+       * 本轮新增的 message 事件写入 session log，避免重复写旧消息。
+       */
       const previousMessageCount = messages.length;
+
+      /**
+       * 交给 agent loop 执行一次完整 agent run。
+       *
+       * REPL 只负责注入依赖和展示 callbacks；模型调用、工具调用收集、工具执行和 tool_result
+       * 回灌都封装在 runAgent 中，避免 CLI 层变成 main loop。
+       */
       const result = await runAgent({
         provider: options.provider,
         model: options.model,
         messages,
         tools: options.tools,
         toolExecutor: options.toolExecutor,
-        toolContext: options.toolContext,
+        toolContext,
         callbacks: {
           onTextDelta(text) {
+            /** 文本 delta 直接写到 stdout，保留 streaming 输出体验。 */
             process.stdout.write(text);
           },
           async onToolCall(toolCall) {
+            /**
+             * 工具调用开始时做最小可见化，并记录过程事件。
+             *
+             * 注意 tool_call 过程事件不是 LlmMessage；它用于调试和 replay 观察工具执行过程。
+             */
             process.stdout.write(`\n[tool_call] ${toolCall.name} ${JSON.stringify(toolCall.input)}\n`);
             await options.sessionLog.write({ type: "tool_call", toolCall });
           },
           async onToolResult(toolResult) {
+            /**
+             * 工具结果同样先做最小终端展示，再写入 session log。
+             *
+             * 真正回灌给模型的 tool_result message 由 runAgent 负责追加，这里只记录过程事件。
+             */
             const status = toolResult.isError ? "failed" : "succeeded";
             process.stdout.write(`[tool_result] ${toolResult.toolCallId} ${status}\n\n`);
             await options.sessionLog.write({ type: "tool_result", toolResult });
@@ -119,6 +181,7 @@ export async function runRepl(options: RunReplOptions): Promise<void> {
         },
       });
 
+      /** runAgent 返回的是本轮完成后的最新上下文，REPL 需要保存它用于下一轮用户输入。 */
       messages = result.messages;
 
       /**
@@ -130,16 +193,33 @@ export async function runRepl(options: RunReplOptions): Promise<void> {
       }
 
       if (result.stopReason === "max_turns") {
+        /** 达到最大轮数时提示用户，避免 agent 悄悄停止但用户不知道原因。 */
         console.log(`Agent stopped after reaching max turns (${result.turnCount}).`);
       }
 
       if (result.stopReason === "error") {
+        /**
+         * provider 错误已经由 runAgent 转成 stopReason。
+         *
+         * 如果底层 LLM adapter 提供了具体错误信息，这里一并展示，方便用户定位 API key、
+         * base URL、模型名、网络或 provider 协议问题。
+         */
         console.log("Agent stopped because the model provider returned an error.");
+
+        if (result.providerError) {
+          console.log(result.providerError);
+        }
       }
 
+      /** 每轮结束后补一个空行，让下一次 prompt 和模型输出之间更易读。 */
       process.stdout.write("\n");
     }
   } finally {
+    /**
+     * 无论是 /exit、异常还是外层中断，都要关闭 readline 和 session log。
+     *
+     * 这样可以释放 stdin 监听器，并确保 JSONL writer 刷新 / 关闭。
+     */
     rl.close();
     await options.sessionLog.close();
   }
@@ -156,4 +236,20 @@ function createUserMessage(text: string): LlmMessage {
     role: "user",
     content: [{ type: "text", text }],
   };
+}
+
+async function askApproval(
+  rl: ReturnType<typeof createInterface>,
+  request: ToolApprovalRequest,
+): Promise<{ status: "approved" | "rejected" }> {
+  console.log(`\n[approval] ${request.toolName} wants to modify ${request.path}`);
+  console.log(request.diff);
+
+  /**
+   * 空回车默认拒绝。
+   *
+   * v0.4 只做最小写入确认，不记住用户选择，也不实现 allow/deny policy。
+   */
+  const answer = (await rl.question(`Approve edit to ${request.path}? [y/N] `)).trim().toLowerCase();
+  return { status: answer === "y" || answer === "yes" ? "approved" : "rejected" };
 }

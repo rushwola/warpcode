@@ -38,6 +38,13 @@ export type Workspace = {
    */
   readFileWithMeta(inputPath: string): Promise<WorkspaceFileRead>;
 
+  /**
+   * 向 workspace 内安全写入文本文件。
+   *
+   * Workspace 只负责路径边界和底层 I/O，不负责用户确认、diff 生成或 read-before-write。
+   */
+  writeFile(inputPath: string, content: string): Promise<WorkspaceFileWrite>;
+
   /** 列出目录的直接子项，不递归。 */
   listFiles(inputPath?: string): Promise<WorkspaceDirEntry[]>;
 
@@ -58,6 +65,12 @@ export type WorkspaceFileRead = {
   content: string;
   sizeBytes: number;
   truncated: boolean;
+};
+
+export type WorkspaceFileWrite = {
+  /** 相对 workspace root 的路径，使用 / 作为分隔符。 */
+  path: string;
+  sizeBytes: number;
 };
 
 export type WorkspaceDirEntry = {

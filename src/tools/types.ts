@@ -5,6 +5,7 @@ import type {
   LlmToolResultContent,
 } from "../llm/provider.js";
 import type { Workspace } from "../workspace/types.js";
+import type { ReadTracker } from "./read-tracker.js";
 
 /**
  * 工具执行时由 harness 注入的运行时上下文。
@@ -12,8 +13,40 @@ import type { Workspace } from "../workspace/types.js";
  * v0.2 只包含 workspace，因为当前唯一真实工具 read_file 只需要访问工作区文件。
  * 后续可以继续加入 sessionLog、permissionGate、abortSignal、logger 等能力。
  */
+export type ToolApprovalRequest = {
+  toolName: string;
+  path: string;
+  diff: string;
+};
+
+export type ApprovalStatus = "approved" | "rejected" | "not_requested";
+
+export type ToolApprovalResult = {
+  /**
+   * 用户对确认问题的回答。
+   *
+   * requestApproval 只有在真正询问用户后才会返回，因此这里不会出现 not_requested；
+   * not_requested 只用于工具 metadata 表示“尚未进入确认阶段就失败”。
+   */
+  status: Exclude<ApprovalStatus, "not_requested">;
+};
+
 export type ToolContext = {
   workspace: Workspace;
+
+  /**
+   * 当前 session 内的完整 read_file 快照记录。
+   *
+   * 写入工具通过它实现“编辑前必须完整读取”和 staleness check。
+   */
+  readTracker: ReadTracker;
+
+  /**
+   * v0.4 的最小写入确认入口。
+   *
+   * 它只负责把 diff 展示给用户并返回是否批准；完整 Permission Policy 留给 v0.5。
+   */
+  requestApproval(request: ToolApprovalRequest): Promise<ToolApprovalResult>;
 };
 
 /**

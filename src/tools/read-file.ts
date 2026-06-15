@@ -59,6 +59,15 @@ export const readFileTool: ToolDefinition<ReadFileInput> = {
      */
     const file = await context.workspace.readFileWithMeta(parsed.path);
 
+    if (!file.truncated) {
+      /**
+       * 只有完整读取的文件才记录为可编辑快照。
+       *
+       * 截断内容不能代表完整文件版本，后续 edit_file / write_file 不能基于它安全写入。
+       */
+      context.readTracker.rememberRead(parsed.path, file.content, file.sizeBytes);
+    }
+
     /**
      * 如果 Workspace 已经截断了内容，需要在正文里显式告诉模型。
      *

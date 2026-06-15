@@ -104,6 +104,14 @@ export type RunAgentResult = {
   messages: LlmMessage[];
   stopReason: AgentStopReason;
   turnCount: number;
+
+  /**
+   * provider 返回 error 事件时的可读错误信息。
+   *
+   * 这个字段不会进入 LLM 上下文，只用于 CLI / UI 把底层模型服务错误展示给用户，避免
+   * 只看到“provider returned an error”这种过于笼统的提示。
+   */
+  providerError?: string;
 };
 
 /**
@@ -152,6 +160,7 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
         messages,
         stopReason: AgentStopReasons.Error,
         turnCount: turnIndex + 1,
+        providerError: turn.providerError,
       };
     }
 
@@ -218,6 +227,7 @@ type ModelTurnResult = {
   assistantMessage?: LlmMessage;
   toolCalls: LlmToolCallContent[];
   stopReason?: typeof AgentStopReasons.Error;
+  providerError?: string;
 };
 
 /**
@@ -277,7 +287,11 @@ async function runOneModelTurn(
      * main loop 只需要看到统一 error 事件并停止本次 run。
      */
     if (event.type === "error") {
-      return { toolCalls: [], stopReason: AgentStopReasons.Error };
+      return {
+        toolCalls: [],
+        stopReason: AgentStopReasons.Error,
+        providerError: event.error.message,
+      };
     }
   }
 

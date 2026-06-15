@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { runAgent } from "../src/agent/run-agent.js";
 import type { LlmChatRequest, LlmProvider, LlmStreamEvent } from "../src/llm/provider.js";
 import { ToolExecutor } from "../src/tools/executor.js";
+import { ReadTracker } from "../src/tools/read-tracker.js";
 import { globTool } from "../src/tools/glob.js";
 import { readFileTool } from "../src/tools/read-file.js";
 import { ToolRegistry } from "../src/tools/registry.js";
@@ -45,7 +46,7 @@ describe("runAgent", () => {
       messages: baseMessages,
       tools: registry,
       toolExecutor: new ToolExecutor(registry),
-      toolContext: { workspace: createWorkspace(process.cwd()) },
+      toolContext: createToolContext(process.cwd()),
     });
 
     expect(result.stopReason).toBe("done");
@@ -92,7 +93,7 @@ describe("runAgent", () => {
       messages: baseMessages,
       tools: registry,
       toolExecutor: new ToolExecutor(registry),
-      toolContext: { workspace: createWorkspace(process.cwd()) },
+      toolContext: createToolContext(process.cwd()),
     });
 
     expect(result.stopReason).toBe("done");
@@ -165,7 +166,7 @@ describe("runAgent", () => {
       messages: baseMessages,
       tools: registry,
       toolExecutor: new ToolExecutor(registry),
-      toolContext: { workspace: createWorkspace(root) },
+      toolContext: createToolContext(root),
     });
 
     expect(provider.requests[0]?.tools?.map((tool) => tool.name)).toEqual(["glob", "read_file"]);
@@ -197,6 +198,30 @@ describe("runAgent", () => {
     });
   });
 
+  it("returns provider error details when the model provider fails", async () => {
+    const provider = new MockProvider([
+      [
+        {
+          type: "error",
+          error: new Error("upstream model failed"),
+        },
+      ],
+    ]);
+    const registry = new ToolRegistry();
+
+    const result = await runAgent({
+      provider,
+      model: "test-model",
+      messages: baseMessages,
+      tools: registry,
+      toolExecutor: new ToolExecutor(registry),
+      toolContext: createToolContext(process.cwd()),
+    });
+
+    expect(result.stopReason).toBe("error");
+    expect(result.providerError).toBe("upstream model failed");
+  });
+
   it("stops when maxTurns is reached", async () => {
     const repeatingToolCall = [
       {
@@ -226,7 +251,7 @@ describe("runAgent", () => {
       messages: baseMessages,
       tools: registry,
       toolExecutor: new ToolExecutor(registry),
-      toolContext: { workspace: createWorkspace(process.cwd()) },
+      toolContext: createToolContext(process.cwd()),
       maxTurns: 2,
     });
 
@@ -249,6 +274,16 @@ class MockProvider implements LlmProvider {
       yield event;
     }
   }
+}
+
+function createToolContext(root: string) {
+  return {
+    workspace: createWorkspace(root),
+    readTracker: new ReadTracker(),
+    async requestApproval() {
+      return { status: "approved" as const };
+    },
+  };
 }
 
 async function createTempDir(): Promise<string> {

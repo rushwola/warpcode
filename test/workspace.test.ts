@@ -91,6 +91,32 @@ describe("workspace", () => {
     expect(entries).not.toContainEqual({ name: ".git", path: ".git", type: "directory" });
   });
 
+  it("writes files through the workspace boundary", async () => {
+    const root = await createTempDir();
+    const workspace = createWorkspace(root);
+
+    await expect(workspace.writeFile("note.txt", "hello write")).resolves.toEqual({
+      path: "note.txt",
+      sizeBytes: "hello write".length,
+    });
+    await expect(workspace.readFile("note.txt")).resolves.toBe("hello write");
+  });
+
+  it("rejects writing directories", async () => {
+    const root = await createTempDir();
+    await mkdir(path.join(root, "docs"));
+    const workspace = createWorkspace(root);
+
+    await expect(workspace.writeFile("docs", "content")).rejects.toThrow("Path is a directory: docs");
+  });
+
+  it("rejects writes outside workspace root", async () => {
+    const root = await createTempDir();
+    const workspace = createWorkspace(root);
+
+    await expect(workspace.writeFile("../outside.txt", "content")).rejects.toThrow(WorkspacePathError);
+  });
+
   it("walks files recursively and skips ignored directories", async () => {
     const root = await createTempDir();
     await mkdir(path.join(root, "src"), { recursive: true });

@@ -2,12 +2,15 @@ import { loadEnv } from "../config/env.js";
 import { createLlmProvider } from "../llm/factory.js";
 import { createSessionLog } from "../persistence/session-log.js";
 import { createWorkspace } from "../workspace/workspace.js";
+import { editFileTool } from "../tools/edit-file.js";
 import { ToolExecutor } from "../tools/executor.js";
 import { globTool } from "../tools/glob.js";
 import { grepTool } from "../tools/grep.js";
 import { listFilesTool } from "../tools/list-files.js";
 import { readFileTool } from "../tools/read-file.js";
+import { ReadTracker } from "../tools/read-tracker.js";
 import { ToolRegistry } from "../tools/registry.js";
+import { writeFileTool } from "../tools/write-file.js";
 import { runRepl } from "./repl.js";
 
 /**
@@ -25,12 +28,15 @@ async function main(): Promise<void> {
   });
   const sessionLog = await createSessionLog();
   const workspace = createWorkspace();
+  const readTracker = new ReadTracker();
   const tools = new ToolRegistry();
 
   tools.register(readFileTool);
   tools.register(listFilesTool);
   tools.register(globTool);
   tools.register(grepTool);
+  tools.register(editFileTool);
+  tools.register(writeFileTool);
 
   const toolExecutor = new ToolExecutor(tools);
 
@@ -40,7 +46,13 @@ async function main(): Promise<void> {
     sessionLog,
     tools,
     toolExecutor,
-    toolContext: { workspace },
+    toolContext: {
+      workspace,
+      readTracker,
+      requestApproval() {
+        throw new Error("requestApproval must be provided by the REPL runtime.");
+      },
+    },
   });
 }
 

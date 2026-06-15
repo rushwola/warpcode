@@ -5,13 +5,18 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { LlmToolCallContent } from "../src/llm/provider.js";
+import { renderUnifiedDiff } from "../src/tools/diff.js";
+import { editFileTool } from "../src/tools/edit-file.js";
 import { ToolExecutor } from "../src/tools/executor.js";
 import { compileGlobPattern, globTool } from "../src/tools/glob.js";
 import { grepTool } from "../src/tools/grep.js";
 import { listFilesTool } from "../src/tools/list-files.js";
 import { MAX_FILE_BYTES, MAX_GLOB_MATCHES, MAX_GREP_MATCHES, MAX_LIST_ENTRIES } from "../src/tools/limits.js";
+import { hashContent, ReadTracker } from "../src/tools/read-tracker.js";
 import { readFileTool } from "../src/tools/read-file.js";
 import { ToolRegistry } from "../src/tools/registry.js";
+import type { ToolContext } from "../src/tools/types.js";
+import { writeFileTool } from "../src/tools/write-file.js";
 import { createWorkspace } from "../src/workspace/workspace.js";
 
 const tempDirs: string[] = [];
@@ -30,6 +35,8 @@ describe("tool registry", () => {
       "list_files",
       "glob",
       "grep",
+      "edit_file",
+      "write_file",
     ]);
   });
 });
@@ -43,7 +50,7 @@ describe("tool executor", () => {
     const toolCall = createToolCall("read_file", { path: "README.md" });
 
     await expect(
-      executor.execute(toolCall, { workspace: createWorkspace(root) }),
+      executor.execute(toolCall, createToolContext(root)),
     ).resolves.toEqual({
       type: "tool_result",
       toolCallId: "call_1",
@@ -61,11 +68,33 @@ describe("tool executor", () => {
     const executor = new ToolExecutor(new ToolRegistry());
 
     await expect(
-      executor.execute(createToolCall("missing_tool", {}), { workspace: createWorkspace(process.cwd()) }),
+      executor.execute(createToolCall("missing_tool", {}), createToolContext(process.cwd())),
     ).resolves.toMatchObject({
       type: "tool_result",
       toolCallId: "call_1",
       isError: true,
+    });
+  });
+});
+
+describe("diff", () => {
+  it("renders a minimal unified diff", () => {
+    expect(renderUnifiedDiff({ path: "README.md", oldContent: "old line", newContent: "new line" })).toBe(
+      ["--- README.md", "+++ README.md", "@@", "-old line", "+new line"].join("\n"),
+    );
+  });
+});
+
+describe("read tracker", () => {
+  it("stores and returns read snapshots", () => {
+    const tracker = new ReadTracker();
+    const snapshot = tracker.rememberRead("./README.md", "hello", 5);
+
+    expect(snapshot.contentHash).toBe(hashContent("hello"));
+    expect(tracker.getSnapshot("README.md")).toMatchObject({
+      path: "README.md",
+      contentHash: hashContent("hello"),
+      sizeBytes: 5,
     });
   });
 });
@@ -78,7 +107,7 @@ describe("read_file", () => {
     const executor = new ToolExecutor(createReadToolsRegistry());
 
     await expect(
-      executor.execute(createToolCall("read_file", { path: "src" }), { workspace: createWorkspace(root) }),
+      executor.execute(createToolCall("read_file", { path: "src" }), createToolContext(root)),
     ).resolves.toMatchObject({
       isError: true,
       content: "Path is a directory: src",
@@ -92,11 +121,110 @@ describe("read_file", () => {
     const executor = new ToolExecutor(createReadToolsRegistry());
     const result = await executor.execute(
       createToolCall("read_file", { path: "large.txt" }),
-      { workspace: createWorkspace(root) },
+      createToolContext(root),
     );
 
     expect(result.content.startsWith("File truncated:")).toBe(true);
     expect(result.metadata).toMatchObject({ truncated: true, sizeBytes: MAX_FILE_BYTES + 1 });
+  });
+});
+
+describe("edit_file", () => {
+  it("edits a file after it has been read and approved", async () => {
+    const root = await createTempDir();
+    await writeFile(path.join(root, "README.md"), "hello world", "utf8");
+    const executor = new ToolExecutor(createReadToolsRegistry());
+    const context = createToolContext(root);
+
+    await executor.execute(createToolCall("read_file", { path: "README.md" }), context);
+    const result = await executor.execute(
+      createToolCall("edit_file", { path: "README.md", oldString: "world", newString: "LoopForge" }),
+      context,
+    );
+
+    expect(result).toMatchObject({
+      isError: undefined,
+      metadata: { path: "README.md", approvalStatus: "approved" },
+    });
+    await expect(context.workspace.readFile("README.md")).resolves.toBe("hello LoopForge");
+  });
+
+  it("rejects edits before read_file", async () => {
+    const root = await createTempDir();
+    await writeFile(path.join(root, "README.md"), "hello world", "utf8");
+    const executor = new ToolExecutor(createReadToolsRegistry());
+
+    await expect(
+      executor.execute(
+        createToolCall("edit_file", { path: "README.md", oldString: "world", newString: "LoopForge" }),
+        createToolContext(root),
+      ),
+    ).resolves.toMatchObject({
+      isError: true,
+      metadata: { approvalStatus: "not_requested" },
+    });
+  });
+
+  it("does not write when the user rejects approval", async () => {
+    const root = await createTempDir();
+    await writeFile(path.join(root, "README.md"), "hello world", "utf8");
+    const executor = new ToolExecutor(createReadToolsRegistry());
+    const context = createToolContext(root, false);
+
+    await executor.execute(createToolCall("read_file", { path: "README.md" }), context);
+    const result = await executor.execute(
+      createToolCall("edit_file", { path: "README.md", oldString: "world", newString: "LoopForge" }),
+      context,
+    );
+
+    expect(result).toMatchObject({ isError: true, metadata: { approvalStatus: "rejected" } });
+    await expect(context.workspace.readFile("README.md")).resolves.toBe("hello world");
+  });
+
+  it("rejects stale edits", async () => {
+    const root = await createTempDir();
+    await writeFile(path.join(root, "README.md"), "hello world", "utf8");
+    const executor = new ToolExecutor(createReadToolsRegistry());
+    const context = createToolContext(root);
+
+    await executor.execute(createToolCall("read_file", { path: "README.md" }), context);
+    await writeFile(path.join(root, "README.md"), "changed by user", "utf8");
+
+    await expect(
+      executor.execute(
+        createToolCall("edit_file", { path: "README.md", oldString: "user", newString: "LoopForge" }),
+        context,
+      ),
+    ).resolves.toMatchObject({
+      isError: true,
+      metadata: { approvalStatus: "not_requested" },
+    });
+  });
+});
+
+describe("write_file", () => {
+  it("creates a new file after approval", async () => {
+    const root = await createTempDir();
+    const executor = new ToolExecutor(createReadToolsRegistry());
+    const context = createToolContext(root);
+
+    const result = await executor.execute(
+      createToolCall("write_file", { path: "new.txt", content: "hello" }),
+      context,
+    );
+
+    expect(result).toMatchObject({ metadata: { path: "new.txt", created: true, approvalStatus: "approved" } });
+    await expect(context.workspace.readFile("new.txt")).resolves.toBe("hello");
+  });
+
+  it("requires read_file before overwriting existing files", async () => {
+    const root = await createTempDir();
+    await writeFile(path.join(root, "README.md"), "old", "utf8");
+    const executor = new ToolExecutor(createReadToolsRegistry());
+
+    await expect(
+      executor.execute(createToolCall("write_file", { path: "README.md", content: "new" }), createToolContext(root)),
+    ).resolves.toMatchObject({ isError: true, metadata: { approvalStatus: "not_requested" } });
   });
 });
 
@@ -109,7 +237,7 @@ describe("list_files", () => {
     const executor = new ToolExecutor(createReadToolsRegistry());
 
     await expect(
-      executor.execute(createToolCall("list_files", {}), { workspace: createWorkspace(root) }),
+      executor.execute(createToolCall("list_files", {}), createToolContext(root)),
     ).resolves.toMatchObject({
       content: ["[dir] src", "[file] README.md"].join("\n"),
       metadata: { path: ".", entryCount: 2, truncated: false },
@@ -124,9 +252,7 @@ describe("list_files", () => {
     }
 
     const executor = new ToolExecutor(createReadToolsRegistry());
-    const result = await executor.execute(createToolCall("list_files", {}), {
-      workspace: createWorkspace(root),
-    });
+    const result = await executor.execute(createToolCall("list_files", {}), createToolContext(root));
 
     expect(result.content.startsWith("Result truncated:")).toBe(true);
     expect(result.metadata).toMatchObject({ entryCount: MAX_LIST_ENTRIES + 1, truncated: true });
@@ -158,7 +284,7 @@ describe("glob", () => {
     const executor = new ToolExecutor(createReadToolsRegistry());
 
     await expect(
-      executor.execute(createToolCall("glob", { pattern: "**/*.ts" }), { workspace: createWorkspace(root) }),
+      executor.execute(createToolCall("glob", { pattern: "**/*.ts" }), createToolContext(root)),
     ).resolves.toMatchObject({
       content: "src/main.ts",
       metadata: { pattern: "**/*.ts", matchCount: 1, truncated: false },
@@ -173,9 +299,7 @@ describe("glob", () => {
     }
 
     const executor = new ToolExecutor(createReadToolsRegistry());
-    const result = await executor.execute(createToolCall("glob", { pattern: "*.ts" }), {
-      workspace: createWorkspace(root),
-    });
+    const result = await executor.execute(createToolCall("glob", { pattern: "*.ts" }), createToolContext(root));
 
     expect(result.content.startsWith("Result truncated:")).toBe(true);
     expect(result.metadata).toMatchObject({ matchCount: MAX_GLOB_MATCHES, truncated: true });
@@ -191,9 +315,7 @@ describe("grep", () => {
     const executor = new ToolExecutor(createReadToolsRegistry());
 
     await expect(
-      executor.execute(createToolCall("grep", { pattern: "alpha", include: "**/*.ts" }), {
-        workspace: createWorkspace(root),
-      }),
+      executor.execute(createToolCall("grep", { pattern: "alpha", include: "**/*.ts" }), createToolContext(root)),
     ).resolves.toMatchObject({
       content: ["src/main.ts:1:alpha", "src/main.ts:3:alpha beta"].join("\n"),
       metadata: { pattern: "alpha", include: "**/*.ts", matchCount: 2, truncated: false },
@@ -205,7 +327,7 @@ describe("grep", () => {
     const executor = new ToolExecutor(createReadToolsRegistry());
 
     await expect(
-      executor.execute(createToolCall("grep", { pattern: "[" }), { workspace: createWorkspace(root) }),
+      executor.execute(createToolCall("grep", { pattern: "[" }), createToolContext(root)),
     ).resolves.toMatchObject({
       isError: true,
     });
@@ -220,9 +342,7 @@ describe("grep", () => {
     );
 
     const executor = new ToolExecutor(createReadToolsRegistry());
-    const result = await executor.execute(createToolCall("grep", { pattern: "match" }), {
-      workspace: createWorkspace(root),
-    });
+    const result = await executor.execute(createToolCall("grep", { pattern: "match" }), createToolContext(root));
 
     expect(result.content.startsWith("Result truncated:")).toBe(true);
     expect(result.metadata).toMatchObject({ matchCount: MAX_GREP_MATCHES, truncated: true });
@@ -235,7 +355,19 @@ function createReadToolsRegistry(): ToolRegistry {
   registry.register(listFilesTool);
   registry.register(globTool);
   registry.register(grepTool);
+  registry.register(editFileTool);
+  registry.register(writeFileTool);
   return registry;
+}
+
+function createToolContext(root: string, approved = true): ToolContext {
+  return {
+    workspace: createWorkspace(root),
+    readTracker: new ReadTracker(),
+    async requestApproval() {
+      return { status: approved ? "approved" as const : "rejected" as const };
+    },
+  };
 }
 
 function createToolCall(name: string, input: unknown): LlmToolCallContent {

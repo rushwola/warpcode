@@ -85,7 +85,7 @@ npm run typecheck
 命令说明：
 
 - `npm install`：安装项目依赖。
-- `npm run dev`：启动当前 CLI 入口。v0.3 阶段会进入带只读工作区探索工具的交互式 agent 模式。
+- `npm run dev`：启动当前 CLI 入口。v0.4 阶段会进入带只读探索和用户确认文件编辑能力的交互式 agent 模式。
 - `npm test`：以 watch 模式运行测试。
 - `npm test -- --run`：单次运行全部测试，适合提交前验证。
 - `npm run typecheck`：执行 TypeScript 类型检查。
@@ -139,7 +139,7 @@ LoopForge 将逐步实现以下能力：
    手写模型调用循环，处理模型输出、工具调用、工具结果回灌和任务终止。
 
 2. **Tool System**  
-   当前 v0.3 已提供 `read_file`、`list_files`、`glob`、`grep` 四个只读工作区探索工具。后续阶段会继续加入文件编辑、命令执行、git diff 等编程工具。
+   当前 v0.4 已提供 `read_file`、`list_files`、`glob`、`grep` 四个只读工作区探索工具，以及需要 diff preview 和用户确认的 `edit_file` / `write_file` 文件编辑工具。后续阶段会继续加入命令执行、测试验证等编程工具。
 
 3. **Permission Gate**  
    对文件写入、命令执行、删除、外部副作用等操作进行确认或拦截。
@@ -203,7 +203,7 @@ LoopForge 遵循以下原则：
 
 LoopForge 会按照渐进式原则迭代：先跑通最小 agent loop，再逐步加入工具系统、权限、上下文、memory、skills、hooks、subagent 和 TUI。
 
-详见 [docs/roadmap.md](docs/roadmap.md)。当前实现阶段是 [v0.3 Workspace Read Agent](docs/stages/v0.3-workspace-read-agent.md)，重点是只读读取和搜索能力；它仍然不写文件、不执行 shell、不做自动修复。
+详见 [docs/roadmap.md](docs/roadmap.md)。当前实现阶段是 [v0.4 File Edit Agent](docs/stages/v0.4-file-edit-agent.md)，重点是在 read-before-write、staleness check、diff preview 和用户确认保护下修改文件；它仍然不执行 shell、不自动运行测试、不自动提交。
 
 ## 安全说明
 
@@ -224,4 +224,4 @@ LoopForge 使用 MIT License 开源。
 
 ## 一句话说明
 
-**LoopForge 是一个从零裸写的本地编程 Agent Harness，目标是通过构建一个简化版 Claude Code / opencode，完整学习并实践 coding agent 的核心运行机制，最终形成一个功能轻量但架构完整、可持续演进的编程智能体产品。**
+**LoopForge 是一个从零裸写的本地编程 Agent Harness，旨在通过构建简化版 Claude Code，学习 coding agent 核心机制，形成轻量但完整的编程智能体产品。**
