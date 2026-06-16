@@ -1,0 +1,151 @@
+/** 权限系统的基础行为类型。 */
+export type PermissionBehavior = "allow" | "confirm" | "deny";
+
+/**
+ * 当前 session 的权限工作模式。
+ *
+ * PermissionMode 只影响“普通确认”如何被处理，不应绕过 workspace path safety 等硬安全边界。
+ */
+export type PermissionMode =
+  /** 默认交互模式：只读工具直接允许，有副作用操作通常需要用户确认。 */
+  | "default"
+  /** 非交互模式：不能询问用户，原本需要 confirm 的操作会转为 deny。 */
+  | "dontAsk"
+  /** 自动接受文件编辑确认：edit_file / write_file 可跳过确认，但不能绕过硬安全检查。 */
+  | "acceptEdits"
+  /** YOLO 类模式：普通确认可自动放行，但仍不能绕过 workspace / 敏感路径等硬安全边界。 */
+  | "bypassPermissions";
+
+export type PermissionRule = {
+  /** 工具名，例如 read_file、edit_file、write_file、bash。 */
+  tool: string;
+  /** 命中规则后的基础权限行为。 */
+  behavior: PermissionBehavior;
+  /** v0.5 先预留更细粒度匹配字段，后续可用于 bash command 或 path 匹配。 */
+  pattern?: string;
+};
+
+export type PermissionModeConfig = {
+  /** 当前模式下额外配置的权限规则；会优先于内置默认规则匹配。 */
+  rules?: PermissionRule[];
+};
+
+/**
+ * `.loopforge/config.json` 配置文件中 permissions 字段的类型定义。
+ *
+ * 对应配置文件结构：
+ * ```json
+ * {
+ *   "permissions": {
+ *     "defaultMode": "default",
+ *     "modes": {
+ *       "default": { "rules": [...] },
+ *       "acceptEdits": { "rules": [...] }
+ *     }
+ *   }
+ * }
+ * ```
+ *
+ * 加载逻辑见 {@link loadPermissionPolicy}。
+ */
+export type PermissionConfig = {
+  /** 项目默认权限模式；未来可以被 CLI 参数或 session 命令覆盖。 */
+  defaultMode?: PermissionMode;
+  /** 按模式分组的规则配置；运行时选择哪个 mode，就只加载该 mode 下的 rules。 */
+  modes?: Partial<Record<PermissionMode, PermissionModeConfig>>;
+};
+
+/**
+ * 运行时规则的来源。
+ *
+ * - `config`：来自用户在 `.loopforge/config.json` 中为当前 mode 配置的规则。
+ * - `default`：来自 LoopForge 内置默认策略的兜底规则。
+ */
+export type PermissionRuleSource = "config" | "default";
+
+export type ResolvedPermissionRule = PermissionRule & {
+  /** 规则来源：用户配置文件，或 LoopForge 内置默认策略。 */
+  source: PermissionRuleSource;
+  /** 如果规则来自配置文件，记录它属于哪个 PermissionMode 分组。 */
+  sourceMode?: PermissionMode;
+};
+
+export type PermissionPolicy = {
+  /** 当前 session 实际生效的权限模式，用来解释 rules 产生的基础行为。 */
+  mode: PermissionMode;
+  /**
+   * 当前 mode 生效的运行时规则列表。
+   *
+   * 与配置文件中的 PermissionRule 不同，这里使用 ResolvedPermissionRule 保留 source/sourceMode，
+   * 让 PermissionGate 能区分“默认规则”和“当前 mode 下用户显式配置的规则”。
+   */
+  rules: ResolvedPermissionRule[];
+};
+
+/**
+ * PermissionGate 对一次具体工具调用计算出的最终决策。
+ *
+ * 它不是配置规则本身，而是 ToolCall + PermissionPolicy + PermissionMode 组合后的运行时结果。
+ */
+export type PermissionDecision =
+  | {
+      /** 允许直接执行工具。 */
+      behavior: "allow";
+      /** 机器可读原因码，用于 metadata、session log 和测试断言。 */
+      decisionReason: string;
+    }
+  | {
+      /** 需要用户确认后才能继续。 */
+      behavior: "confirm";
+      /** 展示给用户或回灌给模型的可读说明。 */
+      message: string;
+      /** 机器可读原因码，用于 metadata、session log 和测试断言。 */
+      decisionReason: string;
+    }
+  | {
+      /** 直接拒绝，不执行工具。 */
+      behavior: "deny";
+      /** 展示给用户或作为拒绝类 tool_result.content 的可读说明。 */
+      message: string;
+      /** 机器可读原因码，用于 metadata、session log 和测试断言。 */
+      decisionReason: string;
+    };
+
+export type PermissionCheckInput = {
+  /** 模型请求调用的工具名。 */
+  toolName: string;
+  /** 模型传入的工具参数，供权限系统做路径、命令等细粒度判断。 */
+  toolInput: Record<string, unknown>;
+  /** ToolDefinition 上声明的只读标记；没有明确规则时只读工具通常默认 allow。 */
+  isReadOnly: boolean;
+};
+
+export type PermissionPrompt = {
+  /** 请求权限的工具名，例如 edit_file、write_file、bash。 */
+  toolName: string;
+  /** 展示给用户的确认说明，也可作为拒绝类 tool_result.content 的基础文案。 */
+  message: string;
+  /** 关联的 workspace 相对路径；文件编辑类权限请求通常会提供。 */
+  path?: string;
+  /** 文件编辑类工具的 diff preview。 */
+  diff?: string;
+  /** bash 类工具的命令预览。 */
+  command?: string;
+};
+
+export type PermissionPromptResult = {
+  /** 用户对本次权限请求的选择；approved 才允许继续提交副作用。 */
+  status: "approved" | "rejected";
+};
+
+export type BashRiskLevel =
+  /** 只查看信息，不修改工作区或外部状态，例如 git status / pwd。 */
+  | "read_only"
+  /** 测试、类型检查、lint、构建等验证命令。 */
+  | "test_or_build"
+  /** 会修改 workspace 内文件的命令，例如格式化、eslint --fix、生成代码。 */
+  | "workspace_write"
+  /** 可能访问网络、安装依赖、推送远端或影响外部状态的命令。 */
+  | "network_or_external"
+  /** 明显危险的命令，例如删除大量文件、提权或破坏性磁盘操作。 */
+  | "dangerous";

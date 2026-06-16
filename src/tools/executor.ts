@@ -1,5 +1,7 @@
 import type { LlmToolCallContent, LlmToolResultContent } from "../llm/provider.js";
-import type { ToolContext, ToolResult } from "./types.js";
+import { PermissionGate } from "../permissions/gate.js";
+import type { PermissionDecision } from "../permissions/types.js";
+import type { PreparedToolAction, ToolContext, ToolExecutionContext, ToolResult } from "./types.js";
 import { ToolRegistry } from "./registry.js";
 
 /**
@@ -20,7 +22,10 @@ import { ToolRegistry } from "./registry.js";
  * 再把它追加到 LlmMessage[] 中回灌给模型。
  */
 export class ToolExecutor {
-  constructor(private readonly registry: ToolRegistry) {}
+  constructor(
+    private readonly registry: ToolRegistry,
+    readonly permissionGate: PermissionGate,
+  ) {}
 
   /**
    * 执行一次模型请求的工具调用。
@@ -33,7 +38,7 @@ export class ToolExecutor {
    */
   async execute(
     toolCall: LlmToolCallContent,
-    context: ToolContext,
+    context: ToolExecutionContext,
   ): Promise<LlmToolResultContent> {
     /**
      * 第一步：根据工具名查找内部可执行工具定义。
@@ -67,14 +72,53 @@ export class ToolExecutor {
       });
     }
 
+    const decision = this.permissionGate.checkToolCall({
+      toolName: toolCall.name,
+      toolInput: toolCall.input,
+      isReadOnly: tool.isReadOnly,
+    });
+
+    if (decision.behavior === "deny") {
+      return createToolResult(toolCall.id, createPermissionDeniedResult(decision));
+    }
+
     try {
       /**
-       * 第二步：调用具体工具自己的运行逻辑。
+       * 第二步：执行工具。
        *
-       * 注意这里调用的是 `tool.run`，不是 ToolExecutor 自己处理业务。
-       * ToolExecutor 负责执行编排，ToolDefinition.run 负责具体工具行为。
+       * 有 prepare 的工具走 two-phase 流程：先准备可确认动作，再由 ToolExecutor 统一处理
+       * prepared-action 权限确认，最后才 commit 副作用。没有 prepare 的工具继续直接 run。
        */
-      const result = await tool.run(toolCall.input, context);
+      let result: ToolResult;
+
+      if (tool.prepare) {
+        /**
+         * 有 prepare 的工具走 two-phase 流程。
+         *
+         * prepare 只生成可确认动作，例如 diff preview；真正的副作用封装在 preparedAction.commit 中，
+         * 后续由 executePreparedToolAction 在权限允许或用户确认后调用。
+         */
+        result = await this.executePreparedToolAction(
+          toolCall.name,
+          await tool.prepare(toolCall.input, context.businessContext),
+          context,
+        );
+      } else if (tool.run) {
+        /**
+         * 没有 prepare 的工具走 run-only 流程。
+         *
+         * 这类工具通常是只读工具，或者未来某些不需要 preview 的简单工具。如果权限策略要求
+         * confirm，executeRunnableToolAction 会生成通用确认提示；否则直接调用 run。
+         */
+        result = await this.executeRunnableToolAction(toolCall.name, tool.run, toolCall.input, decision, context);
+      } else {
+        /**
+         * ToolDefinition 至少应该实现 prepare 或 run 之一。
+         *
+         * 这里是运行时兜底，避免无效工具定义让 executor 崩溃。
+         */
+        result = createInvalidToolDefinitionResult(toolCall.name);
+      }
 
       /**
        * 第三步：把工具内部结果包装成 LLM 可理解的 tool_result content block。
@@ -93,6 +137,70 @@ export class ToolExecutor {
       });
     }
   }
+
+  private async executeRunnableToolAction(
+    toolName: string,
+    run: (input: Record<string, unknown>, context: ToolContext) => Promise<ToolResult>,
+    input: Record<string, unknown>,
+    decision: PermissionDecision,
+    context: ToolExecutionContext,
+  ): Promise<ToolResult> {
+    /**
+     * run-only 工具没有 prepared action，因此如果权限决策要求 confirm，ToolExecutor 只能生成
+     * 通用确认提示。只读工具默认 allow，不会走到这里；这里主要服务未来“无需 preview 但仍需确认”的工具。
+     */
+    if (decision.behavior === "confirm") {
+      const approval = await context.requestPermission({
+        toolName,
+        message: decision.message,
+      });
+
+      if (approval.status === "rejected") {
+        return createUserRejectedResult(toolName, decision);
+      }
+    }
+
+    return run(input, context.businessContext);
+  }
+
+  private async executePreparedToolAction(
+    toolName: string,
+    preparedAction: PreparedToolAction,
+    context: ToolExecutionContext,
+  ): Promise<ToolResult> {
+    /**
+     * prepared action 已经包含 diff / command 等可确认材料。
+     *
+     * 这里再次交给 PermissionGate，是为了让 PermissionMode 作用于“准备好的副作用动作”：
+     * 例如 acceptEdits 可以自动批准 edit_file/write_file，dontAsk 可以把 confirm 转成 deny。
+     */
+    const decision = this.permissionGate.checkPreparedAction(preparedAction.prompt);
+
+    if (decision.behavior === "deny") {
+      /** 策略直接拒绝时，不调用 commit，保证副作用不会发生。 */
+      return createPermissionDeniedResult(decision);
+    }
+
+    if (decision.behavior === "confirm") {
+      /**
+       * 只有确实需要用户确认时，才通过执行上下文里的 requestPermission 进入入口交互层。
+       * CLI / TUI / IDE 可以用不同方式展示 preparedAction.prompt。
+       */
+      const approval = await context.requestPermission(preparedAction.prompt);
+
+      if (approval.status === "rejected") {
+        /** 用户拒绝同样不能调用 commit，并且要把拒绝结果作为 tool_result 回灌给模型。 */
+        return createUserRejectedResult(toolName, decision);
+      }
+    }
+
+    /**
+     * 只有 allow 或用户确认 approved 后，才真正提交副作用。
+     *
+     * commit 内部仍应保留必要的安全检查，例如文件编辑工具的二次 staleness check。
+     */
+    return preparedAction.commit();
+  }
 }
 
 /**
@@ -101,6 +209,39 @@ export class ToolExecutor {
  * ToolResult 属于工具层，只描述工具自身执行后的结果；LlmToolResultContent 属于 LLM
  * message 层，必须额外包含 toolCallId，告诉模型这个结果对应哪一次 tool call。
  */
+function createPermissionDeniedResult(decision: PermissionDecision): ToolResult {
+  return {
+    content: decision.behavior === "deny" ? decision.message : "Permission denied.",
+    isError: true,
+    metadata: {
+      permission: {
+        behavior: "deny",
+        decisionReason: decision.decisionReason,
+      },
+    },
+  };
+}
+
+function createUserRejectedResult(toolName: string, decision: PermissionDecision): ToolResult {
+  return {
+    content: `User rejected ${toolName}.`,
+    isError: true,
+    metadata: {
+      permission: {
+        behavior: "deny",
+        decisionReason: decision.behavior === "confirm" ? "user_rejected" : decision.decisionReason,
+      },
+    },
+  };
+}
+
+function createInvalidToolDefinitionResult(toolName: string): ToolResult {
+  return {
+    content: `Invalid tool definition for ${toolName}: expected run or prepare.`,
+    isError: true,
+  };
+}
+
 function createToolResult(
   toolCallId: string,
   result: ToolResult,

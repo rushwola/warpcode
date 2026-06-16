@@ -1,0 +1,22 @@
+import type { PermissionPolicy, ResolvedPermissionRule } from "./types.js";
+
+/**
+ * v0.5 的内置默认权限策略。
+ *
+ * 没有 `.loopforge/config.json` 时使用这份策略，保证 LoopForge 开箱即用且默认安全。
+ */
+const DEFAULT_RULES: ResolvedPermissionRule[] = [
+  { tool: "read_file", behavior: "allow", source: "default" },
+  { tool: "list_files", behavior: "allow", source: "default" },
+  { tool: "glob", behavior: "allow", source: "default" },
+  { tool: "grep", behavior: "allow", source: "default" },
+  { tool: "edit_file", behavior: "confirm", source: "default" },
+  { tool: "write_file", behavior: "confirm", source: "default" },
+  /** v0.5 尚未实现 bash tool，但先预留权限策略位置，供 v0.6 接入。 */
+  { tool: "bash", behavior: "confirm", source: "default" },
+];
+
+export const DEFAULT_PERMISSION_POLICY: PermissionPolicy = {
+  mode: "default",
+  rules: DEFAULT_RULES,
+};

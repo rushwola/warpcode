@@ -5,6 +5,8 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { runAgent } from "../src/agent/run-agent.js";
+import { PermissionGate } from "../src/permissions/gate.js";
+import { DEFAULT_PERMISSION_POLICY } from "../src/permissions/default-policy.js";
 import type { LlmChatRequest, LlmProvider, LlmStreamEvent } from "../src/llm/provider.js";
 import { ToolExecutor } from "../src/tools/executor.js";
 import { ReadTracker } from "../src/tools/read-tracker.js";
@@ -45,8 +47,8 @@ describe("runAgent", () => {
       model: "test-model",
       messages: baseMessages,
       tools: registry,
-      toolExecutor: new ToolExecutor(registry),
-      toolContext: createToolContext(process.cwd()),
+      toolExecutor: new ToolExecutor(registry, new PermissionGate(DEFAULT_PERMISSION_POLICY)),
+      toolExecutionContext: createToolContext(process.cwd()),
     });
 
     expect(result.stopReason).toBe("done");
@@ -92,8 +94,8 @@ describe("runAgent", () => {
       model: "test-model",
       messages: baseMessages,
       tools: registry,
-      toolExecutor: new ToolExecutor(registry),
-      toolContext: createToolContext(process.cwd()),
+      toolExecutor: new ToolExecutor(registry, new PermissionGate(DEFAULT_PERMISSION_POLICY)),
+      toolExecutionContext: createToolContext(process.cwd()),
     });
 
     expect(result.stopReason).toBe("done");
@@ -165,8 +167,8 @@ describe("runAgent", () => {
       model: "test-model",
       messages: baseMessages,
       tools: registry,
-      toolExecutor: new ToolExecutor(registry),
-      toolContext: createToolContext(root),
+      toolExecutor: new ToolExecutor(registry, new PermissionGate(DEFAULT_PERMISSION_POLICY)),
+      toolExecutionContext: createToolContext(root),
     });
 
     expect(provider.requests[0]?.tools?.map((tool) => tool.name)).toEqual(["glob", "read_file"]);
@@ -214,8 +216,8 @@ describe("runAgent", () => {
       model: "test-model",
       messages: baseMessages,
       tools: registry,
-      toolExecutor: new ToolExecutor(registry),
-      toolContext: createToolContext(process.cwd()),
+      toolExecutor: new ToolExecutor(registry, new PermissionGate(DEFAULT_PERMISSION_POLICY)),
+      toolExecutionContext: createToolContext(process.cwd()),
     });
 
     expect(result.stopReason).toBe("error");
@@ -250,8 +252,8 @@ describe("runAgent", () => {
       model: "test-model",
       messages: baseMessages,
       tools: registry,
-      toolExecutor: new ToolExecutor(registry),
-      toolContext: createToolContext(process.cwd()),
+      toolExecutor: new ToolExecutor(registry, new PermissionGate(DEFAULT_PERMISSION_POLICY)),
+      toolExecutionContext: createToolContext(process.cwd()),
       maxTurns: 2,
     });
 
@@ -278,9 +280,11 @@ class MockProvider implements LlmProvider {
 
 function createToolContext(root: string) {
   return {
-    workspace: createWorkspace(root),
-    readTracker: new ReadTracker(),
-    async requestApproval() {
+    businessContext: {
+      workspace: createWorkspace(root),
+      readTracker: new ReadTracker(),
+    },
+    async requestPermission() {
       return { status: "approved" as const };
     },
   };

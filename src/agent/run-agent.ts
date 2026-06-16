@@ -6,7 +6,7 @@ import {
   type LlmToolCallContent,
   type LlmToolResultContent,
 } from "../llm/provider.js";
-import type { ToolContext } from "../tools/types.js";
+import type { ToolExecutionContext } from "../tools/types.js";
 import { ToolExecutor } from "../tools/executor.js";
 import { ToolRegistry } from "../tools/registry.js";
 import { LoopForgeError } from "../utils/errors.js";
@@ -79,7 +79,7 @@ export type RunAgentCallbacks = {
  * - provider：模型调用抽象。
  * - tools：工具注册表，用于导出 LLM 可见的工具 schema。
  * - toolExecutor：工具执行入口。
- * - toolContext：工具运行时上下文，例如 workspace。
+ * - toolExecutionContext：工具运行时上下文，例如 workspace。
  *
  * 这种依赖注入方式可以保持 main loop 极简，也让测试可以注入 mock provider / mock tool。
  */
@@ -89,7 +89,7 @@ export type RunAgentInput = {
   messages: LlmMessage[];
   tools: ToolRegistry;
   toolExecutor: ToolExecutor;
-  toolContext: ToolContext;
+  toolExecutionContext: ToolExecutionContext;
   maxTurns?: number;
   callbacks?: RunAgentCallbacks;
 };
@@ -192,7 +192,7 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
     const toolResults = await executeToolCalls({
       toolCalls: turn.toolCalls,
       toolExecutor: input.toolExecutor,
-      toolContext: input.toolContext,
+      toolExecutionContext: input.toolExecutionContext,
       callbacks: input.callbacks,
     });
 
@@ -360,13 +360,13 @@ async function handleStreamEvent(
 async function executeToolCalls(input: {
   toolCalls: LlmToolCallContent[];
   toolExecutor: ToolExecutor;
-  toolContext: ToolContext;
+  toolExecutionContext: ToolExecutionContext;
   callbacks?: RunAgentCallbacks;
 }): Promise<LlmToolResultContent[]> {
   const results: LlmToolResultContent[] = [];
 
   for (const toolCall of input.toolCalls) {
-    const result = await input.toolExecutor.execute(toolCall, input.toolContext);
+    const result = await input.toolExecutor.execute(toolCall, input.toolExecutionContext);
     results.push(result);
     await input.callbacks?.onToolResult?.(result);
   }

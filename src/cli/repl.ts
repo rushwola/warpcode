@@ -5,7 +5,8 @@ import { runAgent } from "../agent/run-agent.js";
 import type { LlmMessage, LlmProvider } from "../llm/provider.js";
 import type { SessionLog } from "../persistence/session-log.js";
 import { ToolExecutor } from "../tools/executor.js";
-import type { ToolApprovalRequest, ToolContext } from "../tools/types.js";
+import type { PermissionPrompt } from "../permissions/types.js";
+import type { ToolBusinessContext, ToolExecutionContext } from "../tools/types.js";
 import { ToolRegistry } from "../tools/registry.js";
 
 /**
@@ -20,7 +21,7 @@ export type RunReplOptions = {
   sessionLog: SessionLog;
   tools: ToolRegistry;
   toolExecutor: ToolExecutor;
-  toolContext: ToolContext;
+  toolBusinessContext: ToolBusinessContext;
 };
 
 /**
@@ -42,7 +43,9 @@ const SYSTEM_MESSAGE: LlmMessage = {
         "You cannot access files outside the workspace.",
         "You cannot run shell commands, run tests, or commit changes in this stage.",
         "Before modifying an existing file, read it first with read_file. Truncated read_file results are not safe for editing.",
-        "All file modifications require user approval after a diff preview. If the user rejects a change, do not try to force it.",
+        "Tool execution is controlled by LoopForge's permission system.",
+        "Read-only tools are usually allowed without confirmation.",
+        "File edits may require user confirmation after a diff preview. If a tool call is denied or rejected by the user, respect the tool_result and do not try to force it.",
         "Use edit_file for small targeted replacements. Use write_file only for creating files or full-file rewrites.",
         "For project understanding tasks, use list_files, glob, and grep to discover relevant files before reading many files one by one.",
         "Be concise and clear.",
@@ -61,16 +64,26 @@ export async function runRepl(options: RunReplOptions): Promise<void> {
   const rl = createInterface({ input, output });
 
   /**
-   * 基于 main.ts 传入的基础 ToolContext，补上 REPL 专属的用户确认实现。
+   * 组装 ToolExecutor 使用的执行上下文。
    *
-   * `...options.toolContext` 是对象展开语法：它会先复制 workspace、readTracker 等已有字段。
-   * 后面重新定义的 requestApproval 会覆盖 main.ts 中的占位实现。这样工具层仍然只依赖
-   * ToolContext 抽象，而真正的终端提问逻辑留在 REPL 这一层，因为只有这里持有 readline。
+   * businessContext 只包含工具业务逻辑需要的 workspace / readTracker；requestPermission 只给
+   * ToolExecutor 用于 two-phase 的 confirm 阶段，具体工具不会直接持有终端交互能力。
    */
-  const toolContext: ToolContext = {
-    ...options.toolContext,
-    requestApproval(request) {
-      return askApproval(rl, request);
+  const permissionGate = options.toolExecutor.permissionGate;
+  const toolExecutionContext: ToolExecutionContext = {
+    businessContext: options.toolBusinessContext,
+    async requestPermission(request) {
+      const decision = permissionGate.checkPreparedAction(request);
+
+      if (decision.behavior === "allow") {
+        return { status: "approved" };
+      }
+
+      if (decision.behavior === "deny") {
+        return { status: "rejected" };
+      }
+
+      return askPermission(rl, request);
     },
   };
   let messages: LlmMessage[] = [SYSTEM_MESSAGE];
@@ -153,7 +166,7 @@ export async function runRepl(options: RunReplOptions): Promise<void> {
         messages,
         tools: options.tools,
         toolExecutor: options.toolExecutor,
-        toolContext,
+        toolExecutionContext,
         callbacks: {
           onTextDelta(text) {
             /** 文本 delta 直接写到 stdout，保留 streaming 输出体验。 */
@@ -238,18 +251,27 @@ function createUserMessage(text: string): LlmMessage {
   };
 }
 
-async function askApproval(
+async function askPermission(
   rl: ReturnType<typeof createInterface>,
-  request: ToolApprovalRequest,
+  request: PermissionPrompt,
 ): Promise<{ status: "approved" | "rejected" }> {
-  console.log(`\n[approval] ${request.toolName} wants to modify ${request.path}`);
-  console.log(request.diff);
+  console.log(`\n[permission] ${request.toolName}`);
+  console.log(request.message);
+
+  if (request.diff) {
+    console.log(request.diff);
+  }
+
+  if (request.command) {
+    console.log(`Command: ${request.command}`);
+  }
 
   /**
    * 空回车默认拒绝。
    *
-   * v0.4 只做最小写入确认，不记住用户选择，也不实现 allow/deny policy。
+   * v0.5 只做最小权限交互，不记住用户选择，也不实现权限规则管理 UI。
    */
-  const answer = (await rl.question(`Approve edit to ${request.path}? [y/N] `)).trim().toLowerCase();
+  const target = request.path ? ` for ${request.path}` : "";
+  const answer = (await rl.question(`Approve ${request.toolName}${target}? [y/N] `)).trim().toLowerCase();
   return { status: answer === "y" || answer === "yes" ? "approved" : "rejected" };
 }

@@ -1,7 +1,7 @@
 import { LoopForgeError } from "../utils/errors.js";
-import { hashContent } from "./read-tracker.js";
 import { renderUnifiedDiff } from "./diff.js";
-import type { ApprovalStatus, JsonSchema, ToolDefinition, ToolResult } from "./types.js";
+import { hashContent } from "./read-tracker.js";
+import type { ApprovalStatus, JsonSchema, PreparedToolAction, ToolContext, ToolDefinition, ToolResult } from "./types.js";
 
 /**
  * edit_file 工具的输入类型。
@@ -61,8 +61,8 @@ export const editFileInputSchema: JsonSchema = {
 /**
  * 对已有文件执行精确字符串替换的写入工具。
  *
- * edit_file 是 v0.4 的首选修改工具：它要求模型先 read_file，再用文件中真实存在且唯一的
- * oldString 做局部替换。真正落盘前会展示 diff 并请求用户确认。
+ * v0.5 起，edit_file 采用 two-phase 结构：prepare 阶段只生成候选修改和 diff preview，
+ * commit 阶段才真正写入文件。用户确认由 ToolExecutor 在两个阶段之间统一处理。
  */
 export const editFileTool: ToolDefinition<EditFileInput> = {
   name: "edit_file",
@@ -78,116 +78,56 @@ export const editFileTool: ToolDefinition<EditFileInput> = {
    */
   isConcurrencySafe: false,
 
-  async run(input, context): Promise<ToolResult> {
+  async prepare(input, context): Promise<PreparedToolAction> {
     /**
-     * 第一步：校验模型输入。
-     *
-     * ToolExecutor 只保证 input 是普通对象，具体字段是否为非空字符串、oldString 和
-     * newString 是否不同，仍然必须由工具自己检查。
+     * prepare 阶段只负责生成可确认的编辑动作，不直接写入磁盘。
+     * 真正的 workspace.writeFile 被封装在 commit 中，由 ToolExecutor 在权限通过后调用。
      */
+    /** 第一步：把模型输入校验并归一化成工具内部可安全使用的结构。 */
     const parsed = parseEditFileInput(input);
 
     /**
-     * 第二步：检查 read-before-write 约束。
+     * 第二步：准备编辑目标。
      *
-     * edit_file 只能修改当前 session 中已经完整 read_file 过的文件。没有 snapshot 说明模型
-     * 可能在盲写，因此直接拒绝，不进入 diff 或用户确认阶段。
+     * edit_file 只修改已有文件，因此必须确认：
+     * 1. 文件在当前 session 中被完整 read_file 过
+     * 2. 文件内容没有在 read 后变化
+     * 3. oldString 在文件中精确出现一次
      */
-    const snapshot = context.readTracker.getSnapshot(parsed.path);
-
-    if (!snapshot) {
-      return createEditError(parsed.path, "File must be read with read_file before edit_file can modify it.");
-    }
+    const target = await prepareEditTarget(parsed, context);
 
     /**
-     * 第三步：重新读取当前磁盘内容。
+     * 第三步：基于旧内容和替换结果生成 diff preview。
      *
-     * 这里不复用 snapshot 中的旧内容，因为 snapshot 只保存 hash 和元信息；重新读取可以拿到
-     * 最新文件内容，用于 staleness check、oldString 唯一性检查和生成新内容。
+     * preview 只是给用户确认用，此时还没有写入磁盘。
      */
-    const currentFile = await context.workspace.readFileWithMeta(parsed.path);
-
-    if (currentFile.truncated) {
-      return createEditError(parsed.path, "File is too large to edit safely because read_file would be truncated.");
-    }
-
-    /**
-     * 第四步：staleness check。
-     *
-     * 如果当前文件 hash 和最近一次 read_file 记录的 hash 不一致，说明文件已被用户或其他进程
-     * 改过。继续写入会覆盖模型没看过的新内容，所以要求模型重新读取。
-     */
-    if (hashContent(currentFile.content) !== snapshot.contentHash) {
-      return createEditError(parsed.path, "File changed since it was last read. Please read the file again before editing.");
-    }
-
-    /**
-     * 第五步：确保 oldString 是唯一定位点。
-     *
-     * 0 次表示模型给出的原文不在文件中；多次表示替换目标不明确。两种情况都不能安全编辑。
-     */
-    const occurrenceCount = countOccurrences(currentFile.content, parsed.oldString);
-
-    if (occurrenceCount === 0) {
-      return createEditError(parsed.path, "oldString was not found in the file.");
-    }
-
-    if (occurrenceCount > 1) {
-      return createEditError(parsed.path, "oldString appears multiple times. Provide a more specific string.");
-    }
-
-    /**
-     * 第六步：生成新文件内容和 diff preview。
-     *
-     * 此时还没有写入磁盘，只是在内存中计算候选结果，并把 diff 交给用户确认。
-     */
-    const newContent = currentFile.content.replace(parsed.oldString, parsed.newString);
-    const diff = renderUnifiedDiff({
-      path: parsed.path,
-      oldContent: currentFile.content,
-      newContent,
-    });
-
-    /**
-     * 第七步：请求用户确认。
-     *
-     * v0.4 只实现最小确认，不实现完整 Permission Policy；用户拒绝时必须保证文件不变。
-     */
-    const approval = await context.requestApproval({
-      toolName: "edit_file",
-      path: parsed.path,
-      diff,
-    });
-
-    if (approval.status === "rejected") {
-      return {
-        content: `User rejected the edit to ${parsed.path}.`,
-        isError: true,
-        metadata: createMetadata(parsed.path, currentFile.sizeBytes, byteLength(newContent), "rejected"),
-      };
-    }
-
-    /**
-     * 第八步：用户批准后才真正写入文件。
-     *
-     * 写入仍然通过 Workspace，确保最终落盘动作继续受 workspace root 边界保护。
-     */
-    const written = await context.workspace.writeFile(parsed.path, newContent);
-
-    /**
-     * 写入成功后刷新 snapshot。
-     *
-     * 这样同一 session 中可以继续基于最新内容编辑同一文件，而不必每次写入后都强制重新读取。
-     */
-    context.readTracker.updateAfterWrite(written.path, newContent, written.sizeBytes);
+    const preview = createEditPreview(parsed, target);
 
     return {
-      content: [`Applied edit to ${written.path}.`, diff].join("\n"),
-      metadata: createMetadata(written.path, currentFile.sizeBytes, written.sizeBytes, "approved"),
+      /**
+       * prompt 是给 PermissionGate 和用户交互层看的确认材料。
+       *
+       * ToolExecutor 会用它决定是否需要询问用户；CLI / TUI / IDE 可以用其中的 path 和 diff
+       * 渲染确认界面。
+       */
+      prompt: {
+        toolName: "edit_file",
+        message: `Approve edit to ${parsed.path}?`,
+        path: parsed.path,
+        diff: preview.diff,
+      },
+      /**
+       * prepare 阶段还没有请求确认，所以 approvalStatus 记录为 not_requested。
+       */
+      metadata: createMetadata(parsed.path, target.oldSizeBytes, preview.newSizeBytes, "not_requested"),
+      commit() {
+        return commitEditFile(parsed, target, preview, context);
+      },
     };
   },
 };
 
+/** 校验 edit_file 的模型输入，并把错误统一转换为清晰的工具错误。 */
 function parseEditFileInput(input: EditFileInput): EditFileInput {
   if (typeof input.path !== "string" || input.path.trim() === "") {
     throw new LoopForgeError("edit_file requires a non-empty string path.");
@@ -208,11 +148,137 @@ function parseEditFileInput(input: EditFileInput): EditFileInput {
   return input;
 }
 
-function createEditError(path: string, content: string): ToolResult {
+type PreparedEditTarget = {
+  oldContent: string;
+  oldSizeBytes: number;
+  preparedHash: string;
+};
+
+async function prepareEditTarget(input: EditFileInput, context: ToolContext): Promise<PreparedEditTarget> {
+  /**
+   * 编辑已有文件前，必须能找到当前 session 中完整 read_file 产生的快照。
+   *
+   * 这是 edit_file 的核心安全假设：模型只能修改它已经完整读过的内容。
+   */
+  const snapshot = context.readTracker.getSnapshot(input.path);
+
+  if (!snapshot) {
+    throw new LoopForgeError("File must be read with read_file before edit_file can modify it.");
+  }
+
+  /**
+   * 再次读取磁盘文件，用来做 staleness check 和 oldString 精确匹配。
+   *
+   * 即使 snapshot 存在，磁盘文件也可能在 read 之后被用户或其他进程修改。
+   */
+  const currentFile = await context.workspace.readFileWithMeta(input.path);
+
+  /**
+   * 如果文件太大而只能截断读取，就不能安全编辑。
+   *
+   * 因为模型没有看过完整文件内容，oldString 匹配可能不正确，diff preview 也不能代表
+   * 完整的编辑效果。
+   */
+  if (currentFile.truncated) {
+    throw new LoopForgeError("File is too large to edit safely because read_file would be truncated.");
+  }
+
+  const preparedHash = hashContent(currentFile.content);
+
+  /**
+   * 第一次 staleness check：确认当前磁盘内容仍然是模型上次 read_file 看到的版本。
+   *
+   * 如果文件已经变化，模型基于过期内容生成的 oldString 可能已经无效或位置错误。
+   */
+  if (preparedHash !== snapshot.contentHash) {
+    throw new LoopForgeError("File changed since it was last read. Please read the file again before editing.");
+  }
+
+  /**
+   * oldString 唯一性检查。
+   *
+   * edit_file 采用精确字符串替换，不是 patch 语义；如果 oldString 出现多次，工具无法判断
+   * 模型想改哪一处，也不能保证 diff 就是用户批准的那个变化。
+   */
+  const occurrenceCount = countOccurrences(currentFile.content, input.oldString);
+
+  if (occurrenceCount === 0) {
+    throw new LoopForgeError("oldString was not found in the file.");
+  }
+
+  if (occurrenceCount > 1) {
+    throw new LoopForgeError("oldString appears multiple times. Provide a more specific string.");
+  }
+
   return {
-    content,
-    isError: true,
-    metadata: createMetadata(path, undefined, undefined, "not_requested"),
+    oldContent: currentFile.content,
+    oldSizeBytes: currentFile.sizeBytes,
+    preparedHash,
+  };
+}
+
+type EditPreview = {
+  diff: string;
+  newContent: string;
+  newSizeBytes: number;
+};
+
+function createEditPreview(input: EditFileInput, target: PreparedEditTarget): EditPreview {
+  /**
+   * 生成候选修改内容和 diff preview。
+   *
+   * 这里可以安全地做 replace，因为 prepareEditTarget 已经确认 oldString 精确出现一次。
+   */
+  const newContent = target.oldContent.replace(input.oldString, input.newString);
+
+  return {
+    diff: renderUnifiedDiff({
+      path: input.path,
+      oldContent: target.oldContent,
+      newContent,
+    }),
+    newContent,
+    newSizeBytes: byteLength(newContent),
+  };
+}
+
+async function commitEditFile(
+  input: EditFileInput,
+  target: PreparedEditTarget,
+  preview: EditPreview,
+  context: ToolContext,
+): Promise<ToolResult> {
+  /**
+   * commit 前再次做 staleness check。
+   *
+   * 用户查看 diff 和确认期间，文件可能被编辑器或其他进程修改；如果此时继续写入，就会
+   * 覆盖用户没批准过的新内容。
+   */
+  const latestFile = await context.workspace.readFileWithMeta(input.path);
+
+  if (latestFile.truncated || hashContent(latestFile.content) !== target.preparedHash) {
+    return {
+      content: "File changed after the edit preview was prepared. Please read the file again before editing.",
+      isError: true,
+      metadata: {
+        ...createMetadata(input.path, target.oldSizeBytes, preview.newSizeBytes, "not_requested"),
+        permission: {
+          behavior: "deny",
+          decisionReason: "stale_after_prepare",
+        },
+      },
+    };
+  }
+
+  /**
+   * 只有 ToolExecutor 完成权限确认后才会调用 commit，因此这里可以真正落盘写入。
+   */
+  const written = await context.workspace.writeFile(input.path, preview.newContent);
+  context.readTracker.updateAfterWrite(written.path, preview.newContent, written.sizeBytes);
+
+  return {
+    content: [`Applied edit to ${written.path}.`, preview.diff].join("\n"),
+    metadata: createMetadata(written.path, target.oldSizeBytes, written.sizeBytes, "approved"),
   };
 }
 

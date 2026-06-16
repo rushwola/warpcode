@@ -1,6 +1,8 @@
 import { loadEnv } from "../config/env.js";
 import { createLlmProvider } from "../llm/factory.js";
 import { createSessionLog } from "../persistence/session-log.js";
+import { loadPermissionPolicy } from "../permissions/config.js";
+import { PermissionGate } from "../permissions/gate.js";
 import { createWorkspace } from "../workspace/workspace.js";
 import { editFileTool } from "../tools/edit-file.js";
 import { ToolExecutor } from "../tools/executor.js";
@@ -26,9 +28,31 @@ async function main(): Promise<void> {
     apiKey: env.apiKey,
     baseUrl: env.baseUrl,
   });
+  /** session log 先创建，后续 REPL 会把 message / tool_call / tool_result 持续写入这里。 */
   const sessionLog = await createSessionLog();
+
+  /**
+   * Workspace 绑定当前进程启动目录，作为所有文件工具的安全边界。
+   *
+   * 后续 permission config 也基于 workspace root 读取 `.loopforge/config.json`。
+   */
   const workspace = createWorkspace();
+
+  /**
+   * 读取当前 workspace 的权限策略。
+   *
+   * 如果 `.loopforge/config.json` 不存在，会使用内置默认策略；如果配置文件存在但非法，
+   * loadPermissionPolicy 会抛出清晰错误，避免静默忽略用户配置。
+   */
+  const permissionPolicy = await loadPermissionPolicy(workspace);
+
+  /** PermissionGate 是 ToolExecutor 前的统一权限门控。 */
+  const permissionGate = new PermissionGate(permissionPolicy);
+
+  /** ReadTracker 记录当前 session 中完整 read_file 的快照，供写入工具做安全检查。 */
   const readTracker = new ReadTracker();
+
+  /** ToolRegistry 保存当前 CLI 暴露给模型的所有工具定义。 */
   const tools = new ToolRegistry();
 
   tools.register(readFileTool);
@@ -38,7 +62,7 @@ async function main(): Promise<void> {
   tools.register(editFileTool);
   tools.register(writeFileTool);
 
-  const toolExecutor = new ToolExecutor(tools);
+  const toolExecutor = new ToolExecutor(tools, permissionGate);
 
   await runRepl({
     provider,
@@ -46,12 +70,9 @@ async function main(): Promise<void> {
     sessionLog,
     tools,
     toolExecutor,
-    toolContext: {
+    toolBusinessContext: {
       workspace,
       readTracker,
-      requestApproval() {
-        throw new Error("requestApproval must be provided by the REPL runtime.");
-      },
     },
   });
 }

@@ -1,7 +1,7 @@
 import { LoopForgeError } from "../utils/errors.js";
-import { hashContent } from "./read-tracker.js";
 import { renderUnifiedDiff } from "./diff.js";
-import type { ApprovalStatus, JsonSchema, ToolContext, ToolDefinition, ToolResult } from "./types.js";
+import { hashContent } from "./read-tracker.js";
+import type { ApprovalStatus, JsonSchema, PreparedToolAction, ToolContext, ToolDefinition, ToolResult } from "./types.js";
 
 /**
  * write_file 工具的输入类型。
@@ -44,11 +44,29 @@ export const writeFileInputSchema: JsonSchema = {
   additionalProperties: false,
 };
 
+type ExistingFile = {
+  content: string;
+  sizeBytes: number;
+  truncated: boolean;
+};
+
+type PreparedWriteTarget = {
+  created: boolean;
+  oldContent: string;
+  oldSizeBytes?: number;
+  preparedHash?: string;
+};
+
+type WritePreview = {
+  diff: string;
+  newSizeBytes: number;
+};
+
 /**
  * 创建新文件或整体覆盖文件的写入工具。
  *
- * 对已有文件，write_file 也必须遵守 read-before-write 和 staleness check；对新文件，
- * 可以不要求 read snapshot，但仍然必须展示 diff 并得到用户确认。
+ * v0.5 起，write_file 采用 two-phase 结构：prepare 阶段只生成候选内容和 diff preview，
+ * commit 阶段才真正写入文件。用户确认由 ToolExecutor 在两个阶段之间统一处理。
  */
 export const writeFileTool: ToolDefinition<WriteFileInput> = {
   name: "write_file",
@@ -64,106 +82,55 @@ export const writeFileTool: ToolDefinition<WriteFileInput> = {
    */
   isConcurrencySafe: false,
 
-  async run(input, context): Promise<ToolResult> {
+  async prepare(input, context): Promise<PreparedToolAction> {
     /**
-     * 第一步：校验模型输入。
-     *
-     * schema 只告诉模型参数形状，不能替代运行时校验；这里确保 path 非空、content 是字符串。
+     * prepare 阶段只负责生成可确认的写入动作，不直接写入磁盘。
+     * 真正的 workspace.writeFile 被封装在 commit 中，由 ToolExecutor 在权限通过后调用。
      */
+    /** 第一步：把模型输入校验并归一化成工具内部可安全使用的结构。 */
     const parsed = parseWriteFileInput(input);
 
     /**
-     * 第二步：尝试读取目标文件。
+     * 第二步：准备写入目标。
      *
-     * 如果文件存在，后续要走覆盖已有文件的安全流程；如果不存在，则按新建文件处理。
+     * 这里会判断目标是新文件还是已有文件；如果是已有文件，还会检查 read snapshot 和
+     * staleness，确保模型没有基于过期内容覆盖用户修改。
      */
-    const existingFile = await tryReadExistingFile(parsed.path, context);
-    const created = existingFile === undefined;
+    const target = await prepareWriteTarget(parsed.path, context);
 
     /**
-     * 已有文件如果过大导致 read_file 会截断，就不能安全整体覆盖。
+     * 第三步：基于旧内容和新内容生成 diff preview。
      *
-     * 因为模型没有完整看过文件内容，也无法形成可信的 read snapshot。
+     * preview 只是给用户确认用，此时还没有写入磁盘。
      */
-    if (existingFile && existingFile.truncated) {
-      return createWriteError(parsed.path, created, "Existing file is too large to overwrite safely because read_file would be truncated.");
-    }
-
-    if (existingFile) {
-      /**
-       * 覆盖已有文件前必须先完整 read_file。
-       *
-       * 没有 snapshot 说明模型可能没有看过当前文件内容，不能直接用 write_file 覆盖。
-       */
-      const snapshot = context.readTracker.getSnapshot(parsed.path);
-
-      if (!snapshot) {
-        return createWriteError(parsed.path, created, "Existing file must be read with read_file before write_file can overwrite it.");
-      }
-
-      /**
-       * staleness check：确认磁盘上的文件仍然是模型上次 read_file 看到的版本。
-       *
-       * 如果 hash 不一致，说明用户或其他进程改过文件。此时拒绝覆盖，避免写回旧上下文生成的内容。
-       */
-      if (hashContent(existingFile.content) !== snapshot.contentHash) {
-        return createWriteError(parsed.path, created, "File changed since it was last read. Please read the file again before writing.");
-      }
-    }
-
-    /**
-     * 第三步：生成写入前预览所需的旧内容、新内容和大小信息。
-     *
-     * 新建文件时旧内容视为空字符串；覆盖文件时旧内容来自当前磁盘文件。
-     */
-    const oldContent = existingFile?.content ?? "";
-    const oldSizeBytes = existingFile?.sizeBytes;
-    const newSizeBytes = byteLength(parsed.content);
-
-    /**
-     * 第四步：生成 diff preview。
-     *
-     * 这里还没有写入磁盘，只是把“将要写入的完整内容”和旧内容做对比，供用户确认。
-     */
-    const diff = renderUnifiedDiff({
-      path: parsed.path,
-      oldContent,
-      newContent: parsed.content,
-    });
-
-    /**
-     * 第五步：请求用户确认。
-     *
-     * v0.4 只实现最小写入确认，不实现完整 Permission Policy；用户拒绝时必须保证文件不变。
-     */
-    const approval = await context.requestApproval({
-      toolName: "write_file",
-      path: parsed.path,
-      diff,
-    });
-
-    if (approval.status === "rejected") {
-      return {
-        content: `User rejected the write to ${parsed.path}.`,
-        isError: true,
-        metadata: createMetadata(parsed.path, created, oldSizeBytes, newSizeBytes, "rejected"),
-      };
-    }
-
-    /**
-     * 第六步：用户批准后才真正写入文件。
-     *
-     * 最终落盘仍然走 Workspace，确保 path safety 和目录拒绝逻辑始终集中在文件系统边界层。
-     */
-    const written = await context.workspace.writeFile(parsed.path, parsed.content);
-
-    /**
-     * 写入成功后刷新 snapshot，便于同一 session 后续继续编辑该文件。 */
-    context.readTracker.updateAfterWrite(written.path, parsed.content, written.sizeBytes);
+    const preview = createWritePreview(parsed, target);
 
     return {
-      content: [`Wrote file ${written.path}.`, diff].join("\n"),
-      metadata: createMetadata(written.path, created, oldSizeBytes, written.sizeBytes, "approved"),
+      /**
+       * prompt 是给 PermissionGate 和用户交互层看的确认材料。
+       *
+       * ToolExecutor 会用它决定是否需要询问用户；CLI / TUI / IDE 可以用其中的 path 和 diff
+       * 渲染确认界面。
+       */
+      prompt: {
+        toolName: "write_file",
+        message: `Approve write to ${parsed.path}?`,
+        path: parsed.path,
+        diff: preview.diff,
+      },
+      /**
+       * prepare 阶段还没有请求确认，所以 approvalStatus 记录为 not_requested。
+       */
+      metadata: createMetadata(
+        parsed.path,
+        target.created,
+        target.oldSizeBytes,
+        preview.newSizeBytes,
+        "not_requested",
+      ),
+      commit() {
+        return commitWriteFile(parsed, target, preview, context);
+      },
     };
   },
 };
@@ -181,6 +148,152 @@ function parseWriteFileInput(input: WriteFileInput): WriteFileInput {
   return input;
 }
 
+async function prepareWriteTarget(path: string, context: ToolContext): Promise<PreparedWriteTarget> {
+  /**
+   * 先尝试读取目标文件，用来区分“新建文件”和“覆盖已有文件”。
+   *
+   * write_file 对这两类场景的安全要求不同：新建文件不需要 read snapshot；覆盖已有文件必须
+   * 确认模型已经完整读过旧文件，并且旧文件在 read 后没有变化。
+   */
+  const existingFile = await tryReadExistingFile(path, context);
+
+  if (!existingFile) {
+    return {
+      created: true,
+      oldContent: "",
+    };
+  }
+
+  assertExistingFileCanBeOverwritten(path, existingFile, context);
+
+  return {
+    created: false,
+    oldContent: existingFile.content,
+    oldSizeBytes: existingFile.sizeBytes,
+    preparedHash: hashContent(existingFile.content),
+  };
+}
+
+function assertExistingFileCanBeOverwritten(
+  path: string,
+  existingFile: ExistingFile,
+  context: ToolContext,
+): void {
+  /**
+   * 如果已有文件太大而只能截断读取，就不能安全覆盖。
+   *
+   * 因为模型没有看过完整旧内容，diff preview 也不能代表完整文件变化。
+   */
+  if (existingFile.truncated) {
+    throw new LoopForgeError("Existing file is too large to overwrite safely because read_file would be truncated.");
+  }
+
+  /** 覆盖已有文件前，必须能找到当前 session 中完整 read_file 产生的快照。 */
+  const snapshot = context.readTracker.getSnapshot(path);
+
+  if (!snapshot) {
+    throw new LoopForgeError("Existing file must be read with read_file before write_file can overwrite it.");
+  }
+
+  /**
+   * 第一次 staleness check：确认当前磁盘内容仍然是模型上次 read_file 看到的版本。
+   */
+  if (hashContent(existingFile.content) !== snapshot.contentHash) {
+    throw new LoopForgeError("File changed since it was last read. Please read the file again before writing.");
+  }
+}
+
+function createWritePreview(input: WriteFileInput, target: PreparedWriteTarget): WritePreview {
+  /**
+   * 生成 diff preview 所需的新旧内容和大小信息。
+   *
+   * 新建文件的旧内容视为空字符串；覆盖已有文件时，旧内容来自刚刚读取到的磁盘文件。
+   */
+  return {
+    diff: renderUnifiedDiff({
+      path: input.path,
+      oldContent: target.oldContent,
+      newContent: input.content,
+    }),
+    newSizeBytes: byteLength(input.content),
+  };
+}
+
+async function commitWriteFile(
+  input: WriteFileInput,
+  target: PreparedWriteTarget,
+  preview: WritePreview,
+  context: ToolContext,
+): Promise<ToolResult> {
+  const staleResult = await checkStaleBeforeCommit(input.path, target, preview);
+
+  if (staleResult) {
+    return staleResult;
+  }
+
+  /**
+   * 只有 ToolExecutor 完成权限确认后才会调用 commit，因此这里可以真正落盘写入。
+   */
+  const written = await context.workspace.writeFile(input.path, input.content);
+  context.readTracker.updateAfterWrite(written.path, input.content, written.sizeBytes);
+
+  return {
+    content: [`Wrote file ${written.path}.`, preview.diff].join("\n"),
+    metadata: createMetadata(written.path, target.created, target.oldSizeBytes, written.sizeBytes, "approved"),
+  };
+
+  async function checkStaleBeforeCommit(
+    path: string,
+    preparedTarget: PreparedWriteTarget,
+    preparedPreview: WritePreview,
+  ): Promise<ToolResult | undefined> {
+    /**
+     * 覆盖已有文件时，commit 前再次检查文件是否仍然是 prepare 时的版本。
+     * 新建文件没有旧内容 hash，但 workspace.writeFile 仍会做 path safety 和目录拒绝。
+     */
+    if (!preparedTarget.created && preparedTarget.preparedHash) {
+      const latestFile = await context.workspace.readFileWithMeta(path);
+
+      if (latestFile.truncated || hashContent(latestFile.content) !== preparedTarget.preparedHash) {
+        return createStaleAfterPrepareResult(path, preparedTarget, preparedPreview);
+      }
+    }
+
+    /**
+     * 新建文件在用户确认期间也可能被其他进程创建。
+     *
+     * 如果目标已经出现，继续 writeFile 会变成“覆盖一个模型没看过的新文件”，因此也要拒绝。
+     */
+    if (preparedTarget.created) {
+      const latestFile = await tryReadExistingFile(path, context);
+
+      if (latestFile) {
+        return createStaleAfterPrepareResult(path, preparedTarget, preparedPreview);
+      }
+    }
+
+    return undefined;
+  }
+}
+
+function createStaleAfterPrepareResult(
+  path: string,
+  target: PreparedWriteTarget,
+  preview: WritePreview,
+): ToolResult {
+  return {
+    content: "File changed after the write preview was prepared. Please read the file again before writing.",
+    isError: true,
+    metadata: {
+      ...createMetadata(path, target.created, target.oldSizeBytes, preview.newSizeBytes, "not_requested"),
+      permission: {
+        behavior: "deny",
+        decisionReason: "stale_after_prepare",
+      },
+    },
+  };
+}
+
 /**
  * 尝试读取已有文件。
  *
@@ -190,7 +303,7 @@ function parseWriteFileInput(input: WriteFileInput): WriteFileInput {
 async function tryReadExistingFile(
   path: string,
   context: ToolContext,
-): Promise<{ content: string; sizeBytes: number; truncated: boolean } | undefined> {
+): Promise<ExistingFile | undefined> {
   try {
     return await context.workspace.readFileWithMeta(path);
   } catch (error) {
@@ -200,15 +313,6 @@ async function tryReadExistingFile(
 
     throw error;
   }
-}
-
-/** 创建尚未进入用户确认阶段的写入错误结果。 */
-function createWriteError(path: string, created: boolean, content: string): ToolResult {
-  return {
-    content,
-    isError: true,
-    metadata: createMetadata(path, created, undefined, undefined, "not_requested"),
-  };
 }
 
 /**

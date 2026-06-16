@@ -5,6 +5,8 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { LlmToolCallContent } from "../src/llm/provider.js";
+import { PermissionGate } from "../src/permissions/gate.js";
+import { DEFAULT_PERMISSION_POLICY } from "../src/permissions/default-policy.js";
 import { renderUnifiedDiff } from "../src/tools/diff.js";
 import { editFileTool } from "../src/tools/edit-file.js";
 import { ToolExecutor } from "../src/tools/executor.js";
@@ -15,7 +17,7 @@ import { MAX_FILE_BYTES, MAX_GLOB_MATCHES, MAX_GREP_MATCHES, MAX_LIST_ENTRIES } 
 import { hashContent, ReadTracker } from "../src/tools/read-tracker.js";
 import { readFileTool } from "../src/tools/read-file.js";
 import { ToolRegistry } from "../src/tools/registry.js";
-import type { ToolContext } from "../src/tools/types.js";
+import type { ToolExecutionContext } from "../src/tools/types.js";
 import { writeFileTool } from "../src/tools/write-file.js";
 import { createWorkspace } from "../src/workspace/workspace.js";
 
@@ -46,7 +48,7 @@ describe("tool executor", () => {
     const root = await createTempDir();
     await writeFile(path.join(root, "README.md"), "LoopForge README", "utf8");
 
-    const executor = new ToolExecutor(createReadToolsRegistry());
+    const executor = createToolExecutor();
     const toolCall = createToolCall("read_file", { path: "README.md" });
 
     await expect(
@@ -65,7 +67,7 @@ describe("tool executor", () => {
   });
 
   it("returns an error result for unknown tools", async () => {
-    const executor = new ToolExecutor(new ToolRegistry());
+    const executor = new ToolExecutor(new ToolRegistry(), new PermissionGate(DEFAULT_PERMISSION_POLICY));
 
     await expect(
       executor.execute(createToolCall("missing_tool", {}), createToolContext(process.cwd())),
@@ -104,7 +106,7 @@ describe("read_file", () => {
     const root = await createTempDir();
     await mkdir(path.join(root, "src"));
 
-    const executor = new ToolExecutor(createReadToolsRegistry());
+    const executor = createToolExecutor();
 
     await expect(
       executor.execute(createToolCall("read_file", { path: "src" }), createToolContext(root)),
@@ -118,7 +120,7 @@ describe("read_file", () => {
     const root = await createTempDir();
     await writeFile(path.join(root, "large.txt"), "a".repeat(MAX_FILE_BYTES + 1), "utf8");
 
-    const executor = new ToolExecutor(createReadToolsRegistry());
+    const executor = createToolExecutor();
     const result = await executor.execute(
       createToolCall("read_file", { path: "large.txt" }),
       createToolContext(root),
@@ -133,7 +135,7 @@ describe("edit_file", () => {
   it("edits a file after it has been read and approved", async () => {
     const root = await createTempDir();
     await writeFile(path.join(root, "README.md"), "hello world", "utf8");
-    const executor = new ToolExecutor(createReadToolsRegistry());
+    const executor = createToolExecutor();
     const context = createToolContext(root);
 
     await executor.execute(createToolCall("read_file", { path: "README.md" }), context);
@@ -146,13 +148,13 @@ describe("edit_file", () => {
       isError: undefined,
       metadata: { path: "README.md", approvalStatus: "approved" },
     });
-    await expect(context.workspace.readFile("README.md")).resolves.toBe("hello LoopForge");
+    await expect(context.businessContext.workspace.readFile("README.md")).resolves.toBe("hello LoopForge");
   });
 
   it("rejects edits before read_file", async () => {
     const root = await createTempDir();
     await writeFile(path.join(root, "README.md"), "hello world", "utf8");
-    const executor = new ToolExecutor(createReadToolsRegistry());
+    const executor = createToolExecutor();
 
     await expect(
       executor.execute(
@@ -161,14 +163,14 @@ describe("edit_file", () => {
       ),
     ).resolves.toMatchObject({
       isError: true,
-      metadata: { approvalStatus: "not_requested" },
+      content: "File must be read with read_file before edit_file can modify it.",
     });
   });
 
   it("does not write when the user rejects approval", async () => {
     const root = await createTempDir();
     await writeFile(path.join(root, "README.md"), "hello world", "utf8");
-    const executor = new ToolExecutor(createReadToolsRegistry());
+    const executor = createToolExecutor();
     const context = createToolContext(root, false);
 
     await executor.execute(createToolCall("read_file", { path: "README.md" }), context);
@@ -177,14 +179,17 @@ describe("edit_file", () => {
       context,
     );
 
-    expect(result).toMatchObject({ isError: true, metadata: { approvalStatus: "rejected" } });
-    await expect(context.workspace.readFile("README.md")).resolves.toBe("hello world");
+    expect(result).toMatchObject({
+      isError: true,
+      metadata: { permission: { behavior: "deny", decisionReason: "user_rejected" } },
+    });
+    await expect(context.businessContext.workspace.readFile("README.md")).resolves.toBe("hello world");
   });
 
   it("rejects stale edits", async () => {
     const root = await createTempDir();
     await writeFile(path.join(root, "README.md"), "hello world", "utf8");
-    const executor = new ToolExecutor(createReadToolsRegistry());
+    const executor = createToolExecutor();
     const context = createToolContext(root);
 
     await executor.execute(createToolCall("read_file", { path: "README.md" }), context);
@@ -197,7 +202,7 @@ describe("edit_file", () => {
       ),
     ).resolves.toMatchObject({
       isError: true,
-      metadata: { approvalStatus: "not_requested" },
+      content: "File changed since it was last read. Please read the file again before editing.",
     });
   });
 });
@@ -205,7 +210,7 @@ describe("edit_file", () => {
 describe("write_file", () => {
   it("creates a new file after approval", async () => {
     const root = await createTempDir();
-    const executor = new ToolExecutor(createReadToolsRegistry());
+    const executor = createToolExecutor();
     const context = createToolContext(root);
 
     const result = await executor.execute(
@@ -214,17 +219,135 @@ describe("write_file", () => {
     );
 
     expect(result).toMatchObject({ metadata: { path: "new.txt", created: true, approvalStatus: "approved" } });
-    await expect(context.workspace.readFile("new.txt")).resolves.toBe("hello");
+    await expect(context.businessContext.workspace.readFile("new.txt")).resolves.toBe("hello");
   });
 
   it("requires read_file before overwriting existing files", async () => {
     const root = await createTempDir();
     await writeFile(path.join(root, "README.md"), "old", "utf8");
-    const executor = new ToolExecutor(createReadToolsRegistry());
+    const executor = createToolExecutor();
 
     await expect(
       executor.execute(createToolCall("write_file", { path: "README.md", content: "new" }), createToolContext(root)),
-    ).resolves.toMatchObject({ isError: true, metadata: { approvalStatus: "not_requested" } });
+    ).resolves.toMatchObject({
+      isError: true,
+      content: "Existing file must be read with read_file before write_file can overwrite it.",
+    });
+  });
+});
+
+describe("acceptEdits permission mode", () => {
+  function createAcceptEditsExecutor(): ToolExecutor {
+    const registry = createReadToolsRegistry();
+    const policy = {
+      mode: "acceptEdits" as const,
+      rules: [...DEFAULT_PERMISSION_POLICY.rules],
+    };
+    return new ToolExecutor(registry, new PermissionGate(policy));
+  }
+
+  it("skips confirmation and applies edit_file directly", async () => {
+    const root = await createTempDir();
+    await writeFile(path.join(root, "README.md"), "hello world", "utf8");
+    const executor = createAcceptEditsExecutor();
+    const context = createToolContext(root);
+
+    // 先 read 建立 snapshot
+    await executor.execute(createToolCall("read_file", { path: "README.md" }), context);
+
+    // acceptEdits 模式下 edit_file 应该直接执行，不需要用户确认
+    const result = await executor.execute(
+      createToolCall("edit_file", { path: "README.md", oldString: "hello", newString: "hi" }),
+      context,
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(result.metadata).toMatchObject({ path: "README.md", approvalStatus: "approved" });
+    await expect(context.businessContext.workspace.readFile("README.md")).resolves.toBe("hi world");
+  });
+
+  it("skips confirmation and applies write_file directly", async () => {
+    const root = await createTempDir();
+    await writeFile(path.join(root, "README.md"), "old content", "utf8");
+    const executor = createAcceptEditsExecutor();
+    const context = createToolContext(root);
+
+    // 先 read 建立 snapshot
+    await executor.execute(createToolCall("read_file", { path: "README.md" }), context);
+
+    // acceptEdits 模式下 write_file 覆盖已有文件应该直接执行
+    const result = await executor.execute(
+      createToolCall("write_file", { path: "README.md", content: "new content" }),
+      context,
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(result.metadata).toMatchObject({ path: "README.md", created: false, approvalStatus: "approved" });
+    await expect(context.businessContext.workspace.readFile("README.md")).resolves.toBe("new content");
+  });
+
+  it("still rejects edit_file when file was not read first (safety boundary)", async () => {
+    const root = await createTempDir();
+    await writeFile(path.join(root, "README.md"), "hello world", "utf8");
+    const executor = createAcceptEditsExecutor();
+    const context = createToolContext(root);
+
+    // 没有先 read，acceptEdits 模式下仍然应该拒绝
+    const result = await executor.execute(
+      createToolCall("edit_file", { path: "README.md", oldString: "hello", newString: "hi" }),
+      context,
+    );
+
+    expect(result.isError).toBe(true);
+    expect(result.content).toBe("File must be read with read_file before edit_file can modify it.");
+  });
+
+  it("still rejects edit_file when file changed after read (staleness safety)", async () => {
+    const root = await createTempDir();
+    await writeFile(path.join(root, "README.md"), "hello world", "utf8");
+    const executor = createAcceptEditsExecutor();
+    const context = createToolContext(root);
+
+    // 先 read
+    await executor.execute(createToolCall("read_file", { path: "README.md" }), context);
+
+    // read 后文件被外部修改
+    await writeFile(path.join(root, "README.md"), "modified externally", "utf8");
+
+    // acceptEdits 模式下仍然应该检测到 stale 并拒绝
+    const result = await executor.execute(
+      createToolCall("edit_file", { path: "README.md", oldString: "hello", newString: "hi" }),
+      context,
+    );
+
+    expect(result.isError).toBe(true);
+    expect(result.content).toBe("File changed since it was last read. Please read the file again before editing.");
+  });
+
+  it("does not auto-allow non-edit tools like bash (scope boundary)", async () => {
+    const registry = createReadToolsRegistry();
+    // 加一个假的 bash 工具
+    registry.register({
+      name: "bash",
+      description: "Run shell commands.",
+      inputSchema: { type: "object", properties: { command: { type: "string" } }, required: ["command"] },
+      isReadOnly: false,
+      isConcurrencySafe: false,
+      async run() {
+        return { content: "ok" };
+      },
+    });
+
+    const policy = {
+      mode: "acceptEdits" as const,
+      rules: [...DEFAULT_PERMISSION_POLICY.rules],
+    };
+    const gate = new PermissionGate(policy);
+
+    // bash 工具在 acceptEdits 模式下仍然需要确认
+    expect(gate.checkToolCall({ toolName: "bash", toolInput: { command: "echo hi" }, isReadOnly: false })).toMatchObject({
+      behavior: "confirm",
+    });
   });
 });
 
@@ -234,7 +357,7 @@ describe("list_files", () => {
     await mkdir(path.join(root, "src"));
     await writeFile(path.join(root, "README.md"), "readme", "utf8");
 
-    const executor = new ToolExecutor(createReadToolsRegistry());
+    const executor = createToolExecutor();
 
     await expect(
       executor.execute(createToolCall("list_files", {}), createToolContext(root)),
@@ -251,7 +374,7 @@ describe("list_files", () => {
       await writeFile(path.join(root, `file-${String(index).padStart(3, "0")}.txt`), "x", "utf8");
     }
 
-    const executor = new ToolExecutor(createReadToolsRegistry());
+    const executor = createToolExecutor();
     const result = await executor.execute(createToolCall("list_files", {}), createToolContext(root));
 
     expect(result.content.startsWith("Result truncated:")).toBe(true);
@@ -281,7 +404,7 @@ describe("glob", () => {
     await writeFile(path.join(root, "src", "main.ts"), "source", "utf8");
     await writeFile(path.join(root, "node_modules", "pkg", "index.ts"), "dependency", "utf8");
 
-    const executor = new ToolExecutor(createReadToolsRegistry());
+    const executor = createToolExecutor();
 
     await expect(
       executor.execute(createToolCall("glob", { pattern: "**/*.ts" }), createToolContext(root)),
@@ -298,7 +421,7 @@ describe("glob", () => {
       await writeFile(path.join(root, `file-${String(index).padStart(3, "0")}.ts`), "x", "utf8");
     }
 
-    const executor = new ToolExecutor(createReadToolsRegistry());
+    const executor = createToolExecutor();
     const result = await executor.execute(createToolCall("glob", { pattern: "*.ts" }), createToolContext(root));
 
     expect(result.content.startsWith("Result truncated:")).toBe(true);
@@ -312,7 +435,7 @@ describe("grep", () => {
     await mkdir(path.join(root, "src"));
     await writeFile(path.join(root, "src", "main.ts"), "alpha\nbeta\nalpha beta", "utf8");
 
-    const executor = new ToolExecutor(createReadToolsRegistry());
+    const executor = createToolExecutor();
 
     await expect(
       executor.execute(createToolCall("grep", { pattern: "alpha", include: "**/*.ts" }), createToolContext(root)),
@@ -324,7 +447,7 @@ describe("grep", () => {
 
   it("returns an error for invalid regular expressions", async () => {
     const root = await createTempDir();
-    const executor = new ToolExecutor(createReadToolsRegistry());
+    const executor = createToolExecutor();
 
     await expect(
       executor.execute(createToolCall("grep", { pattern: "[" }), createToolContext(root)),
@@ -341,13 +464,17 @@ describe("grep", () => {
       "utf8",
     );
 
-    const executor = new ToolExecutor(createReadToolsRegistry());
+    const executor = createToolExecutor();
     const result = await executor.execute(createToolCall("grep", { pattern: "match" }), createToolContext(root));
 
     expect(result.content.startsWith("Result truncated:")).toBe(true);
     expect(result.metadata).toMatchObject({ matchCount: MAX_GREP_MATCHES, truncated: true });
   });
 });
+
+function createToolExecutor(): ToolExecutor {
+  return new ToolExecutor(createReadToolsRegistry(), new PermissionGate(DEFAULT_PERMISSION_POLICY));
+}
 
 function createReadToolsRegistry(): ToolRegistry {
   const registry = new ToolRegistry();
@@ -360,11 +487,13 @@ function createReadToolsRegistry(): ToolRegistry {
   return registry;
 }
 
-function createToolContext(root: string, approved = true): ToolContext {
+function createToolContext(root: string, approved = true): ToolExecutionContext {
   return {
-    workspace: createWorkspace(root),
-    readTracker: new ReadTracker(),
-    async requestApproval() {
+    businessContext: {
+      workspace: createWorkspace(root),
+      readTracker: new ReadTracker(),
+    },
+    async requestPermission() {
       return { status: approved ? "approved" as const : "rejected" as const };
     },
   };

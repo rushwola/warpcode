@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 LoopForge 是一个从零实现的本地编程 Agent Harness。项目刻意避免使用 agent / harness 框架：模型 SDK 可以作为 API 通信层使用，但 agent loop、tool execution、permissions、context management、memory、skills、hooks、subagent orchestration 等核心 harness 能力都应在本仓库中自行实现。
 
-当前代码库处于 v0.4 File Edit Agent 阶段，包含 provider-independent LLM 抽象、OpenAI-compatible provider adapter、JSONL session log、manual tool loop，`read_file` / `list_files` / `glob` / `grep` 四个只读 workspace 工具，以及需要 diff preview 和用户确认的 `edit_file` / `write_file` 文件编辑工具。下一阶段是 v0.5 Permission Harness。
+当前代码库处于 v0.5 Permission Harness 阶段，包含 provider-independent LLM 抽象、OpenAI-compatible provider adapter、JSONL session log、manual tool loop，`read_file` / `list_files` / `glob` / `grep` 四个只读 workspace 工具，`edit_file` / `write_file` 文件编辑工具，以及在 ToolExecutor 前统一做权限决策的 PermissionGate。下一阶段是 v0.6 Bash & Test Runner。
 
 ## 开发命令
 
@@ -51,12 +51,13 @@ LOOPFORGE_BASE_URL=<openai-compatible-base-url>
 - `src/llm/openai-compatible.ts` 使用 `openai` SDK 调用 OpenAI-compatible Chat Completions API，并把 SDK stream chunk 转换为 LoopForge 内部 `LlmStreamEvent`。
 - `src/persistence/session-log.ts` 定义 `SessionLogEvent`，并写入 `.loopforge/sessions/*.jsonl`。生命周期事件不是 `LlmMessage`，只有 `message` 事件携带 `message: LlmMessage`。
 - `src/agent/run-agent.ts` 实现 manual agent loop，负责模型调用、tool call 收集、ToolExecutor 执行和 tool_result 回灌。
-- `src/tools/` 定义工具类型、注册表、执行器、只读工具，以及当前 v0.4 的写入工具：`edit_file`、`write_file`。写入工具依赖 `ReadTracker`、diff preview 和最小用户确认。
+- `src/tools/` 定义工具类型、注册表、执行器、只读工具，以及当前写入工具：`edit_file`、`write_file`。写入工具依赖 `ReadTracker`、diff preview 和 permission interaction。
+- `src/permissions/` 定义 PermissionBehavior、PermissionDecision、PermissionMode、PermissionPolicy、PermissionGate 和 `.loopforge/config.json` 配置读取。
 - `src/workspace/` 集中 workspace root 管理、path safety、目录读取、递归遍历、默认忽略目录和安全文本写入。
 - `src/utils/product.ts` 保存 CLI 和测试共用的产品元信息。
 - `src/utils/errors.ts` 定义项目基础错误类型。
 - `docs/roadmap.md` 是长期渐进式产品路线图。
-- `docs/stages/v0.4-file-edit-agent.md` 是当前阶段的实现指导和验收标准。
+- `docs/stages/v0.5-permission-harness.md` 是当前阶段的实现指导和验收标准。
 
 根据 roadmap 规划，后续模块边界如下：
 

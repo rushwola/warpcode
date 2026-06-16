@@ -305,13 +305,26 @@ LoopForge 能：
 ### 要做
 
 - Permission policy
-- allow / confirm / deny
+- 定义 `PermissionDecision`：`allow` / `confirm` / `deny`，并记录 `decisionReason`
+- 引入 `PermissionGate`，在 `ToolExecutor` 执行工具前统一做工具调用级权限决策
+- 引入最小 two-phase tool API：`prepare → confirm → commit`
+- `edit_file` / `write_file` 这类需要 diff preview 的工具，在 `prepare` 阶段生成 preview，由 ToolExecutor 统一确认，用户确认后才 `commit` 副作用
 - tool-level permission
+- 定义最小 `PermissionMode`，例如 `default` / `dontAsk` / `acceptEdits`
+- `acceptEdits` 只跳过文件编辑确认，不跳过 path safety、read-before-write、staleness check
 - bash command 初步分类
 - 用户确认交互
 - 抽象 AskUser / Permission interaction 边界，避免权限确认逻辑写死为 CLI prompt
 - 拒绝后把结果反馈给模型
 - 配置文件 `.loopforge/config.json`
+
+### 暂不做
+
+- 不实现完整 plan mode；plan mode 涉及任务计划、todo state 和执行阶段切换，留到 v0.9 Plan & Todo
+- 不实现 AI 权限分类器 / auto mode
+- 不实现复杂多层权限配置合并
+- 不实现完整 bash sandbox
+- 不实现 MCP permission
 
 ### 权限初版策略
 
@@ -326,6 +339,8 @@ bash                          → confirm by default
 
 - agent harness 为什么必须有权限系统
 - 如何把模型意图和用户授权分离
+- 为什么权限决策应该集中在 PermissionGate，而不是散落在具体工具里
+- PermissionMode 和 PermissionPolicy 的区别
 - 用户拒绝工具调用后 agent 如何继续
 - 安全和产品体验之间的平衡
 
