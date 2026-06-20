@@ -5,6 +5,7 @@ import { loadPermissionPolicy } from "../permissions/config.js";
 import { PermissionGate } from "../permissions/gate.js";
 import { createWorkspace } from "../workspace/workspace.js";
 import { editFileTool } from "../tools/edit-file.js";
+import { bashTool } from "../tools/bash.js";
 import { ToolExecutor } from "../tools/executor.js";
 import { globTool } from "../tools/glob.js";
 import { grepTool } from "../tools/grep.js";
@@ -61,6 +62,7 @@ async function main(): Promise<void> {
   tools.register(grepTool);
   tools.register(editFileTool);
   tools.register(writeFileTool);
+  tools.register(bashTool);
 
   const toolExecutor = new ToolExecutor(tools, permissionGate);
 

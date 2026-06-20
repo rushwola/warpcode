@@ -8,12 +8,13 @@ import type { LlmToolCallContent } from "../src/llm/provider.js";
 import { PermissionGate } from "../src/permissions/gate.js";
 import { DEFAULT_PERMISSION_POLICY } from "../src/permissions/default-policy.js";
 import { renderUnifiedDiff } from "../src/tools/diff.js";
+import { bashTool } from "../src/tools/bash.js";
 import { editFileTool } from "../src/tools/edit-file.js";
 import { ToolExecutor } from "../src/tools/executor.js";
 import { compileGlobPattern, globTool } from "../src/tools/glob.js";
 import { grepTool } from "../src/tools/grep.js";
 import { listFilesTool } from "../src/tools/list-files.js";
-import { MAX_FILE_BYTES, MAX_GLOB_MATCHES, MAX_GREP_MATCHES, MAX_LIST_ENTRIES } from "../src/tools/limits.js";
+import { MAX_BASH_OUTPUT_BYTES, MAX_FILE_BYTES, MAX_GLOB_MATCHES, MAX_GREP_MATCHES, MAX_LIST_ENTRIES } from "../src/tools/limits.js";
 import { hashContent, ReadTracker } from "../src/tools/read-tracker.js";
 import { readFileTool } from "../src/tools/read-file.js";
 import { ToolRegistry } from "../src/tools/registry.js";
@@ -39,6 +40,7 @@ describe("tool registry", () => {
       "grep",
       "edit_file",
       "write_file",
+      "bash",
     ]);
   });
 });
@@ -325,26 +327,13 @@ describe("acceptEdits permission mode", () => {
   });
 
   it("does not auto-allow non-edit tools like bash (scope boundary)", async () => {
-    const registry = createReadToolsRegistry();
-    // 加一个假的 bash 工具
-    registry.register({
-      name: "bash",
-      description: "Run shell commands.",
-      inputSchema: { type: "object", properties: { command: { type: "string" } }, required: ["command"] },
-      isReadOnly: false,
-      isConcurrencySafe: false,
-      async run() {
-        return { content: "ok" };
-      },
-    });
-
     const policy = {
       mode: "acceptEdits" as const,
       rules: [...DEFAULT_PERMISSION_POLICY.rules],
     };
     const gate = new PermissionGate(policy);
 
-    // bash 工具在 acceptEdits 模式下仍然需要确认
+    // bash 工具在 acceptEdits 模式下仍然需要确认，acceptEdits 只影响文件编辑工具。
     expect(gate.checkToolCall({ toolName: "bash", toolInput: { command: "echo hi" }, isReadOnly: false })).toMatchObject({
       behavior: "confirm",
     });
@@ -472,6 +461,120 @@ describe("grep", () => {
   });
 });
 
+describe("bash", () => {
+  // 所有命令统一用 node -e，避免 echo / sleep / ls 等系统命令在不同平台上的行为差异。
+  const node = (script: string) => `node -e "${script}"`;
+
+  it("runs a command and captures stdout with exit code 0", async () => {
+    const root = await createTempDir();
+    const executor = createToolExecutor();
+
+    const result = await executor.execute(
+      createToolCall("bash", { command: node("process.stdout.write('hello')") }),
+      createToolContext(root),
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(result.content).toContain("hello");
+    expect(result.metadata).toMatchObject({ exitCode: 0, timedOut: false, approvalStatus: "approved" });
+  });
+
+  it("treats a non-zero exit code as a normal result, not an error", async () => {
+    const root = await createTempDir();
+    const executor = createToolExecutor();
+
+    const result = await executor.execute(
+      createToolCall("bash", { command: node("process.exit(3)") }),
+      createToolContext(root),
+    );
+
+    // 非零退出是 verify loop 的正常结果，模型需要看到它，因此不能标记为 isError。
+    expect(result.isError).toBeUndefined();
+    expect(result.metadata).toMatchObject({ exitCode: 3, timedOut: false });
+  });
+
+  it("captures stderr output", async () => {
+    const root = await createTempDir();
+    const executor = createToolExecutor();
+
+    const result = await executor.execute(
+      createToolCall("bash", { command: node("process.stderr.write('boom')") }),
+      createToolContext(root),
+    );
+
+    expect(result.content).toContain("boom");
+    expect(result.metadata).toMatchObject({ stderrBytes: 4 });
+  });
+
+  it("rejects an empty command", async () => {
+    const root = await createTempDir();
+    const executor = createToolExecutor();
+
+    await expect(
+      executor.execute(createToolCall("bash", { command: "   " }), createToolContext(root)),
+    ).resolves.toMatchObject({
+      isError: true,
+      content: "bash requires a non-empty string command.",
+    });
+  });
+
+  it("rejects an invalid timeoutMs", async () => {
+    const root = await createTempDir();
+    const executor = createToolExecutor();
+
+    await expect(
+      executor.execute(createToolCall("bash", { command: node("0"), timeoutMs: -1 }), createToolContext(root)),
+    ).resolves.toMatchObject({
+      isError: true,
+      content: "bash timeoutMs must be a positive finite number.",
+    });
+  });
+
+  it("times out long-running commands and marks the result as an error", async () => {
+    const root = await createTempDir();
+    const executor = createToolExecutor();
+
+    const result = await executor.execute(
+      createToolCall("bash", { command: node("setTimeout(() => {}, 10000)"), timeoutMs: 200 }),
+      createToolContext(root),
+    );
+
+    expect(result.isError).toBe(true);
+    expect(result.metadata).toMatchObject({ timedOut: true });
+    expect(result.content).toContain("timed out");
+  });
+
+  it("truncates very large output", async () => {
+    const root = await createTempDir();
+    const executor = createToolExecutor();
+
+    const result = await executor.execute(
+      createToolCall("bash", { command: node(`process.stdout.write('x'.repeat(${MAX_BASH_OUTPUT_BYTES + 5000}))`) }),
+      createToolContext(root),
+    );
+
+    expect(result.metadata).toMatchObject({ stdoutTruncated: true });
+    expect(result.content).toContain("truncated");
+  });
+
+  it("does not run the command when the user rejects it", async () => {
+    const root = await createTempDir();
+    const executor = createToolExecutor();
+    // 用一个会创建文件的命令，确认拒绝后文件不存在，证明 commit 没有被调用。
+    const marker = node(`require('fs').writeFileSync('marker.txt', 'x')`);
+
+    const result = await executor.execute(
+      createToolCall("bash", { command: marker }),
+      createToolContext(root, false),
+    );
+
+    expect(result.isError).toBe(true);
+    await expect(
+      createWorkspace(root).readFile("marker.txt"),
+    ).rejects.toThrow();
+  });
+});
+
 function createToolExecutor(): ToolExecutor {
   return new ToolExecutor(createReadToolsRegistry(), new PermissionGate(DEFAULT_PERMISSION_POLICY));
 }
@@ -484,6 +587,7 @@ function createReadToolsRegistry(): ToolRegistry {
   registry.register(grepTool);
   registry.register(editFileTool);
   registry.register(writeFileTool);
+  registry.register(bashTool);
   return registry;
 }
 

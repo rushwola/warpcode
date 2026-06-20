@@ -28,6 +28,10 @@ LoopForge 的入口交互层设计应遵循 [入口交互层设计原则](archit
 
 该文档用于指导 CLI、TUI、Web、SDK、IDE、飞书、微信等入口如何通过 `InteractionPort` / `UiEvent` 与 harness runtime 解耦。
 
+LoopForge 的命令执行跨平台设计应遵循 [跨平台命令执行设计原则](architecture/shell-execution.md)。
+
+该文档用于指导 `bash` / 命令执行能力如何分阶段处理 macOS / Linux / Windows 的 shell 语法、可执行文件解析、路径格式和编码差异。
+
 ## v0.0 项目初始化：确立项目边界
 
 ### 目标
@@ -377,6 +381,13 @@ Approve edit to src/foo.ts? [y/N]
 - 自动 git push
 - 外部网络操作自动放行
 
+这些能力都和 `bash` 有关，但风险级别高于“本地运行测试 / lint / build”。v0.6 只负责建立
+可确认、可超时、可截断输出的本地命令执行闭环；更高风险的能力会拆到后续阶段单独设计：
+
+- 完整 shell sandbox 涉及文件系统、网络、环境变量和进程资源隔离；v0.6.2 先做实用级 Bash Safety Hardening，更完整的 OS-level sandbox 留到后续安全增强阶段。
+- 自动 git push 本质是修改远端仓库状态，属于发布 / 协作工作流，规划在 v0.10 Git Workflow 中实现。
+- 外部网络操作自动放行会带来信息泄漏和外部副作用风险；受控网络检索规划在 v0.6.1 Web Search & Fetch Tool 中实现。
+
 ### 学习重点
 
 - 子进程管理
@@ -384,6 +395,8 @@ Approve edit to src/foo.ts? [y/N]
 - 长输出处理
 - 测试失败反馈给模型
 - 真实 coding agent 的 verify loop
+
+这里的 verify loop 指的是：agent 修改代码后运行测试、typecheck、lint 或 build 等验证命令；如果失败，就把 stdout / stderr / exit code 回灌给模型，让模型继续定位、修改并再次验证，直到通过或达到停止条件。它不是单个工具，而是“修改 → 验证 → 再修复 → 再验证”的 harness 闭环。
 
 ### 验收标准
 
@@ -401,6 +414,138 @@ LoopForge 能：
 4. 修改文件
 5. 再次运行测试
 6. 输出最终结果
+
+## v0.6.1 Web Search & Fetch Tool：受控网络检索能力
+
+### 目标
+
+让 LoopForge 在用户授权下查询公开网络信息，获取外部文档、错误信息和 API 用法，并把来源、摘要和截断信息结构化回灌给模型。
+
+这一阶段不追求“深度研究 agent”，只提供两个受控网络工具：搜索公开网页，以及抓取用户或搜索结果中的单个网页内容。
+
+### 要做
+
+- `web_search` tool
+- `web_fetch` tool
+- 网络请求 timeout
+- 搜索结果数量限制
+- 网页内容长度限制和截断
+- tool result metadata 记录 query / url / source count / truncated 等信息
+- permission gate 集成
+- 展示搜索 query 或 fetch URL 给用户确认
+- 搜索 provider 配置，例如 `LOOPFORGE_WEB_SEARCH_PROVIDER` / `LOOPFORGE_WEB_SEARCH_API_KEY`
+- 防止模型自动把本地代码、路径、错误日志或疑似 secret 发送到外部搜索服务
+- 将外部网页内容视为不可信数据，避免网页中的 prompt injection 影响 harness 行为
+
+### 暂不做
+
+- 不做登录态网页抓取
+- 不做 JS 渲染
+- 不做大规模爬取
+- 不做深度研究 agent
+- 不做自动引用报告生成
+- 不做网络内容长期缓存
+- 不自动放行外部网络操作
+- 不允许绕过 robots / 反爬限制
+
+### 初版权限策略
+
+```text
+web_search             → confirm
+web_fetch              → confirm
+疑似包含本地代码 / secret 的 query → deny 或 confirm with warning
+```
+
+### 学习重点
+
+- coding agent 何时需要外部信息
+- 为什么网络工具也属于权限系统的一部分
+- 如何避免把本地敏感信息发送到外部服务
+- 如何处理网页内容中的 prompt injection
+- 搜索结果和网页内容如何压缩成可控 tool result
+- web_search / web_fetch 与 bash 网络命令的边界区别
+
+### 验收标准
+
+用户输入：
+
+```text
+查一下 Vitest 最新版本里如何只运行一个测试文件
+```
+
+LoopForge 能：
+
+1. 请求用户确认搜索 query
+2. 调用 `web_search` 获取候选来源
+3. 根据搜索结果选择相关 URL
+4. 请求用户确认 fetch URL
+5. 调用 `web_fetch` 获取网页内容
+6. 基于来源内容回答，并说明结果是否被截断
+
+## v0.6.2 Bash Safety Hardening：命令执行安全增强
+
+### 目标
+
+在 v0.6 已经具备 `bash` tool 的基础上，补强命令执行的安全边界，让 LoopForge 能更稳妥地运行本地测试、构建和诊断命令，同时降低误删文件、泄漏 secret、失控进程和意外联网的风险。
+
+这一阶段不承诺完整 OS-level shell sandbox，而是先实现实用级安全增强。完整 sandbox 涉及文件系统、网络、环境变量、进程资源和跨平台隔离，后续可以作为更大的安全增强阶段继续推进。
+
+### 要做
+
+- 更细的命令风险分类：`read_only` / `test_or_build` / `workspace_write` / `network_or_external` / `dangerous`
+- 引入 ShellProvider 抽象，把不同 shell 的差异收敛到统一接口，上层只负责 spawn 和收集输出
+- 引入更安全、更跨平台的 `command + args` 执行模式，减少对 shell 字符串解析的依赖
+- 跨平台适配：shell 路径探测、Windows 下 `npm` / `npx` 的 `.cmd` 处理、路径转换、常见误用重写（详见 [跨平台命令执行设计原则](architecture/shell-execution.md)）
+- 固定命令工作目录为 workspace root
+- 环境变量白名单，默认不把完整宿主环境暴露给命令
+- 输出中的 secret-like 内容脱敏
+- timeout 后清理子进程 / 进程树
+- 明显危险命令默认拒绝，例如 `rm -rf /`、`sudo`、`chmod -R 777`、`dd`、`mkfs`
+- 识别常见外部网络命令，例如 `curl`、`wget`、`npm install`、`git push`
+- 对 `network_or_external` 和 `dangerous` 风险级别使用更严格的 permission decision
+- 在 tool result metadata 中记录 risk level、exit code、timedOut、truncated 等信息
+
+### 暂不做
+
+- 不做完整容器 / VM 隔离
+- 不做跨平台系统级 sandbox backend
+- 不保证命令无法通过 shell 语法或脚本间接访问 workspace 外部资源
+- 不做 package manager postinstall 脚本隔离
+- 不自动允许联网命令
+- 不自动执行发布、部署或远端写操作
+
+### 学习重点
+
+- 为什么 `bash` tool 的安全边界比文件工具更难
+- 命令风险分类和权限模式如何结合
+- timeout 之后为什么要清理整个进程树
+- 环境变量和命令输出为什么都可能泄漏 secret
+- 实用级 hardening 和完整 OS sandbox 的边界
+
+### 验收标准
+
+用户输入：
+
+```text
+运行测试并告诉我失败原因
+```
+
+LoopForge 能：
+
+1. 将 `npm test` 识别为 `test_or_build`
+2. 请求或应用对应权限策略
+3. 在 workspace root 下执行命令
+4. 捕获 stdout / stderr / exit code
+5. 对长输出截断并记录 metadata
+6. 如果命令超时，终止相关子进程
+
+当模型尝试执行明显危险命令时，例如：
+
+```bash
+rm -rf /
+```
+
+LoopForge 应直接拒绝执行，并把拒绝原因回灌给模型。
 
 ## v0.7 Session Persistence：会话持久化与恢复
 
@@ -502,7 +647,77 @@ Todo:
 - [ ] 运行测试
 ```
 
-## v0.10 Memory：本地长期记忆
+## v0.10 Git Workflow：提交与 PR 工作流
+
+### 目标
+
+让 LoopForge 在用户明确授权下完成本地变更整理、提交、推送 feature branch 和创建 / 更新 PR，形成从“本地修复验证”到“远端协作交付”的受控工作流。
+
+这一阶段实现的不是默认自动 `git push`，而是可审计、可确认的 Git 发布流程。任何影响远端仓库的动作都必须展示目标 remote、branch、commit 列表和风险说明，并经过用户确认。
+
+### 要做
+
+- git 状态读取能力，例如 `git status` / `git diff` / `git log`
+- commit 前展示完整变更摘要
+- 用户确认后执行 `git add` / `git commit`
+- push 前展示 remote、branch、将要推送的 commit、是否推到 main、是否 force push
+- 默认只允许或推荐 push 到 feature branch
+- `git push --force` 默认拒绝或需要高风险确认
+- push 到 main / release branch 默认拒绝或需要高风险确认
+- 支持创建 / 更新 PR
+- 支持查看 PR / CI 状态
+- git / PR 操作写入 session log，便于恢复和审计
+
+### 暂不做
+
+- 不做任务结束后的默认自动 push
+- 不自动 push 到 main
+- 不自动 force push
+- 不自动 merge PR
+- 不自动发布 release
+- 不自动部署生产环境
+
+### 初版权限策略
+
+```text
+git status / git diff / git log       → allow
+git add / git commit                  → confirm
+git push feature branch               → confirm
+git push main / release branch        → high-risk confirm 或 deny
+git push --force                      → deny by default
+gh pr create / gh pr update           → confirm
+gh pr merge                           → deny by default
+release / deploy                      → deny by default
+```
+
+### 学习重点
+
+- 为什么 `git push` 虽然是 bash 命令，但本质是远端发布操作
+- 本地验证命令和外部状态变更的权限差异
+- 如何把 diff、commit、push、PR 组织成可审计工作流
+- 为什么自动化交付必须依赖 session、plan/todo 和权限确认
+- 如何降低 agent 把错误代码或敏感信息推到远端的风险
+
+### 验收标准
+
+用户输入：
+
+```text
+修完这个问题后，帮我提交到 feature 分支并创建 PR
+```
+
+LoopForge 能：
+
+1. 修改代码并运行测试
+2. 展示 git diff 摘要
+3. 请求用户确认 commit message 和将要提交的文件
+4. 创建 commit
+5. 展示 push 目标 remote / branch / commits
+6. 请求用户确认 push
+7. push 到 feature branch
+8. 创建 PR 并记录 PR URL
+
+## v0.11 Memory：本地长期记忆
 
 ### 目标
 
@@ -536,7 +751,7 @@ Todo:
 
 LoopForge 可以记录到 memory，并在后续 session 中使用。
 
-## v0.11 Skills：任务技能机制
+## v0.12 Skills：任务技能机制
 
 ### 目标
 
@@ -572,7 +787,7 @@ LoopForge 可以记录到 memory，并在后续 session 中使用。
 
 LoopForge 会加载 `code-review` skill 并按其规则工作。
 
-## v0.12 Hooks：生命周期扩展点
+## v0.13 Hooks：生命周期扩展点
 
 ### 目标
 
@@ -610,7 +825,7 @@ LoopForge 会加载 `code-review` skill 并按其规则工作。
 
 文件修改后自动执行格式化，或至少记录 hook 事件。
 
-## v0.13 Read-only Subagent：最小子 Agent
+## v0.14 Read-only Subagent：最小子 Agent
 
 ### 目标
 
@@ -643,7 +858,7 @@ LoopForge 会加载 `code-review` skill 并按其规则工作。
 
 LoopForge 能启动多个只读 subagent 分别搜索，然后主 agent 汇总结果。
 
-## v0.14 Minimal TUI：终端交互界面
+## v0.15 Minimal TUI：终端交互界面
 
 ### 目标
 
@@ -673,7 +888,7 @@ LoopForge 能启动多个只读 subagent 分别搜索，然后主 agent 汇总�
 
 LoopForge 不再只是流式打印，而是有基本终端布局。
 
-## v0.15 开源可用版本
+## v0.16 开源可用版本
 
 ### 目标
 
@@ -723,7 +938,33 @@ LoopForge 不再只是流式打印，而是有基本终端布局。
 
 这是第一个真正意义上的主版本。
 
-## v1.1 Provider Factory：多模型服务支持
+## v1.1 Security Hardening / OS-level Shell Sandbox：系统级安全增强
+
+目标：在本地 coding agent 核心能力稳定后，为 `bash` tool 提供更强的系统级隔离能力，降低高自动化场景下命令误删文件、读取敏感目录、访问网络或占用系统资源的风险。
+
+这不是 v0.6 的目标，也不是 v0.6.2 Bash Safety Hardening 的替代品。v0.6.2 先做实用级安全增强；这一阶段再评估容器、系统 sandbox 或远程隔离执行方案。
+
+能力：
+
+- OS-level sandbox backend 评估，例如 Docker / bubblewrap / firejail / nsjail / macOS sandbox profile / Windows Job Object
+- workspace-only 文件系统视图
+- 默认禁网或按权限开启网络
+- 临时 HOME 目录
+- 环境变量白名单和 secret redaction
+- CPU / memory / process 数量限制
+- 进程树隔离和清理
+- sandbox profile 配置
+- sandbox failure fallback 策略
+
+学习重点：
+
+- 实用级命令 hardening 和系统级 sandbox 的边界
+- 文件系统、网络、环境变量、进程资源如何分别隔离
+- 为什么 shell 命令比 workspace 文件工具更难限制
+- 跨平台 sandbox 能力差异
+- 安全隔离和本地开发体验之间的权衡
+
+## v1.2 Provider Factory：多模型服务支持
 
 目标：在核心本地 coding agent 能力稳定后，正式支持多个模型服务，并验证 `LlmProvider` 抽象是否能隔离不同 provider 的认证、消息格式、streaming 和 tool calling 差异。
 
@@ -744,7 +985,7 @@ LoopForge 不再只是流式打印，而是有基本终端布局。
 - common config 与 provider-specific config 如何分层
 - 如何保证新增 provider 不影响 agent loop、tool system、workspace 和 session log
 
-## v1.2 MCP 支持
+## v1.3 MCP 支持
 
 目标：支持标准外部工具生态。
 
@@ -762,7 +1003,7 @@ LoopForge 不再只是流式打印，而是有基本终端布局。
 - 外部工具安全
 - tool schema 动态加载
 
-## v1.3 Plugin System
+## v1.4 Plugin System
 
 目标：让社区可以扩展 LoopForge。
 
@@ -774,7 +1015,7 @@ LoopForge 不再只是流式打印，而是有基本终端布局。
 - custom hook
 - plugin manifest
 
-## v1.4 Project Index
+## v1.5 Project Index
 
 目标：提升大项目理解能力。
 
@@ -786,7 +1027,7 @@ LoopForge 不再只是流式打印，而是有基本终端布局。
 - incremental update
 - search ranking
 
-## v1.5 IDE Integration
+## v1.6 IDE Integration
 
 目标：进入编辑器工作流。
 
@@ -798,7 +1039,7 @@ LoopForge 不再只是流式打印，而是有基本终端布局。
 - diagnostics context
 - terminal bridge
 
-## v1.6 Advanced Agent Orchestration
+## v1.7 Advanced Agent Orchestration
 
 目标：支持更复杂的 agent 协作。
 
@@ -824,17 +1065,21 @@ LoopForge 不再只是流式打印，而是有基本终端布局。
 6. permission gate
 7. bash
 8. test verify loop
-9. session persistence
-10. context manager
-11. todo
-12. memory
-13. skills
-14. hooks
-15. subagent
-16. TUI
-17. provider creation cleanup
-18. multi-provider factory
-19. MCP
+9. web search / fetch
+10. bash safety hardening
+11. session persistence
+12. context manager
+13. todo
+14. git workflow
+15. memory
+16. skills
+17. hooks
+18. subagent
+19. TUI
+20. provider creation cleanup
+21. OS-level shell sandbox
+22. multi-provider factory
+23. MCP
 ```
 
 不要跳过第 2 步。**Manual Tool Loop 是这个项目最重要的学习节点。**

@@ -85,7 +85,7 @@ npm run typecheck
 命令说明：
 
 - `npm install`：安装项目依赖。
-- `npm run dev`：启动当前 CLI 入口。v0.5 阶段会进入带统一权限门控、只读探索和受控文件编辑能力的交互式 agent 模式。
+- `npm run dev`：启动当前 CLI 入口。v0.6 阶段会进入带统一权限门控、只读探索、受控文件编辑和受控命令执行能力的交互式 agent 模式。
 - `npm test`：以 watch 模式运行测试。
 - `npm test -- --run`：单次运行全部测试，适合提交前验证。
 - `npm run typecheck`：执行 TypeScript 类型检查。
@@ -139,7 +139,7 @@ LoopForge 将逐步实现以下能力：
    手写模型调用循环，处理模型输出、工具调用、工具结果回灌和任务终止。
 
 2. **Tool System**  
-   当前 v0.5 已提供 `read_file`、`list_files`、`glob`、`grep` 四个只读工作区探索工具，以及受 Permission Harness 控制、需要 diff preview 的 `edit_file` / `write_file` 文件编辑工具。后续阶段会继续加入命令执行、测试验证等编程工具。
+   当前 v0.6 已提供 `read_file`、`list_files`、`glob`、`grep` 四个只读工作区探索工具，受 Permission Harness 控制、需要 diff preview 的 `edit_file` / `write_file` 文件编辑工具，以及在工作区根目录执行命令的 `bash` 工具（支持超时、输出截断，非零退出码不视为错误，用于支撑 verify loop）。后续阶段会继续加入网络检索、会话持久化等能力。
 
 3. **Permission Gate**  
    对文件写入、命令执行、删除、外部副作用等操作进行确认或拦截。
@@ -203,7 +203,7 @@ LoopForge 遵循以下原则：
 
 LoopForge 会按照渐进式原则迭代：先跑通最小 agent loop，再逐步加入工具系统、权限、上下文、memory、skills、hooks、subagent 和 TUI。
 
-详见 [docs/roadmap.md](docs/roadmap.md)。当前实现阶段是 [v0.5 Permission Harness](docs/stages/v0.5-permission-harness.md)，重点是在 ToolExecutor 前引入统一 PermissionGate，并通过 `allow` / `confirm` / `deny` 管理工具调用；它仍然不执行 shell、不自动运行测试、不自动提交。
+详见 [docs/roadmap.md](docs/roadmap.md)。当前实现阶段是 [v0.6 Bash & Test Runner](docs/stages/v0.6-bash-test-runner.md)，重点是引入受 PermissionGate 控制的 `bash` 命令执行工具，捕获 stdout / stderr / exit code 并回灌模型，从而形成 verify loop（修改 → 验证 → 再修复 → 再验证）；它仍然不做完整 shell sandbox、不自动联网、不自动提交。
 
 ## 安全说明
 

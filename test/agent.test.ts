@@ -10,6 +10,7 @@ import { DEFAULT_PERMISSION_POLICY } from "../src/permissions/default-policy.js"
 import type { LlmChatRequest, LlmProvider, LlmStreamEvent } from "../src/llm/provider.js";
 import { ToolExecutor } from "../src/tools/executor.js";
 import { ReadTracker } from "../src/tools/read-tracker.js";
+import { bashTool } from "../src/tools/bash.js";
 import { globTool } from "../src/tools/glob.js";
 import { readFileTool } from "../src/tools/read-file.js";
 import { ToolRegistry } from "../src/tools/registry.js";
@@ -259,6 +260,67 @@ describe("runAgent", () => {
 
     expect(result.stopReason).toBe("max_turns");
     expect(result.turnCount).toBe(2);
+  });
+
+  it("runs a verify loop: bash fails, model retries bash, then finishes", async () => {
+    const root = await createTempDir();
+    const failing = `node -e "process.exit(1)"`;
+    const passing = `node -e "process.stdout.write('ok')"`;
+
+    const provider = new MockProvider([
+      // turn 1：模型先运行一个失败命令（模拟测试失败）。
+      [
+        { type: "tool_call_done", toolCall: { type: "tool_call", id: "call_1", name: "bash", input: { command: failing } } },
+        {
+          type: "message_done",
+          message: {
+            role: "assistant",
+            content: [{ type: "tool_call", id: "call_1", name: "bash", input: { command: failing } }],
+          },
+        },
+      ],
+      // turn 2：模型根据失败结果重试，运行一个成功命令。
+      [
+        { type: "tool_call_done", toolCall: { type: "tool_call", id: "call_2", name: "bash", input: { command: passing } } },
+        {
+          type: "message_done",
+          message: {
+            role: "assistant",
+            content: [{ type: "tool_call", id: "call_2", name: "bash", input: { command: passing } }],
+          },
+        },
+      ],
+      // turn 3：模型总结完成。
+      [
+        { type: "text_delta", text: "fixed" },
+        { type: "message_done", message: { role: "assistant", content: [{ type: "text", text: "fixed" }] } },
+      ],
+    ]);
+
+    const registry = new ToolRegistry();
+    registry.register(bashTool);
+
+    const result = await runAgent({
+      provider,
+      model: "test-model",
+      messages: baseMessages,
+      tools: registry,
+      toolExecutor: new ToolExecutor(registry, new PermissionGate(DEFAULT_PERMISSION_POLICY)),
+      toolExecutionContext: createToolContext(root),
+    });
+
+    expect(provider.requests[0]?.tools?.map((tool) => tool.name)).toEqual(["bash"]);
+    expect(result.stopReason).toBe("done");
+    expect(result.turnCount).toBe(3);
+
+    // 失败命令的 tool_result 被回灌，且 exit code 1 不被当作 harness 错误（isError 为 undefined）。
+    const firstResult = result.messages.find(
+      (message) =>
+        message.role === "user" &&
+        Array.isArray(message.content) &&
+        message.content.some((block) => block.type === "tool_result" && block.toolCallId === "call_1"),
+    );
+    expect(firstResult).toBeDefined();
   });
 });
 

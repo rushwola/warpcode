@@ -68,6 +68,22 @@ describe("PermissionGate", () => {
     });
   });
 
+  it("asks for bash in default mode", () => {
+    const gate = new PermissionGate(DEFAULT_PERMISSION_POLICY);
+
+    expect(gate.checkToolCall({ toolName: "bash", toolInput: { command: "npm test" }, isReadOnly: false })).toMatchObject({
+      behavior: "confirm",
+    });
+  });
+
+  it("turns bash confirm into deny in dontAsk mode", () => {
+    const gate = new PermissionGate(withMode("dontAsk"));
+
+    expect(gate.checkToolCall({ toolName: "bash", toolInput: { command: "npm test" }, isReadOnly: false })).toMatchObject({
+      behavior: "deny",
+    });
+  });
+
   it("respects explicit config rules in bypassPermissions mode", () => {
     const policy: PermissionPolicy = {
       mode: "bypassPermissions",

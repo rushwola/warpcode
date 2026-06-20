@@ -15,3 +15,18 @@ export const MAX_GLOB_MATCHES = 200;
 
 /** 单次 grep 最多返回的文本匹配行数量，达到上限后短路停止搜索。 */
 export const MAX_GREP_MATCHES = 200;
+
+/**
+ * v0.6 bash 命令执行的最小输出与超时边界。
+ *
+ * 与只读工具一样，这些限制只防止单次命令结果过大或长时间挂起，不是完整的 sandbox
+ * 或资源隔离机制。更细的命令风险分类、环境变量白名单和进程树清理留到 v0.6.2。
+ */
+/** 单次 bash 命令 stdout / stderr 各自最多保留的字节数，超过后截断并标记 truncated。 */
+export const MAX_BASH_OUTPUT_BYTES = 64 * 1024;
+
+/** bash 命令默认超时时间；模型未显式指定 timeout 时使用。 */
+export const DEFAULT_BASH_TIMEOUT_MS = 120_000;
+
+/** bash 命令允许的最大超时时间，避免模型请求超长命令把 agent 挂死。 */
+export const MAX_BASH_TIMEOUT_MS = 600_000;
