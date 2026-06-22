@@ -30,3 +30,20 @@ export const DEFAULT_BASH_TIMEOUT_MS = 120_000;
 
 /** bash 命令允许的最大超时时间，避免模型请求超长命令把 agent 挂死。 */
 export const MAX_BASH_TIMEOUT_MS = 600_000;
+
+/**
+ * v0.6.1 网络检索工具的最小边界。
+ *
+ * 同样只防止单次结果过大或请求长时间挂起，不是完整的网络隔离或缓存机制。
+ */
+/** 单次 web_search 最多返回的候选来源数量，超过后截断并标记 truncated。 */
+export const MAX_WEB_SEARCH_RESULTS = 10;
+
+/** 单次 web_fetch 最多保留的网页正文字节数，超过后截断并标记 truncated。 */
+export const MAX_WEB_FETCH_BYTES = 64 * 1024;
+
+/** 网络请求默认超时时间；search / fetch 共用。 */
+export const DEFAULT_WEB_TIMEOUT_MS = 30_000;
+
+/** 网络请求允许的最大超时时间。 */
+export const MAX_WEB_TIMEOUT_MS = 120_000;

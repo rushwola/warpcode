@@ -13,7 +13,10 @@ import { listFilesTool } from "../tools/list-files.js";
 import { readFileTool } from "../tools/read-file.js";
 import { ReadTracker } from "../tools/read-tracker.js";
 import { ToolRegistry } from "../tools/registry.js";
+import { webFetchTool } from "../tools/web-fetch.js";
+import { createWebSearchTool } from "../tools/web-search.js";
 import { writeFileTool } from "../tools/write-file.js";
+import { createSearchProvider } from "../web/search-provider-factory.js";
 import { runRepl } from "./repl.js";
 
 /**
@@ -63,6 +66,23 @@ async function main(): Promise<void> {
   tools.register(editFileTool);
   tools.register(writeFileTool);
   tools.register(bashTool);
+
+  /**
+   * 网络检索工具按需注册。
+   *
+   * 只有配置了 LOOPFORGE_WEB_SEARCH_PROVIDER 才创建 search provider 并注册 web_search /
+   * web_fetch。未配置时这两个工具根本不进 registry，模型看不到、也无法调用，保持开箱即用、
+   * 零网络依赖。web_fetch 虽然不需要 key，但本阶段跟随搜索 provider 一起启用。
+   */
+  if (env.webSearch) {
+    const searchProvider = createSearchProvider({
+      provider: env.webSearch.provider,
+      apiKey: env.webSearch.apiKey,
+      baseUrl: env.webSearch.baseUrl,
+    });
+    tools.register(createWebSearchTool(searchProvider));
+    tools.register(webFetchTool);
+  }
 
   const toolExecutor = new ToolExecutor(tools, permissionGate);
 

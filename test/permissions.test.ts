@@ -84,6 +84,25 @@ describe("PermissionGate", () => {
     });
   });
 
+  it("asks for web tools in default mode", () => {
+    const gate = new PermissionGate(DEFAULT_PERMISSION_POLICY);
+
+    expect(gate.checkToolCall({ toolName: "web_search", toolInput: { query: "x" }, isReadOnly: false })).toMatchObject({
+      behavior: "confirm",
+    });
+    expect(gate.checkToolCall({ toolName: "web_fetch", toolInput: { url: "https://x" }, isReadOnly: false })).toMatchObject({
+      behavior: "confirm",
+    });
+  });
+
+  it("turns web tools confirm into deny in dontAsk mode", () => {
+    const gate = new PermissionGate(withMode("dontAsk"));
+
+    expect(gate.checkToolCall({ toolName: "web_fetch", toolInput: { url: "https://x" }, isReadOnly: false })).toMatchObject({
+      behavior: "deny",
+    });
+  });
+
   it("respects explicit config rules in bypassPermissions mode", () => {
     const policy: PermissionPolicy = {
       mode: "bypassPermissions",

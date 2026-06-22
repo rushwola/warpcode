@@ -15,13 +15,43 @@ describe("environment config", () => {
     process.env.LOOPFORGE_API_KEY = "test-key";
     process.env.LOOPFORGE_MODEL = "test-model";
     process.env.LOOPFORGE_BASE_URL = "https://example.com/v1";
+    // 清掉可选的网络检索配置，确保断言不受开发者本地 .env 影响。
+    delete process.env.LOOPFORGE_WEB_SEARCH_PROVIDER;
+    delete process.env.LOOPFORGE_WEB_SEARCH_API_KEY;
+    delete process.env.LOOPFORGE_WEB_SEARCH_BASE_URL;
 
     expect(loadEnv()).toEqual({
       provider: "openai-compatible",
       apiKey: "test-key",
       model: "test-model",
       baseUrl: "https://example.com/v1",
+      webSearch: undefined,
     });
+  });
+
+  it("loads optional web search config when a provider is set", () => {
+    process.env.LOOPFORGE_API_KEY = "test-key";
+    process.env.LOOPFORGE_MODEL = "test-model";
+    process.env.LOOPFORGE_BASE_URL = "https://example.com/v1";
+    process.env.LOOPFORGE_WEB_SEARCH_PROVIDER = "tavily";
+    process.env.LOOPFORGE_WEB_SEARCH_API_KEY = "tvly-test";
+    delete process.env.LOOPFORGE_WEB_SEARCH_BASE_URL;
+
+    expect(loadEnv().webSearch).toEqual({
+      provider: "tavily",
+      apiKey: "tvly-test",
+      baseUrl: undefined,
+    });
+  });
+
+  it("throws when web search provider is set without an api key", () => {
+    process.env.LOOPFORGE_API_KEY = "test-key";
+    process.env.LOOPFORGE_MODEL = "test-model";
+    process.env.LOOPFORGE_BASE_URL = "https://example.com/v1";
+    process.env.LOOPFORGE_WEB_SEARCH_PROVIDER = "tavily";
+    delete process.env.LOOPFORGE_WEB_SEARCH_API_KEY;
+
+    expect(() => loadEnv()).toThrow("LOOPFORGE_WEB_SEARCH_API_KEY");
   });
 
   it("uses openai-compatible as the default provider", () => {

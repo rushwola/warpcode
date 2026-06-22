@@ -2,6 +2,7 @@ import "dotenv/config";
 
 import { LoopForgeError } from "../utils/errors.js";
 import type { LlmProviderId } from "../llm/provider.js";
+import type { SearchProviderId } from "../web/search-provider.js";
 
 /**
  * v0.1 阶段支持的默认 provider。
@@ -31,6 +32,25 @@ export type LoopForgeEnv = {
   apiKey: string;
   model: string;
   baseUrl: string;
+
+  /**
+   * 可选的网络检索配置。
+   *
+   * v0.6.1 起，web_search / web_fetch 是可选能力：只有配置了 webSearchProvider 才会启用
+   * 这两个工具。三个字段都使用 `LOOPFORGE_WEB_SEARCH_*` 前缀，和模型配置一样保持
+   * provider-neutral，不让具体搜索服务细节泄漏到 harness 核心。
+   */
+  webSearch?: WebSearchEnv;
+};
+
+/** 网络检索相关配置；仅在用户配置了搜索 provider 时存在。 */
+export type WebSearchEnv = {
+  /** 搜索服务商，例如 tavily。决定工厂创建哪个 SearchProvider 实现。 */
+  provider: SearchProviderId;
+  /** 访问搜索服务的 API key。 */
+  apiKey: string;
+  /** 可选：覆盖搜索服务默认 API 地址，用于代理 / 自建网关 / 国内中转。 */
+  baseUrl?: string;
 };
 
 /**
@@ -50,6 +70,7 @@ export function loadEnv(): LoopForgeEnv {
     apiKey,
     model,
     baseUrl,
+    webSearch: readWebSearchEnv(),
   };
 }
 
@@ -84,4 +105,50 @@ function readRequiredEnv(name: string): string {
   }
 
   return value;
+}
+
+/**
+ * 读取可选环境变量。
+ *
+ * 与 readRequiredEnv 不同，缺失时返回 undefined 而不是报错；空白同样视为未配置。
+ */
+function readOptionalEnv(name: string): string | undefined {
+  return process.env[name]?.trim() || undefined;
+}
+
+/**
+ * 读取可选的网络检索配置。
+ *
+ * 网络检索整体可选：未配置 LOOPFORGE_WEB_SEARCH_PROVIDER 时返回 undefined，CLI 据此
+ * 不注册 web_search / web_fetch 工具，保持开箱即用、零网络依赖。
+ *
+ * 一旦配置了 provider，就必须同时提供 API key——否则属于“配了一半”的错误配置，
+ * 应尽早报明确错误，而不是等到真正调用搜索时才失败。
+ */
+function readWebSearchEnv(): WebSearchEnv | undefined {
+  const provider = readOptionalEnv("LOOPFORGE_WEB_SEARCH_PROVIDER");
+
+  if (!provider) {
+    return undefined;
+  }
+
+  if (provider !== "tavily" && provider !== "custom") {
+    throw new LoopForgeError(
+      `Unsupported LOOPFORGE_WEB_SEARCH_PROVIDER: ${provider}. Supported values: tavily, custom.`,
+    );
+  }
+
+  const apiKey = readOptionalEnv("LOOPFORGE_WEB_SEARCH_API_KEY");
+
+  if (!apiKey) {
+    throw new LoopForgeError(
+      "LOOPFORGE_WEB_SEARCH_PROVIDER is set but LOOPFORGE_WEB_SEARCH_API_KEY is missing.",
+    );
+  }
+
+  return {
+    provider,
+    apiKey,
+    baseUrl: readOptionalEnv("LOOPFORGE_WEB_SEARCH_BASE_URL"),
+  };
 }

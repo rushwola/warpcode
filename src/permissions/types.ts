@@ -131,6 +131,10 @@ export type PermissionPrompt = {
   diff?: string;
   /** bash 类工具的命令预览。 */
   command?: string;
+  /** web_search 工具的搜索查询预览。 */
+  query?: string;
+  /** web_fetch 工具的目标 URL 预览。 */
+  url?: string;
 };
 
 export type PermissionPromptResult = {
