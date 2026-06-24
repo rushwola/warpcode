@@ -47,7 +47,11 @@ function buildSystemMessage(tools: ToolRegistry): LlmMessage {
   if (hasBash) {
     lines.push(
       "You can run shell commands in the workspace root using bash (e.g. run tests, typecheck, build). A non-zero exit code is a normal result to react to, not a tool failure.",
+      "Commands are classified by risk: dangerous ones (e.g. rm -rf /, sudo, dd, mkfs) are denied outright; network/external ones (e.g. curl, wget, npm install, git push) require confirmation. Do not retry a denied command.",
     );
+    if (hasWebSearch || hasWebFetch) {
+      lines.push("For web access, prefer web_search / web_fetch over running curl/wget via bash.");
+    }
   } else {
     lines.push("You cannot run shell commands, run tests, or commit changes in this stage.");
   }
