@@ -103,6 +103,52 @@ describe("PermissionGate", () => {
     });
   });
 
+  it("denies dangerous bash commands at tool-call time", () => {
+    const gate = new PermissionGate(DEFAULT_PERMISSION_POLICY);
+
+    expect(gate.checkToolCall({ toolName: "bash", toolInput: { command: "rm -rf /" }, isReadOnly: false })).toMatchObject({
+      behavior: "deny",
+      decisionReason: "tool_call_denied_dangerous",
+    });
+  });
+
+  it("denies dangerous bash even in bypassPermissions mode (hard boundary)", () => {
+    const gate = new PermissionGate(withMode("bypassPermissions"));
+
+    expect(gate.checkToolCall({ toolName: "bash", toolInput: { command: "sudo rm foo" }, isReadOnly: false })).toMatchObject({
+      behavior: "deny",
+    });
+    expect(gate.checkPreparedAction({ toolName: "bash", message: "x", command: "sudo rm foo" })).toMatchObject({
+      behavior: "deny",
+    });
+  });
+
+  it("forces confirm for network bash commands, not auto-allowed by bypassPermissions", () => {
+    const gate = new PermissionGate(withMode("bypassPermissions"));
+
+    expect(gate.checkPreparedAction({ toolName: "bash", message: "x", command: "curl https://example.com" })).toMatchObject({
+      behavior: "confirm",
+      decisionReason: "prepared_action_requires_confirmation_network",
+    });
+  });
+
+  it("denies network bash commands in dontAsk mode", () => {
+    const gate = new PermissionGate(withMode("dontAsk"));
+
+    expect(gate.checkPreparedAction({ toolName: "bash", message: "x", command: "git push origin main" })).toMatchObject({
+      behavior: "deny",
+      decisionReason: "prepared_action_denied_network",
+    });
+  });
+
+  it("keeps test/build bash commands smooth (confirm in default)", () => {
+    const gate = new PermissionGate(DEFAULT_PERMISSION_POLICY);
+
+    expect(gate.checkPreparedAction({ toolName: "bash", message: "x", command: "npm test" })).toMatchObject({
+      behavior: "confirm",
+    });
+  });
+
   it("respects explicit config rules in bypassPermissions mode", () => {
     const policy: PermissionPolicy = {
       mode: "bypassPermissions",

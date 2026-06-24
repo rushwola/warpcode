@@ -1,6 +1,9 @@
 import { spawn } from "node:child_process";
 
 import { LoopForgeError } from "../utils/errors.js";
+import { getShellProvider } from "../shell/shell-provider-factory.js";
+import { classifyBashCommand, type BashRiskLevel } from "./bash-risk.js";
+import { redactSecrets } from "./secret-redaction.js";
 import {
   DEFAULT_BASH_TIMEOUT_MS,
   MAX_BASH_OUTPUT_BYTES,
@@ -111,6 +114,14 @@ export const bashTool: ToolDefinition<BashToolInput> = {
     /** 第一步：校验并归一化输入，得到带有效 timeout 的内部结构。 */
     const parsed = parseBashInput(input);
 
+    /**
+     * 第二步：风险分类。
+     *
+     * 这里分类只是为了把 riskLevel 透传给 CLI 展示和 session log；真正的权限决策
+     * （dangerous 拒绝、network 更严格）仍由 PermissionGate 独立完成，不在工具里做。
+     */
+    const riskLevel = classifyBashCommand(parsed.command);
+
     return {
       /**
        * prompt 是给 PermissionGate 和用户交互层看的确认材料。
@@ -120,13 +131,14 @@ export const bashTool: ToolDefinition<BashToolInput> = {
        */
       prompt: {
         toolName: "bash",
-        message: `Approve command? ${parsed.command}`,
+        message: buildApprovalMessage(parsed.command, riskLevel),
         command: parsed.command,
+        riskLevel,
       },
       /** prepare 阶段还没有执行命令，approvalStatus 记录为 not_requested。 */
-      metadata: createPreparedMetadata(parsed),
+      metadata: createPreparedMetadata(parsed, riskLevel),
       commit() {
-        return runBashCommand(parsed, context);
+        return runBashCommand(parsed, riskLevel, context);
       },
     };
   },
@@ -143,6 +155,26 @@ function parseBashInput(input: BashToolInput): ParsedBashInput {
     timeoutMs: normalizeTimeout(input.timeoutMs),
   };
 }
+
+/**
+ * 按风险等级生成确认提示文案。
+ *
+ * 高风险等级附带醒目警告，让用户在确认界面警觉地知道“这条命令为什么需要更谨慎”，而不是
+ * 所有命令都用同一句平淡的提示。dangerous 命令通常在 PermissionGate 早期就被直接拒绝、
+ * 走不到确认这一步，所以这里主要为 network_or_external 等“需确认但要警惕”的等级加提示。
+ */
+function buildApprovalMessage(command: string, riskLevel: BashRiskLevel): string {
+  const base = `Approve command? ${command}`;
+  const warning = RISK_WARNINGS[riskLevel];
+  return warning ? `${base}\n${warning}` : base;
+}
+
+/** 各风险等级的醒目警告语；没有警告的等级（如 read_only / test_or_build）留空。 */
+const RISK_WARNINGS: Partial<Record<BashRiskLevel, string>> = {
+  network_or_external: "⚠️ This command accesses the network or external state.",
+  workspace_write: "⚠️ This command may modify workspace files.",
+  dangerous: "⚠️ This command is classified as dangerous and is normally denied.",
+};
 
 /**
  * 归一化超时时间。
@@ -168,17 +200,22 @@ function normalizeTimeout(timeoutMs: number | undefined): number {
  * 只有 ToolExecutor 完成权限确认后才会调用它。内部用 child_process.spawn 启动子进程，
  * 分别收集 stdout / stderr，处理超时和截断，最后组装成 ToolResult。
  */
-function runBashCommand(parsed: ParsedBashInput, context: ToolContext): Promise<ToolResult> {
+function runBashCommand(parsed: ParsedBashInput, riskLevel: BashRiskLevel, context: ToolContext): Promise<ToolResult> {
   return new Promise<ToolResult>((resolve) => {
     /**
-     * shell: true 让用户可以传入完整命令字符串，例如 `npm test -- --run`。
-     * cwd 固定为 workspace root，避免命令在未知目录执行。
-     * stdin 忽略，v0.6 不支持交互式命令。
+     * 通过 ShellProvider 执行，而不是直接 spawn(cmd, { shell: true })。
+     *
+     * - 用显式 shellPath + ["-c", command] 确定地走探测到的 shell。
+     * - detached: true 让子进程独立成进程组，便于超时时终止整棵进程树。
+     * - env 只透传白名单，剔除 LOOPFORGE_* 等 secret。
+     * - cwd 固定为 workspace root；stdin 忽略，不支持交互式命令。
      */
-    const child = spawn(parsed.command, {
-      shell: true,
+    const shell = getShellProvider();
+    const child = spawn(shell.shellPath, shell.getSpawnArgs(parsed.command), {
       cwd: context.workspace.root,
       stdio: ["ignore", "pipe", "pipe"],
+      detached: true,
+      env: shell.buildChildEnv(process.env),
     });
 
     /** 分别收集 stdout / stderr，各自独立做字节上限和截断。 */
@@ -195,19 +232,21 @@ function runBashCommand(parsed: ParsedBashInput, context: ToolContext): Promise<
     let settled = false;
 
     /**
-     * 超时计时器：到点后标记 timedOut 并终止子进程。
+     * 超时计时器：到点后标记 timedOut 并终止整棵进程树。
      *
-     * 终止只发送 SIGTERM 给 spawn 出来的进程；shell: true 下子进程树可能残留，
-     * 进程树清理留到 v0.6.2。
+     * v0.6.2 改用 ShellProvider.terminateProcessTree：POSIX 下对进程组发信号，连同子孙进程
+     * （npm → node → worker）一起终止，避免孤儿进程残留。
      *
-     * 注意一个容易混淆的点：kill("SIGTERM") 杀掉的是一个“已经正常启动的进程”，
-     * 因此它最终走的是下面的 "close" 事件，而不是 "error" 事件。"error" 只在进程
-     * 压根无法启动 / 无法被 kill 这类操作系统层失败时才触发。所以超时的链路是：
-     * setTimeout → kill("SIGTERM") → 进程终止 → "close" 回调 resolve（此时 timedOut 已为 true）。
+     * 注意一个容易混淆的点：终止的是“已经正常启动的进程”，因此最终走的是下面的 "close"
+     * 事件，而不是 "error" 事件。"error" 只在进程压根无法启动这类失败时才触发。所以超时的
+     * 链路是：setTimeout → terminateProcessTree → 进程终止 → "close" 回调 resolve
+     * （此时 timedOut 已为 true）。
      */
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill("SIGTERM");
+      if (child.pid !== undefined) {
+        shell.terminateProcessTree(child.pid, "SIGTERM");
+      }
     }, parsed.timeoutMs);
 
     /**
@@ -232,7 +271,7 @@ function runBashCommand(parsed: ParsedBashInput, context: ToolContext): Promise<
       settled = true;
       clearTimeout(timer);
       resolve(
-        buildResult(parsed, {
+        buildResult(parsed, riskLevel, {
           exitCode: null,
           signal: null,
           timedOut: false,
@@ -259,7 +298,7 @@ function runBashCommand(parsed: ParsedBashInput, context: ToolContext): Promise<
       settled = true;
       clearTimeout(timer);
       resolve(
-        buildResult(parsed, {
+        buildResult(parsed, riskLevel, {
           exitCode: code,
           signal,
           timedOut,
@@ -334,8 +373,22 @@ function createStreamCollector() {
 }
 
 /** 把命令执行结果组装成回灌给模型的 ToolResult。 */
-function buildResult(parsed: ParsedBashInput, execution: BashExecution): ToolResult {
-  const content = formatContent(parsed, execution);
+function buildResult(parsed: ParsedBashInput, riskLevel: BashRiskLevel, execution: BashExecution): ToolResult {
+  /**
+   * 在格式化和回灌之前对输出做 secret 脱敏。
+   *
+   * stdout / stderr 都过一遍 redactSecrets，把疑似密钥 / token / 密码打码，避免命令意外
+   * 打印出的敏感信息进入模型上下文或 session log。这是白名单之外的兜底防御层。
+   */
+  const stdoutRedaction = redactSecrets(execution.stdout.text);
+  const stderrRedaction = redactSecrets(execution.stderr.text);
+  const redactedExecution: BashExecution = {
+    ...execution,
+    stdout: { ...execution.stdout, text: stdoutRedaction.text },
+    stderr: { ...execution.stderr, text: stderrRedaction.text },
+  };
+
+  const content = formatContent(parsed, redactedExecution);
 
   /**
    * isError 规则：
@@ -347,7 +400,11 @@ function buildResult(parsed: ParsedBashInput, execution: BashExecution): ToolRes
   return {
     content,
     ...(isError ? { isError: true } : {}),
-    metadata: createResultMetadata(parsed, execution),
+    metadata: {
+      ...createResultMetadata(parsed, riskLevel, execution),
+      stdoutRedacted: stdoutRedaction.redacted,
+      stderrRedacted: stderrRedaction.redacted,
+    },
   };
 }
 
@@ -357,7 +414,13 @@ function formatContent(parsed: ParsedBashInput, execution: BashExecution): strin
     return `Command failed to start: ${execution.spawnError}`;
   }
 
-  const lines: string[] = [`Command: ${parsed.command}`];
+  /**
+   * 命令回显也要脱敏。
+   *
+   * 模型写的命令本身可能含 secret（例如 `curl -H "authorization: Bearer xxx"`），
+   * 回显时同样过一遍脱敏，避免 secret 从命令行这条路泄漏。
+   */
+  const lines: string[] = [`Command: ${redactSecrets(parsed.command).text}`];
 
   if (execution.timedOut) {
     lines.push(`Command timed out after ${parsed.timeoutMs}ms.`);
@@ -388,10 +451,11 @@ function formatStream(stream: CapturedStream, label: string): string {
 }
 
 /** prepare 阶段的 metadata，命令尚未执行。 */
-function createPreparedMetadata(parsed: ParsedBashInput): Record<string, unknown> {
+function createPreparedMetadata(parsed: ParsedBashInput, riskLevel: BashRiskLevel): Record<string, unknown> {
   return {
     command: parsed.command,
     timeoutMs: parsed.timeoutMs,
+    riskLevel,
     approvalStatus: "not_requested" satisfies ApprovalStatus,
   };
 }
@@ -401,10 +465,11 @@ function createPreparedMetadata(parsed: ParsedBashInput): Record<string, unknown
  *
  * content 是给模型看的文本；metadata 供 session log、调试、UI 和后续 context manager 使用。
  */
-function createResultMetadata(parsed: ParsedBashInput, execution: BashExecution): Record<string, unknown> {
+function createResultMetadata(parsed: ParsedBashInput, riskLevel: BashRiskLevel, execution: BashExecution): Record<string, unknown> {
   return {
     command: parsed.command,
     timeoutMs: parsed.timeoutMs,
+    riskLevel,
     exitCode: execution.exitCode,
     signal: execution.signal,
     timedOut: execution.timedOut,

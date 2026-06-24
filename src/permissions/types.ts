@@ -2,6 +2,16 @@
 export type PermissionBehavior = "allow" | "confirm" | "deny";
 
 /**
+ * bash 命令风险等级。
+ *
+ * 定义在 tools 域（[bash-risk.ts](../tools/bash-risk.ts)），因为它描述的是“一条 bash 命令的
+ * 风险类别”，属于命令领域概念；权限系统只是消费者。这里 re-export 仅为 PermissionPrompt 等
+ * 引用方便。
+ */
+export type { BashRiskLevel } from "../tools/bash-risk.js";
+import type { BashRiskLevel } from "../tools/bash-risk.js";
+
+/**
  * 当前 session 的权限工作模式。
  *
  * PermissionMode 只影响“普通确认”如何被处理，不应绕过 workspace path safety 等硬安全边界。
@@ -135,21 +145,11 @@ export type PermissionPrompt = {
   query?: string;
   /** web_fetch 工具的目标 URL 预览。 */
   url?: string;
+  /** v0.6.2：bash 命令的风险等级，供 CLI 展示和 session log 记录；非 bash 工具留空。 */
+  riskLevel?: BashRiskLevel;
 };
 
 export type PermissionPromptResult = {
   /** 用户对本次权限请求的选择；approved 才允许继续提交副作用。 */
   status: "approved" | "rejected";
 };
-
-export type BashRiskLevel =
-  /** 只查看信息，不修改工作区或外部状态，例如 git status / pwd。 */
-  | "read_only"
-  /** 测试、类型检查、lint、构建等验证命令。 */
-  | "test_or_build"
-  /** 会修改 workspace 内文件的命令，例如格式化、eslint --fix、生成代码。 */
-  | "workspace_write"
-  /** 可能访问网络、安装依赖、推送远端或影响外部状态的命令。 */
-  | "network_or_external"
-  /** 明显危险的命令，例如删除大量文件、提权或破坏性磁盘操作。 */
-  | "dangerous";

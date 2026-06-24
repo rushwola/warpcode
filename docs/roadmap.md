@@ -498,10 +498,10 @@ LoopForge 能：
 - 跨平台适配：shell 路径探测、Windows 下 `npm` / `npx` 的 `.cmd` 处理、路径转换、常见误用重写（详见 [跨平台命令执行设计原则](architecture/shell-execution.md)）
 - 固定命令工作目录为 workspace root
 - 环境变量白名单，默认不把完整宿主环境暴露给命令
-- 输出中的 secret-like 内容脱敏
+- 输出中的 secret-like 内容脱敏（secret-like 指“看起来像密钥 / token / 密码”的内容，靠模式启发式识别——例如 `sk-`、`ghp_`、`AKIA` 等前缀，或 `API_KEY=` / `token:` / `password=` 后的长随机串；命中即打码后再回灌模型 / 写日志，避免命令输出意外泄漏敏感信息。因无法 100% 确定真假，故称“-like / 疑似”）
 - timeout 后清理子进程 / 进程树
 - 明显危险命令默认拒绝，例如 `rm -rf /`、`sudo`、`chmod -R 777`、`dd`、`mkfs`
-- 识别常见外部网络命令，例如 `curl`、`wget`、`npm install`、`git push`
+- 识别常见外部网络命令，例如 `curl`、`wget`、`npm install`、`git push`（识别本身不拦截，目的是把它们归到 `network_or_external` 高风险等级，从而触发下一条更严格的确认 / 在受限模式下拒绝；也用于堵住“模型借 bash 跑 curl 绕过 web_search / web_fetch 偷偷联网”的后门）
 - 对 `network_or_external` 和 `dangerous` 风险级别使用更严格的 permission decision
 - 在 tool result metadata 中记录 risk level、exit code、timedOut、truncated 等信息
 
@@ -905,6 +905,7 @@ LoopForge 不再只是流式打印，而是有基本终端布局。
 - Contributing
 - Issue templates
 - Release notes
+- 完整 Windows shell 支持：Git Bash 路径探测（`C:\Program Files\Git\...`）、WSL 调用、路径转换（`C:\foo` ↔ `/c/foo`）、`npm` → `npm.cmd` 适配、PowerShell provider（`ShellType` 扩 `"powershell"`）、Windows 进程树终止语义（需在真实 Windows 环境验证）。在此之前 bash 工具主要面向 macOS / Linux 与 Git Bash 终端内的 Windows，纯 Windows 下清晰报错提示安装 Git Bash / WSL（详见 [跨平台命令执行设计原则](architecture/shell-execution.md)）。
 
 ### 学习重点
 
@@ -963,6 +964,8 @@ LoopForge 不再只是流式打印，而是有基本终端布局。
 - 为什么 shell 命令比 workspace 文件工具更难限制
 - 跨平台 sandbox 能力差异
 - 安全隔离和本地开发体验之间的权衡
+
+参考实现：成熟 harness（如 Claude Code）已有完整的 OS-level sandbox，可作为调研起点——它在 Linux/WSL2 用 bubblewrap（`bwrap`）做命名空间隔离、macOS 用系统 Seatbelt（sandbox-exec）机制，并通过本地 socket 代理管控沙箱内网络访问；依赖外部系统工具（需 `apt install bubblewrap socat` 等）、跨平台差异大（WSL1 不支持），是一个独立子系统。这也印证了把它放到 v1.1、而非并入 v0.6.2 实用级 hardening 的取舍。
 
 ## v1.2 Provider Factory：多模型服务支持
 

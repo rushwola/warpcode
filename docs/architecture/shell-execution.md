@@ -102,6 +102,18 @@ spawn(provider.shellPath, provider.getSpawnArgs(commandString), { cwd, env });
 
 是否引入第三方库（如 `cross-spawn`）应遵循"只在当前阶段确实需要时再引入"的项目原则；能用内置 `child_process` + 少量平台判断解决的，优先自实现。
 
+#### v0.6.2 当前实现状态与 Windows 局限
+
+v0.6.2 已落地的：ShellProvider 抽象（`src/shell/`）、bash provider、shell 路径探测、环境变量白名单、进程树终止。但 Windows 支持目前是**有意的部分实现**，存在以下已知局限：
+
+- **shell 探测偏 POSIX**：`detectShellPath()` 只在 `/bin`、`/usr/bin`、`/usr/local/bin`、`/opt/homebrew/bin` 找 bash / zsh，并参考 `$SHELL`。它**不探测** Windows Git Bash 的常见安装位置（如 `C:\Program Files\Git\bin`）。
+  - 在普通 CMD / PowerShell 里启动 LoopForge：即使装了 Git Bash 也探测不到 → 抛"未找到 shell"错误。
+  - 在 Git Bash 终端里启动：`$SHELL` 可能指向 bash，从而探测成功。
+- **不支持 WSL 调用**：没有处理 `wsl.exe` / `wsl bash` 这种调用方式。
+- **未做 Windows 深层适配**：路径转换（`C:\foo` ↔ `/c/foo`）、`npm` → `npm.cmd`、`2>nul` 误用重写、Windows 进程树语义等都未实现（`terminateProcessTree` 在 Windows 走 `taskkill /T`，但 detached 进程组语义与 POSIX 不同）。
+
+也就是说：**当前 bash 工具主要面向 macOS / Linux，以及在 Git Bash 终端内启动的 Windows**。纯 Windows（CMD/PowerShell 启动、或仅装 WSL）下，bash 工具会清晰报错提示安装 Git Bash / WSL，而不是静默失败。完整的 Windows 支持（Git Bash 路径探测、WSL 调用、路径转换、PowerShell provider）规划在 **v0.16 开源可用版本**——届时项目要公开给别人试用，Windows 无缝支持才真正重要，且更可能在真实 Windows 环境得到验证。它不在 v0.6.2 范围内，避免做成"看起来支持、实际处处是坑"的半成品。
+
 ### v1.1：OS-level Shell Sandbox
 
 在更高自动化场景下，再评估系统级隔离（容器 / sandbox backend / 临时 HOME / 默认禁网 / 资源限制 / 进程树隔离）。这属于安全增强，不是跨平台兼容本身，详见 roadmap 中长期路线。

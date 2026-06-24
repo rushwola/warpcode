@@ -1,3 +1,4 @@
+import { classifyBashCommand, type BashRiskLevel } from "../tools/bash-risk.js";
 import type {
   PermissionBehavior,
   PermissionCheckInput,
@@ -52,6 +53,18 @@ export class PermissionGate {
    */
   checkToolCall(input: PermissionCheckInput): PermissionDecision {
     /**
+     * bash 命令先做风险分类的早期短路。
+     *
+     * dangerous 命令（rm -rf /、sudo、dd 等）在进入 prepare/commit 之前就直接拒绝，
+     * 连 preview 都不生成。这是硬安全边界：放在 rule / mode 之前，任何 PermissionMode
+     * （包括 bypassPermissions）都无法把它降级为 allow。
+     */
+    const dangerous = checkDangerousBash(input.toolName, readCommand(input.toolInput));
+    if (dangerous) {
+      return dangerous;
+    }
+
+    /**
      * 先查找显式规则。
      *
      * 如果配置中已经声明某个工具应该 allow / confirm / deny，就优先使用配置规则。
@@ -81,6 +94,18 @@ export class PermissionGate {
    * 直接 allow、询问用户，或者 deny。
    */
   checkPreparedAction(prompt: PermissionPrompt): PermissionDecision {
+    /**
+     * bash 命令在 prepared 阶段再做一次风险处置。
+     *
+     * - dangerous → deny（与 checkToolCall 对齐，双重保险）。
+     * - network_or_external → 更严格：dontAsk 下直接 deny，否则强制 confirm，
+     *   且不被 bypassPermissions 自动放行——避免模型借 bash 偷偷联网。
+     */
+    const riskOverride = checkBashRisk(prompt.toolName, prompt.command, this.policy.mode);
+    if (riskOverride) {
+      return riskOverride;
+    }
+
     /** prepared action 仍然按工具名匹配策略；后续可以扩展为根据 path / command 细分规则。 */
     const rule = findMatchingRule(this.policy.rules, prompt.toolName);
     const baseBehavior = rule?.behavior ?? "confirm";
@@ -98,6 +123,90 @@ export class PermissionGate {
       message: prompt.message,
     });
   }
+}
+
+/** 从工具输入里安全取出 command 字段（仅 bash 用）。 */
+function readCommand(toolInput: Record<string, unknown>): string | undefined {
+  return typeof toolInput.command === "string" ? toolInput.command : undefined;
+}
+
+/**
+ * tool_call 阶段的 dangerous 早期短路。
+ *
+ * 只针对 bash。命中 dangerous 返回 deny；否则返回 undefined 走正常流程。
+ */
+function checkDangerousBash(toolName: string, command: string | undefined): PermissionDecision | undefined {
+  if (toolName !== "bash" || command === undefined) {
+    return undefined;
+  }
+
+  if (classifyBashCommand(command) === "dangerous") {
+    return {
+      behavior: "deny",
+      message: "Command denied: classified as a dangerous, potentially irreversible operation.",
+      decisionReason: "tool_call_denied_dangerous",
+    };
+  }
+
+  return undefined;
+}
+
+/**
+ * prepared_action 阶段的 bash 风险处置。
+ *
+ * 在 checkPreparedAction 里、走正常 rule + mode 流程**之前**调用，对 bash 命令按风险等级
+ * 做覆盖式决策。逻辑分三档：
+ *
+ * 1. 不是 bash、或拿不到 command → 返回 undefined，不干预，由调用方走正常流程。
+ * 2. `dangerous` → 直接 deny（与 checkToolCall 的早期短路对齐，双重保险；deny 是硬边界，
+ *    后续 applyMode 不会被任何模式降级为 allow）。
+ * 3. `network_or_external` → 更严格：
+ *    - dontAsk（非交互）模式不能联网 → deny；
+ *    - 其余模式强制 confirm，且因为这里直接返回 confirm 决策、不经过 applyMode，
+ *      所以 bypassPermissions 也无法把它降级为 allow——避免模型借 bash 偷偷联网。
+ * 4. 其余等级（read_only / test_or_build / workspace_write）→ 返回 undefined，
+ *    不特殊处理，走正常 rule + mode 流程（保持 verify loop 顺畅）。
+ *
+ * 返回 undefined 表示无风险覆盖。
+ */
+function checkBashRisk(
+  toolName: string,
+  command: string | undefined,
+  mode: PermissionMode,
+): PermissionDecision | undefined {
+  if (toolName !== "bash" || command === undefined) {
+    return undefined;
+  }
+
+  const risk: BashRiskLevel = classifyBashCommand(command);
+
+  if (risk === "dangerous") {
+    return {
+      behavior: "deny",
+      message: "Command denied: classified as a dangerous, potentially irreversible operation.",
+      decisionReason: "prepared_action_denied_dangerous",
+    };
+  }
+
+  if (risk === "network_or_external") {
+    /** 受限非交互模式不能联网。 */
+    if (mode === "dontAsk") {
+      return {
+        behavior: "deny",
+        message: "Network/external command requires confirmation and cannot run in dontAsk mode.",
+        decisionReason: "prepared_action_denied_network",
+      };
+    }
+
+    /** 其余模式强制确认，且不被 bypassPermissions 降级为 allow。 */
+    return {
+      behavior: "confirm",
+      message: "This command accesses the network or external state.",
+      decisionReason: "prepared_action_requires_confirmation_network",
+    };
+  }
+
+  return undefined;
 }
 
 function findMatchingRule(rules: ResolvedPermissionRule[], toolName: string): ResolvedPermissionRule | undefined {

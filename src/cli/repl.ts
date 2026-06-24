@@ -302,6 +302,10 @@ async function askPermission(
     console.log(`Command: ${request.command}`);
   }
 
+  if (request.riskLevel) {
+    console.log(`Risk level: ${request.riskLevel}`);
+  }
+
   if (request.query) {
     console.log(`Query: ${request.query}`);
   }

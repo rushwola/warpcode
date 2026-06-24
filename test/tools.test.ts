@@ -19,6 +19,7 @@ import { hashContent, ReadTracker } from "../src/tools/read-tracker.js";
 import { readFileTool } from "../src/tools/read-file.js";
 import { ToolRegistry } from "../src/tools/registry.js";
 import type { ToolExecutionContext } from "../src/tools/types.js";
+import type { PermissionPrompt } from "../src/permissions/types.js";
 import { writeFileTool } from "../src/tools/write-file.js";
 import { createWorkspace } from "../src/workspace/workspace.js";
 
@@ -572,6 +573,81 @@ describe("bash", () => {
     await expect(
       createWorkspace(root).readFile("marker.txt"),
     ).rejects.toThrow();
+  });
+
+  it("records the command risk level in metadata", async () => {
+    const root = await createTempDir();
+    const executor = createToolExecutor();
+
+    const result = await executor.execute(
+      createToolCall("bash", { command: node("process.stdout.write('ok')") }),
+      createToolContext(root),
+    );
+
+    // node -e "..." 不属于已知只读/测试模式，保守归类为 workspace_write
+    expect(result.metadata).toMatchObject({ riskLevel: "workspace_write" });
+  });
+
+  it("does not expose LOOPFORGE_* secrets to the command (env allowlist)", async () => {
+    const root = await createTempDir();
+    const executor = createToolExecutor();
+    process.env.LOOPFORGE_API_KEY = "super-secret-test-key";
+
+    try {
+      const result = await executor.execute(
+        createToolCall("bash", {
+          command: node("process.stdout.write(String(process.env.LOOPFORGE_API_KEY))"),
+        }),
+        createToolContext(root),
+      );
+
+      // 白名单生效：子进程读不到 LOOPFORGE_API_KEY，打印出 undefined
+      expect(result.content).toContain("undefined");
+      expect(result.content).not.toContain("super-secret-test-key");
+    } finally {
+      delete process.env.LOOPFORGE_API_KEY;
+    }
+  });
+
+  it("redacts secret-like content in command output", async () => {
+    const root = await createTempDir();
+    const executor = createToolExecutor();
+
+    const result = await executor.execute(
+      createToolCall("bash", { command: node("process.stdout.write('token sk-abcdef0123456789')") }),
+      createToolContext(root),
+    );
+
+    expect(result.content).toContain("sk-***");
+    expect(result.content).not.toContain("sk-abcdef0123456789");
+    expect(result.metadata).toMatchObject({ stdoutRedacted: true });
+  });
+
+  it("shows a risk warning in the approval prompt for network commands", async () => {
+    const root = await createTempDir();
+    const executor = createToolExecutor();
+    // 捕获传给 requestPermission 的 prompt，检查其确认文案带警告。
+    let captured: PermissionPrompt | undefined;
+    const context: ToolExecutionContext = {
+      businessContext: {
+        workspace: createWorkspace(root),
+        readTracker: new ReadTracker(),
+      },
+      async requestPermission(prompt) {
+        captured = prompt;
+        // 拒绝即可，重点是验证提示文案，不需要真的联网执行。
+        return { status: "rejected" as const };
+      },
+    };
+
+    await executor.execute(
+      createToolCall("bash", { command: "curl https://example.com" }),
+      context,
+    );
+
+    expect(captured?.riskLevel).toBe("network_or_external");
+    expect(captured?.message).toContain("⚠️");
+    expect(captured?.message).toContain("network");
   });
 });
 
