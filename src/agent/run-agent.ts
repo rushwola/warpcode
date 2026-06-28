@@ -5,11 +5,13 @@ import {
   type LlmStreamEvent,
   type LlmToolCallContent,
   type LlmToolResultContent,
+  type LlmUsage,
 } from "../llm/provider.js";
 import type { ToolExecutionContext } from "../tools/types.js";
 import { ToolExecutor } from "../tools/executor.js";
 import { ToolRegistry } from "../tools/registry.js";
 import { LoopForgeError } from "../utils/errors.js";
+import type { RunningSession } from "./session/running-session.js";
 
 /**
  * v0.2 agent loop 的默认最大模型调用轮数。
@@ -69,6 +71,12 @@ export type RunAgentCallbacks = {
 
   /** ToolExecutor 执行后的工具结果，用于显示工具成功或失败。 */
   onToolResult?: (toolResult: LlmToolResultContent) => void | Promise<void>;
+
+  /**
+   * 模型请求完成后的 token 用量统计，用于会话成本统计。
+   * v0.7 新增：每次模型请求完成后触发，用于累计 session usage。
+   */
+  onUsage?: (usage: LlmUsage) => void | Promise<void>;
 };
 
 /**
@@ -91,6 +99,8 @@ export type RunAgentInput = {
   toolExecutor: ToolExecutor;
   toolExecutionContext: ToolExecutionContext;
   maxTurns?: number;
+  /** 运行中的会话上下文，用于自动记录 token 用量 */
+  runningSession?: RunningSession;
   callbacks?: RunAgentCallbacks;
 };
 
@@ -168,9 +178,12 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
      * message_done 里的完整 assistant message 是 LLM 对话上下文的 source of truth。
      * 即使本轮中已经通过 tool_call_done 事件看到了工具调用，也仍然要把完整
      * assistant message 写入 messages，保证下一轮请求的上下文完整。
+     *
+     * Agent 层内聚：自动记录 assistant message 到 session log。
      */
     if (turn.assistantMessage) {
       messages.push(turn.assistantMessage);
+      await input.runningSession?.recordMessage(turn.assistantMessage);
     }
 
     /**
@@ -193,6 +206,7 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
       toolCalls: turn.toolCalls,
       toolExecutor: input.toolExecutor,
       toolExecutionContext: input.toolExecutionContext,
+      runningSession: input.runningSession,
       callbacks: input.callbacks,
     });
 
@@ -200,11 +214,15 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
      * OpenAI-compatible 协议中，tool result 需要作为后续 user/tool 侧消息回灌给模型。
      * 在 LoopForge 内部，我们统一表达为一条 role=user、content=tool_result[] 的 LlmMessage。
      * provider adapter 再负责把它转换为外部模型服务需要的具体 message 格式。
+     *
+     * Agent 层内聚：自动记录 tool result message 到 session log。
      */
-    messages.push({
+    const toolResultMessage: LlmMessage = {
       role: "user",
       content: toolResults,
-    });
+    };
+    messages.push(toolResultMessage);
+    await input.runningSession?.recordMessage(toolResultMessage);
   }
 
   return {
@@ -277,6 +295,7 @@ async function runOneModelTurn(
     await handleStreamEvent(event, {
       callbacks: input.callbacks,
       toolCalls: toolCallsFromEvents,
+      runningSession: input.runningSession,
       setAssistantMessage(message) {
         assistantMessage = message;
       },
@@ -329,6 +348,7 @@ async function handleStreamEvent(
     callbacks?: RunAgentCallbacks;
     toolCalls: LlmToolCallContent[];
     setAssistantMessage(message: LlmMessage): void;
+    runningSession?: RunningSession;
   },
 ): Promise<void> {
   switch (event.type) {
@@ -338,6 +358,8 @@ async function handleStreamEvent(
 
     case "tool_call_done":
       context.toolCalls.push(event.toolCall);
+      // Agent 层内聚：自动记录工具调用事件到 session log
+      await context.runningSession?.recordToolCall(event.toolCall);
       await context.callbacks?.onToolCall?.(event.toolCall);
       break;
 
@@ -346,6 +368,12 @@ async function handleStreamEvent(
       break;
 
     case "error":
+      break;
+
+    case "usage":
+      // Agent 层内聚：自动记录用量到运行时会话上下文
+      await context.runningSession?.recordUsage(event.usage);
+      await context.callbacks?.onUsage?.(event.usage);
       break;
   }
 }
@@ -361,6 +389,7 @@ async function executeToolCalls(input: {
   toolCalls: LlmToolCallContent[];
   toolExecutor: ToolExecutor;
   toolExecutionContext: ToolExecutionContext;
+  runningSession?: RunningSession;
   callbacks?: RunAgentCallbacks;
 }): Promise<LlmToolResultContent[]> {
   const results: LlmToolResultContent[] = [];
@@ -368,6 +397,8 @@ async function executeToolCalls(input: {
   for (const toolCall of input.toolCalls) {
     const result = await input.toolExecutor.execute(toolCall, input.toolExecutionContext);
     results.push(result);
+    // Agent 层内聚：自动记录工具结果事件到 session log
+    await input.runningSession?.recordToolResult(result);
     await input.callbacks?.onToolResult?.(result);
   }
 

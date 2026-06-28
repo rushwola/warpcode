@@ -1,111 +1,122 @@
-import { loadEnv } from "../config/env.js";
-import { createLlmProvider } from "../llm/factory.js";
-import { createSessionLog } from "../persistence/session-log.js";
-import { loadPermissionPolicy } from "../permissions/config.js";
-import { PermissionGate } from "../permissions/gate.js";
-import { createWorkspace } from "../workspace/workspace.js";
-import { editFileTool } from "../tools/edit-file.js";
-import { bashTool } from "../tools/bash.js";
-import { ToolExecutor } from "../tools/executor.js";
-import { globTool } from "../tools/glob.js";
-import { grepTool } from "../tools/grep.js";
-import { listFilesTool } from "../tools/list-files.js";
-import { readFileTool } from "../tools/read-file.js";
-import { ReadTracker } from "../tools/read-tracker.js";
-import { ToolRegistry } from "../tools/registry.js";
-import { webFetchTool } from "../tools/web-fetch.js";
-import { createWebSearchTool } from "../tools/web-search.js";
-import { writeFileTool } from "../tools/write-file.js";
-import { createSearchProvider } from "../web/search-provider-factory.js";
-import { runRepl } from "./repl.js";
+/**
+ * LoopForge CLI 入口文件。
+ *
+ * 这是整个应用的"最外层"，负责接收用户输入、展示输出、分发给子命令。
+ *
+ * 架构分层原则（严格遵守从上到下调用）：
+ *
+ * ┌─────────────────────────────────────────────────────────────┐
+ * │  cli 层（本文件所在层）                                       │
+ * │  • 职责：参数解析、命令分发、用户交互、格式化输出            │
+ * │  • 禁止：直接读写文件、执行业务逻辑、触碰模型 API            │
+ * └───────────────────────┬─────────────────────────────────────┘
+ *                         ↓ 调用
+ * ┌─────────────────────────────────────────────────────────────┐
+ * │  agent 层                                                   │
+ * │  ├── bootstrap.ts  组装所有基础设施依赖                     │
+ * │  └── session/manager.ts  会话管理业务用例                   │
+ * │  • 职责：业务流程编排、数据准备、上下文重建                  │
+ * │  • 禁止：直接打印到控制台、读 process.argv                   │
+ * └───────────────────────┬─────────────────────────────────────┘
+ *                         ↓ 调用
+ * ┌─────────────────────────────────────────────────────────────┐
+ * │  persistence 层                                             │
+ * │  • 职责：纯数据读写、JSONL 解析、metadata 读写              │
+ * │  • 禁止：任何业务逻辑、用户交互                               │
+ * └─────────────────────────────────────────────────────────────┘
+ *
+ * 为什么这么分：
+ * 1. 未来加 TUI / Web / IDE 插件时，agent 层和 persistence 层 100% 复用
+ * 2. 业务逻辑可以脱离终端单独测试
+ * 3. 每层的变化原因单一：改 UI 只动 cli，改业务只动 agent
+ */
+
+import { parseSessionSubcommand } from "./session/parser.js";
+import { SESSION_COMMAND, SESSION_CLI_USAGE } from "./session/commands.js";
+import { listSessionsCli } from "./session/list.js";
+import { runReplaySession } from "./session/replay.js";
+import { runResumeSession } from "./session/resume.js";
+import { runNewSessionFlow } from "./session/new.js";
+import { createAppDependencies } from "../agent/bootstrap.js";
 
 /**
  * CLI 启动入口。
  *
- * main 只负责组合依赖：读取配置、创建 provider、创建 workspace、注册工具、创建
- * session log，然后把这些抽象传给 REPL。它不直接调用模型 SDK，也不直接执行工具。
+ * 架构职责：命令分发器。
+ * 执行流程：解析参数 → 组装基础设施 → 根据命令类型分发给对应处理器
+ *
+ * 严格遵守的分层原则：
+ * 1. 本函数不直接读写任何文件（都交给 agent 层）
+ * 2. 本函数不直接执行业务逻辑（都交给 agent 层）
+ * 3. 本函数只做"调用下层函数"和"展示结果给用户"
+ *
+ * 这样设计的好处：未来加 Web 接口时，main 函数换成 HTTP handler，
+ * agent 层和 persistence 层代码一行都不用改。
  */
 async function main(): Promise<void> {
-  const env = loadEnv();
-  const provider = createLlmProvider({
-    provider: env.provider,
-    apiKey: env.apiKey,
-    baseUrl: env.baseUrl,
-  });
-  /** session log 先创建，后续 REPL 会把 message / tool_call / tool_result 持续写入这里。 */
-  const sessionLog = await createSessionLog();
+  // ─── 第一步：解析命令 ───────────────────────────────────────────
+  // 纯函数：输入是 process.argv，输出是结构化命令对象
+  const command = parseSessionSubcommand(process.argv.slice(2));
 
-  /**
-   * Workspace 绑定当前进程启动目录，作为所有文件工具的安全边界。
-   *
-   * 后续 permission config 也基于 workspace root 读取 `.loopforge/config.json`。
-   */
-  const workspace = createWorkspace();
+  // ─── 第二步：一次性组装所有基础设施 ───────────────────────────────
+  // 这是整个应用唯一一次"创建所有依赖"的地方
+  // 之后所有业务代码都只消费这个 deps 对象，不再新建基础设施
+  const deps = await createAppDependencies();
 
-  /**
-   * 读取当前 workspace 的权限策略。
-   *
-   * 如果 `.loopforge/config.json` 不存在，会使用内置默认策略；如果配置文件存在但非法，
-   * loadPermissionPolicy 会抛出清晰错误，避免静默忽略用户配置。
-   */
-  const permissionPolicy = await loadPermissionPolicy(workspace);
+  // ─── 第三步：命令分发 ───────────────────────────────────────────
+  // 核心架构原则：main.ts 只做"路由分发"，不做具体执行逻辑
+  // 所有子命令的具体实现全部内聚到 cli/session/ 子目录下
+  switch (command.type) {
+    // ─── list 子命令：列出所有会话
+    case SESSION_COMMAND.LIST:
+      await listSessionsCli();
+      return;
 
-  /** PermissionGate 是 ToolExecutor 前的统一权限门控。 */
-  const permissionGate = new PermissionGate(permissionPolicy);
+    // ─── resume 子命令：恢复历史会话
+    case SESSION_COMMAND.RESUME:
+      if (command.sessionId) {
+        // resume 的完整流程内聚在 session/resume.ts
+        await runResumeSession(command.sessionId, deps);
+      } else {
+        // TODO(v0.7+): 交互式会话选择器
+        // 理想体验：列出最近 10 个会话，用户输入数字选择
+        console.log(`请指定会话 ID: ${SESSION_CLI_USAGE.resume}`);
+        console.log(`查看所有会话: ${SESSION_CLI_USAGE.list}`);
+      }
+      return;
 
-  /** ReadTracker 记录当前 session 中完整 read_file 的快照，供写入工具做安全检查。 */
-  const readTracker = new ReadTracker();
+    // ─── replay 子命令：只读回放会话
+    case SESSION_COMMAND.REPLAY:
+      if (command.sessionId) {
+        // 回放是纯 CLI 层展示，不需要启动完整 agent 环境
+        await runReplaySession(command.sessionId);
+      } else {
+        // TODO(v0.7+): 同样做交互式选择
+        console.log(`请指定会话 ID: ${SESSION_CLI_USAGE.replay}`);
+        console.log(`查看所有会话: ${SESSION_CLI_USAGE.list}`);
+      }
+      return;
 
-  /** ToolRegistry 保存当前 CLI 暴露给模型的所有工具定义。 */
-  const tools = new ToolRegistry();
-
-  tools.register(readFileTool);
-  tools.register(listFilesTool);
-  tools.register(globTool);
-  tools.register(grepTool);
-  tools.register(editFileTool);
-  tools.register(writeFileTool);
-  tools.register(bashTool);
-
-  /**
-   * 网络检索工具按需注册。
-   *
-   * 只有配置了 LOOPFORGE_WEB_SEARCH_PROVIDER 才创建 search provider 并注册 web_search /
-   * web_fetch。未配置时这两个工具根本不进 registry，模型看不到、也无法调用，保持开箱即用、
-   * 零网络依赖。web_fetch 虽然不需要 key，但本阶段跟随搜索 provider 一起启用。
-   */
-  if (env.webSearch) {
-    const searchProvider = createSearchProvider({
-      provider: env.webSearch.provider,
-      apiKey: env.webSearch.apiKey,
-      baseUrl: env.webSearch.baseUrl,
-    });
-    tools.register(createWebSearchTool(searchProvider));
-    tools.register(webFetchTool);
+    // ─── new 命令（无参数默认）：新建会话
+    case SESSION_COMMAND.NEW:
+      // 新建会话的完整流程（检测最近会话 + 询问是否继续）全部内聚在 session/new.ts
+      await runNewSessionFlow(command.name, deps);
+      return;
   }
-
-  const toolExecutor = new ToolExecutor(tools, permissionGate);
-
-  await runRepl({
-    provider,
-    model: env.model,
-    sessionLog,
-    tools,
-    toolExecutor,
-    toolBusinessContext: {
-      workspace,
-      readTracker,
-    },
-  });
 }
 
+/**
+ * 顶层兜底错误处理。
+ *
+ * 设计原则：把所有可能的异常都捕获，友好地展示给用户，不输出堆栈。
+ * 这样用户看到的是"会话不存在"，而不是一长串错误调用栈。
+ *
+ * 未来可以扩展：
+ * - 根据错误类型给出不同的提示
+ * - 写入错误日志文件
+ * - 提示用户如何上报 bug
+ */
 main().catch((error: unknown) => {
-  /**
-   * 顶层兜底错误处理。
-   *
-   * 这里避免把未捕获异常直接以复杂堆栈形式暴露给用户。开发阶段如果需要更详细的
-   * stack trace，可以后续增加 debug 配置。
-   */
   const message = error instanceof Error ? error.message : String(error);
   console.error(message);
   process.exitCode = 1;

@@ -107,7 +107,16 @@ export class OpenAICompatibleProvider implements LlmProvider {
         messages: toOpenAIMessages(request.messages),
         tools: request.tools?.map(toOpenAITool),
         stream: true,
+        stream_options: { include_usage: true },
       });
+
+      /**
+       * 累积 token 用量。
+       *
+       * OpenAI-compatible streaming API 需要显式请求 stream_options.include_usage = true
+       * 才能在流中返回 usage。通常 usage 会在最后一个 chunk 中出现。
+       */
+      let totalUsage: { inputTokens: number; outputTokens: number; totalTokens: number } | null = null;
 
       /**
        * 消费底层 SDK 的 streaming chunk。
@@ -116,6 +125,15 @@ export class OpenAICompatibleProvider implements LlmProvider {
        * 都是 OpenAI-compatible 协议细节，只能在 adapter 内部出现。
        */
       for await (const chunk of stream) {
+        // 累积 token 用量（通常在最后一个 chunk）
+        if (chunk.usage) {
+          totalUsage = {
+            inputTokens: chunk.usage.prompt_tokens,
+            outputTokens: chunk.usage.completion_tokens,
+            totalTokens: chunk.usage.total_tokens,
+          };
+        }
+
         const delta = chunk.choices[0]?.delta;
         const textDelta = delta?.content;
 
@@ -151,6 +169,11 @@ export class OpenAICompatibleProvider implements LlmProvider {
 
           pendingToolCalls.set(index, current);
         }
+      }
+
+      // 流结束后发出 usage 事件（如果有）
+      if (totalUsage) {
+        yield { type: "usage", usage: totalUsage };
       }
 
       /**

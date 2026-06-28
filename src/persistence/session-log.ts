@@ -12,7 +12,7 @@ import type {
 /**
  * session log 中的一行事件。
  *
- * 注意：SessionLogEvent 不是 LlmMessage。session_start / session_end 这类生命周期事件
+ * 注意：SessionLogEvent 不是 LlmMessage。session_start 这类生命周期事件
  * 不会进入 LLM 上下文；只有 type 为 message 的事件才携带一条可进入上下文的 LlmMessage。
  *
  * v0.2 新增 tool_call / tool_result 事件，用于记录工具执行过程。这些事件用于
@@ -35,11 +35,6 @@ export type SessionLogEvent =
   | {
       type: "tool_result";
       toolResult: LlmToolResultContent;
-    }
-  | {
-      type: "session_end";
-      id: string;
-      endedAt: string;
     };
 
 /**
@@ -67,6 +62,8 @@ const DEFAULT_SESSION_DIR = path.join(".loopforge", "sessions");
  *
  * 每次启动 CLI 都会生成一个新的 session id 和对应文件。创建完成后立即写入
  * session_start 事件，让日志从第一行就能标识这次会话。
+ *
+ * 如需恢复已有会话，使用 openSessionLog。
  */
 export async function createSessionLog(options: {
   cwd?: string;
@@ -75,19 +72,46 @@ export async function createSessionLog(options: {
   const cwd = options.cwd ?? process.cwd();
   const now = options.now ?? (() => new Date());
   const id = createSessionId(now());
-  const sessionsDir = path.join(cwd, DEFAULT_SESSION_DIR);
 
+  await mkdir(path.join(cwd, DEFAULT_SESSION_DIR), { recursive: true });
+
+  return openSessionLog(id, { cwd, now, writeStartEvent: true });
+}
+
+/**
+ * 打开一个已有的 session log。
+ *
+ * resume 场景使用：复用旧会话的 ID，以追加模式打开文件，不写入新的 session_start。
+ *
+ * @param sessionId - 要打开的会话 ID
+ * @param options.writeStartEvent - 是否写入 session_start 事件（新建会话时 true，恢复时 false）
+ */
+export async function openSessionLog(
+  sessionId: string,
+  options: {
+    cwd?: string;
+    now?: () => Date;
+    writeStartEvent?: boolean;
+  } = {}
+): Promise<SessionLog> {
+  const cwd = options.cwd ?? process.cwd();
+  const now = options.now ?? (() => new Date());
+  const writeStartEvent = options.writeStartEvent ?? false;
+
+  const sessionsDir = path.join(cwd, DEFAULT_SESSION_DIR);
   await mkdir(sessionsDir, { recursive: true });
 
-  const filePath = path.join(sessionsDir, `${id}.jsonl`);
+  const filePath = path.join(sessionsDir, `${sessionId}.jsonl`);
   const file = await open(filePath, "a");
-  const log = createSessionLogWriter({ id, filePath, file });
+  const log = createSessionLogWriter({ id: sessionId, filePath, file });
 
-  await log.write({
-    type: "session_start",
-    id,
-    createdAt: now().toISOString(),
-  });
+  if (writeStartEvent) {
+    await log.write({
+      type: "session_start",
+      id: sessionId,
+      createdAt: now().toISOString(),
+    });
+  }
 
   return log;
 }

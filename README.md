@@ -85,7 +85,7 @@ npm run typecheck
 命令说明：
 
 - `npm install`：安装项目依赖。
-- `npm run dev`：启动当前 CLI 入口。v0.6.2 阶段会进入带统一权限门控、命令风险分类、只读探索、受控文件编辑、受控命令执行和可选网络检索能力的交互式 agent 模式。
+- `npm run dev`：启动 CLI 入口。v0.7 阶段进入完整会话管理模式：`npm run dev -- session list` 列出历史会话、`npm run dev -- session resume <id>` 恢复会话、`npm run dev -- session replay <id>` 回放会话。启动时自动检测最近会话并提示是否继续。保留统一权限门控、命令风险分类、只读探索、受控文件编辑、受控命令执行和可选网络检索能力。
 - `npm test`：以 watch 模式运行测试。
 - `npm test -- --run`：单次运行全部测试，适合提交前验证。
 - `npm run typecheck`：执行 TypeScript 类型检查。
@@ -139,7 +139,7 @@ LoopForge 将逐步实现以下能力：
    手写模型调用循环，处理模型输出、工具调用、工具结果回灌和任务终止。
 
 2. **Tool System**  
-   当前 v0.6.2 已提供 `read_file`、`list_files`、`glob`、`grep` 四个只读工作区探索工具，受 Permission Harness 控制、需要 diff preview 的 `edit_file` / `write_file` 文件编辑工具，在工作区根目录执行命令的 `bash` 工具（支持超时、输出截断，非零退出码不视为错误，用于支撑 verify loop；并按命令风险分级——危险命令默认拒绝、联网命令强制确认，命令通过 ShellProvider 执行、环境变量走白名单、输出经 secret 脱敏、超时终止整棵进程树），以及可选的网络检索工具 `web_search` / `web_fetch`（需配置搜索 provider 才启用，抓回内容按不可信数据处理）。后续阶段会继续加入会话持久化、上下文管理等能力。
+   当前 v0.7 已提供 `read_file`、`list_files`、`glob`、`grep` 四个只读工作区探索工具，受 Permission Harness 控制、需要 diff preview 的 `edit_file` / `write_file` 文件编辑工具，在工作区根目录执行命令的 `bash` 工具（支持超时、输出截断，非零退出码不视为错误，用于支撑 verify loop；并按命令风险分级——危险命令默认拒绝、联网命令强制确认，命令通过 ShellProvider 执行、环境变量走白名单、输出经 secret 脱敏、超时终止整棵进程树），以及可选的网络检索工具 `web_search` / `web_fetch`（需配置搜索 provider 才启用，抓回内容按不可信数据处理）。v0.7 新增完整会话持久化能力：独立 metadata 文件、会话列表、会话恢复、会话回放，架构重构为 cli/agent/persistence 三层，职责边界清晰。后续阶段会继续加入上下文裁剪/压缩、memory、skills 等能力。
 
 3. **Permission Gate**  
    对文件写入、命令执行、删除、外部副作用等操作进行确认或拦截。
@@ -203,7 +203,7 @@ LoopForge 遵循以下原则：
 
 LoopForge 会按照渐进式原则迭代：先跑通最小 agent loop，再逐步加入工具系统、权限、上下文、memory、skills、hooks、subagent 和 TUI。
 
-详见 [docs/roadmap.md](docs/roadmap.md)。当前实现阶段是 [v0.6.2 Bash Safety Hardening](docs/stages/v0.6.2-bash-safety-hardening.md)，重点是给 `bash` 工具加实用级安全边界：命令风险分类、危险命令默认拒绝、联网命令更严格确认、ShellProvider 抽象与环境变量白名单、超时终止整棵进程树、输出 secret 脱敏；它仍然不做完整 OS-level shell sandbox（留待中长期），不自动联网、不自动提交。
+详见 [docs/roadmap.md](docs/roadmap.md)。当前实现阶段是 [v0.7 Session Persistence](docs/stages/v0.7-session-persistence.md)，重点是会话持久化与恢复：metadata 独立文件、`session list` / `session resume` / `session replay` 子命令、启动时"继续上次会话"提示、分层架构重构（cli/agent/persistence 三层职责清晰）。它仍然不做上下文裁剪/压缩（留待 v0.8），不自动联网、不自动提交。
 
 ## 安全说明
 
@@ -225,6 +225,3 @@ LoopForge 使用 MIT License 开源。
 ## 一句话说明
 
 **LoopForge 是一个从零裸写的本地编程 Agent Harness，旨在通过构建简化版 Claude Code，学习 coding agent 核心机制，形成轻量但完整的编程智能体产品。**
-
-测试123
-这是测试内容

@@ -112,6 +112,18 @@ export type LlmMessage = {
 };
 
 /**
+ * LLM token 用量统计。
+ *
+ * 模型完成一次请求后返回的 token 消耗信息，用于成本统计、会话预算等。
+ * v0.7 起每个模型请求结束时会触发 usage 事件。
+ */
+export type LlmUsage = {
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+};
+
+/**
  * LLM provider adapter 向 main loop 发出的流式事件。
  *
  * `tool_call_done` 是 content-block-level event，表示 provider adapter 已经把模型
@@ -122,6 +134,7 @@ export type LlmStreamEvent =
   | { type: "text_delta"; text: string }
   | { type: "tool_call_done"; toolCall: LlmToolCallContent }
   | { type: "message_done"; message: LlmMessage }
+  | { type: "usage"; usage: LlmUsage }
   | { type: "error"; error: Error };
 
 /**

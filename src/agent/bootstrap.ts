@@ -1,0 +1,209 @@
+import { loadEnv } from "../config/env.js";
+import { createLlmProvider } from "../llm/factory.js";
+import { createWorkspace } from "../workspace/workspace.js";
+import { PermissionGate } from "../permissions/gate.js";
+import { ReadTracker } from "../tools/read-tracker.js";
+import { ToolRegistry } from "../tools/registry.js";
+import { readFileTool } from "../tools/read-file.js";
+import { listFilesTool } from "../tools/list-files.js";
+import { globTool } from "../tools/glob.js";
+import { grepTool } from "../tools/grep.js";
+import { editFileTool } from "../tools/edit-file.js";
+import { writeFileTool } from "../tools/write-file.js";
+import { bashTool } from "../tools/bash.js";
+import { webFetchTool } from "../tools/web-fetch.js";
+import { createWebSearchTool } from "../tools/web-search.js";
+import { createSearchProvider } from "../web/search-provider-factory.js";
+
+/**
+ * 应用启动依赖。
+ *
+ * 这是所有会话共用的基础设施，不绑定到特定 session。
+ * 由 bootstrap 层负责创建，agent/session 层负责使用。
+ */
+/**
+ * Agent 运行所需的全部核心依赖集合。
+ *
+ * 这是整个应用的"依赖图谱"，在 bootstrap 阶段一次性创建完成，
+ * 然后向下传递给所有业务用例（会话管理、agent loop 等）。
+ *
+ * 设计原则：
+ * 1. 所有依赖在入口处一次性组装，避免分散在各处创建
+ * 2. 依赖只创建一次，全局复用，减少重复初始化
+ * 3. 类型层面完整描述 Agent 运行需要什么能力，一目了然
+ *
+ * 分层说明：
+ * ┌─────────────────────────────────────────────────────────────────┐
+ * │  cli 层（main.ts/repl.ts）                                       │
+ * │  只做用户交互，不直接创建任何基础设施                             │
+ * └───────────────────────┬─────────────────────────────────────────┘
+ *                         ↓ 调用
+ * ┌─────────────────────────────────────────────────────────────────┐
+ * │  agent/bootstrap.ts   │                                          │
+ * │  ┌───────────────────────────────────────────────────────────┐  │
+ * │  │  本类型定义的就是这里组装的所有依赖                       │  │
+ * │  │  env / provider / workspace / tools / toolExecutor        │  │
+ * │  └───────────────────────────────────────────────────────────┘  │
+ * └───────────────────────┬─────────────────────────────────────────┘
+ *                         ↓ 传递
+ * ┌─────────────────────────────────────────────────────────────────┐
+ * │  agent/session/manager.ts                                       │
+ * │  使用依赖执行业务用例：新建会话 / 恢复会话                      │
+ * └─────────────────────────────────────────────────────────────────┘
+ */
+export type AppDependencies = {
+  /**
+   * 环境配置。
+   * 包含 provider 类型、API key、model、base URL、搜索配置等所有环境变量。
+   * 来源：.env 文件或 process.env。
+   */
+  env: ReturnType<typeof loadEnv>;
+
+  /**
+   * LLM 模型 Provider。
+   * 抽象了具体模型服务（OpenAI-compatible / 其他），提供统一的流式调用接口。
+   * Agent loop 只依赖这个抽象，不直接接触 SDK。
+   */
+  provider: ReturnType<typeof createLlmProvider>;
+
+  /**
+   * 工作区根目录上下文。
+   * 所有文件操作都通过 workspace 进行，提供路径安全检查和边界限制。
+   * 防止工具访问工作区之外的文件。
+   */
+  workspace: ReturnType<typeof createWorkspace>;
+
+  /**
+   * 工具注册表。
+   * 管理所有可用工具的定义（read_file / edit_file / bash / ...），
+   * 负责把工具描述交给模型，以及根据工具名查找具体实现。
+   */
+  tools: ToolRegistry;
+
+  /**
+   * 工具执行器。
+   * 统一工具调用入口：权限检查 → prepare 阶段 → commit 阶段 → 结果包装。
+   * 所有副作用操作都经过这里，是权限控制的关键节点。
+   */
+  toolExecutor: import("../tools/executor.js").ToolExecutor;
+
+  /**
+   * 工具业务上下文。
+   * 这是 Tool 执行业务逻辑时需要的"领域知识"，区别于纯粹的执行控制。
+   * 在工具调用时向下传递给具体工具的 prepare/run 方法。
+   */
+  toolBusinessContext: {
+    /** 工作区上下文，供工具读取/写入文件时使用 */
+    workspace: ReturnType<typeof createWorkspace>;
+    /** 读取追踪器，用于 edit_file 等写入工具做脏读检查 */
+    readTracker: ReadTracker;
+  };
+};
+
+/**
+ * 创建应用启动依赖。
+ *
+ * 这是 CLI 和其他入口（如未来的 TUI/Web）共用的 bootstrap 逻辑。
+ * 所有基础设施在这里创建，上层只关心使用，不关心创建细节。
+ */
+/**
+ * 创建 Agent 运行所需的全部核心依赖。
+ *
+ * 这是整个应用的**组合根（Composition Root）**——所有基础设施在这里一次性创建完成，
+ * 然后作为一个整体向下传递。上层业务代码不直接创建依赖，只消费已组装好的对象。
+ *
+ * 为什么要做"集中式依赖组装"：
+ * 1. 单一真相来源：整个应用有哪些核心组件，看这一个函数就知道
+ * 2. 避免分散初始化：不会出现 10 个文件各 new 一次 PermissionGate 的情况
+ * 3. 方便测试：测试时可以替换整个 deps 对象，不需要逐个 mock
+ * 4. 生命周期清晰：所有依赖随应用启动创建，随应用退出销毁
+ *
+ * 初始化顺序遵循"从底层到上层"：
+ *   env → workspace → permission → tools → toolExecutor
+ *   （上层依赖下层的实例，下层不感知上层）
+ */
+export async function createAppDependencies(): Promise<AppDependencies> {
+  // ─── 第一步：加载环境配置 ─────────────────────────────────────────────
+  // 环境变量是所有配置的根，其他组件的创建都可能依赖它
+  const env = loadEnv();
+
+  // ─── 第二步：创建 LLM Provider ────────────────────────────────────────
+  // 这是唯一直接接触模型 SDK 的地方。上层代码（agent loop、repl）
+  // 只依赖抽象的 LlmProvider interface，不感知具体是 OpenAI 还是其他。
+  const provider = createLlmProvider({
+    provider: env.provider,
+    apiKey: env.apiKey,
+    baseUrl: env.baseUrl,
+  });
+
+  // ─── 第三步：工作区与权限基础设施 ───────────────────────────────────
+  // workspace 是文件系统的安全边界，所有文件操作都要经过它
+  const workspace = createWorkspace();
+
+  // 权限策略从 workspace 根目录下的 .loopforge/config.json 读取
+  // 动态 import 是为了避免循环依赖：permissions 可能依赖其他模块
+  const { loadPermissionPolicy } = await import("../permissions/config.js");
+  const permissionPolicy = await loadPermissionPolicy(workspace);
+
+  // PermissionGate 是所有工具调用的统一拦截点，负责"允许/拒绝/确认"决策
+  const permissionGate = new PermissionGate(permissionPolicy);
+
+  // ReadTracker 追踪已读取过的文件内容，用于 edit_file 时做"脏读检查"
+  // 防止模型基于过期的文件内容提出修改。每个会话一个实例。
+  const readTracker = new ReadTracker();
+
+  // ─── 第四步：注册工具 ────────────────────────────────────────────────
+  // 工具注册表是"能力中心"：有哪些工具、每个工具的 schema 是什么、
+  // 实际执行逻辑在哪里，全部在这里集中注册。
+  const tools = new ToolRegistry();
+
+  // 基础只读工具：默认总是启用
+  tools.register(readFileTool);
+  tools.register(listFilesTool);
+  tools.register(globTool);
+  tools.register(grepTool);
+
+  // 文件写入工具：需要权限门控（prepare 阶段生成 diff）
+  tools.register(editFileTool);
+  tools.register(writeFileTool);
+
+  // 命令执行工具：风险最高，有独立的 bash-risk 分类器做二级拦截
+  tools.register(bashTool);
+
+  // ─── 第五步：网络工具按需注册 ─────────────────────────────────────────
+  // 设计决策：默认不启用网络能力，用户必须显式配置 LOOPFORGE_WEB_SEARCH_PROVIDER。
+  // 这是安全默认：开箱即用的 Agent 不应该自动联网。
+  if (env.webSearch) {
+    // SearchProvider 抽象了具体搜索服务（Tavily / SearXNG / ...）
+    const searchProvider = createSearchProvider({
+      provider: env.webSearch.provider,
+      apiKey: env.webSearch.apiKey,
+      baseUrl: env.webSearch.baseUrl,
+    });
+    tools.register(createWebSearchTool(searchProvider));
+    tools.register(webFetchTool);
+  }
+
+  // ─── 第六步：组装工具执行器 ──────────────────────────────────────────
+  // ToolExecutor 是工具系统的"运行时"：它拿到 tool call → 查注册表 →
+  // 过权限门 → 执行 prepare → 可能要用户确认 → 执行 commit → 返回结果。
+  //
+  // 为什么用动态 import：ToolExecutor 导入了很多 tool 相关的模块，
+  // 如果顶层直接 import，可能形成循环依赖链。
+  const { ToolExecutor } = await import("../tools/executor.js");
+  const toolExecutor = new ToolExecutor(tools, permissionGate);
+
+  // ─── 第七步：返回完整的依赖图谱 ──────────────────────────────────────
+  // 所有基础设施组装完成，作为一个整体返回给上层使用。
+  return {
+    env,
+    provider,
+    workspace,
+    tools,
+    toolExecutor,
+    toolBusinessContext: {
+      workspace,
+      readTracker,
+    },
+  };
+}

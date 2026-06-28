@@ -555,14 +555,29 @@ LoopForge 应直接拒绝执行，并把拒绝原因回灌给模型。
 
 ### 要做
 
-- JSONL transcript
-- session id
-- session metadata
+- JSONL transcript（用“每行一个 JSON 事件”的格式，把一次会话的完整经过——message / tool_call / tool_result / 生命周期事件——按时间追加成会话实录。append-friendly、崩溃时已写入的行仍可解析、可流式读取。v0.2 已实现**写入**到 `.loopforge/sessions/*.jsonl`，v0.7 的重点是补上**读取 / 恢复 / 回放**这一半）
+- session id（一次会话的唯一标识，时间戳 + 随机后缀，如 `session-2026-06-22T11-44-17-127Z-snpncu`；用于命名 jsonl 文件和 `resume <session-id>` 定位。v0.2 已实现）
+- session metadata（关于会话本身的档案信息：model / provider / 起止时间 / 轮数 / token 用量等，不是会话内容而是描述它的属性；用于“列出历史会话”和快速查询，不必解析整个 transcript。v0.7 新增，需决定放 jsonl 内的 meta 事件还是单独的 .meta.json。注意：**不引入 active/ended 等状态字段**，理由见下方设计决策）
 - tool call log
 - usage log
-- resume session
-- replay session
-- crash recovery 初版
+- resume session（“读档继续”：读取某个会话的 transcript，把其中能进上下文的 message / tool 结果重建为上下文，让 agent 带着历史**继续对话**。注意——恢复历史这一步只是读文件、在内存里重建上下文，**不调模型**；只有恢复之后你输入的新对话才会调模型、执行新工具。需跳过 session_start 等不该进上下文的生命周期事件，这正是 SessionLogEvent ≠ LlmMessage 的意义。resume 对**所有**会话一视同仁——历史就是历史，不论当初怎么停的）
+- replay session（“录像回放”：按时间顺序把已结束会话的事件重新展示一遍，用于调试 / 复盘 / 演示——**只读重现，不调模型、不执行工具**。比 resume 简单，所有事件按序显示即可）
+- crash recovery 初版（启动时提示“是否继续上次的会话”，把崩溃恢复和“继续上次会话”统一成一件事——不专门检测崩溃。靠下方的全局指针定位“上次会话”，无需 session_end / 崩溃判定）
+
+### 设计决策：会话生命周期不用“结束标记”，改用全局指针
+
+最初设想用 `session_end` 事件或 metadata 的 `status: active/ended/crashed` 标记会话是否结束，但推敲后放弃，理由：
+
+- **resume 对所有会话一视同仁**：一个会话不论正常 `/exit` 还是崩溃中断，留下的都是一段完整的历史 transcript，resume 的逻辑完全相同。既然如此，“是否正常结束”对能否恢复、如何恢复**没有任何影响**——标记它没有实际意义。
+- **“正常结束就不提示恢复”是伪限制**：用户完全可能想接着上次正常结束的会话继续干。
+- 因此 `session_end` 事件和 `status` 字段都被移除/弱化。
+
+改用**一个全局根记录**（如 `.loopforge/sessions/index.json`）存 `currentSessionId` 指向最近活跃的会话：
+
+- “当前会话” = 直接读 `currentSessionId`，O(1)，不必扫描或比时间。
+- crash recovery = 启动时问“要继续 `currentSessionId` 指向的会话吗？”——自然涵盖正常退出和崩溃两种情况，不需要崩溃判定、不需要 PID 存活 / updatedAt 心跳。
+
+**初版局限（可接受）**：`currentSessionId` 是单指针，同一 workdir 同时开多个会话时（两个终端 / IDE+终端）会互相覆盖，crash recovery 只能自动指向最后启动的那个。但**数据不丢**——每个会话是独立 jsonl 文件，并发各写各的，被“挤掉”的会话仍可用 `resume <id>` 手动恢复。真正的并发支持（把单指针升级为带 pid 的活跃会话列表）留待后续。
 
 ### 学习重点
 

@@ -3,25 +3,32 @@ import { stdin as input, stdout as output } from "node:process";
 
 import { runAgent } from "../agent/run-agent.js";
 import type { LlmMessage, LlmProvider } from "../llm/provider.js";
-import type { SessionLog } from "../persistence/session-log.js";
+import { writeSessionMetadata } from "../persistence/session-metadata.js";
 import { ToolExecutor } from "../tools/executor.js";
 import type { PermissionPrompt } from "../permissions/types.js";
 import type { ToolBusinessContext, ToolExecutionContext } from "../tools/types.js";
 import { ToolRegistry } from "../tools/registry.js";
+import type { RunningSession } from "../agent/session/running-session.js";
 
 /**
  * REPL 运行所需的依赖。
  *
  * CLI 层只负责用户交互和简单渲染。真正的模型调用、工具执行循环交给 runAgent，
  * 具体工具能力通过 ToolRegistry / ToolExecutor / ToolContext 注入。
+ *
+ * 架构原则：CLI 层不持有业务状态（turnCount / usage），这些由 Agent 层的
+ * RunningSession 负责维护，确保业务逻辑内聚。
  */
 export type RunReplOptions = {
   provider: LlmProvider;
   model: string;
-  sessionLog: SessionLog;
   tools: ToolRegistry;
   toolExecutor: ToolExecutor;
   toolBusinessContext: ToolBusinessContext;
+  /** 运行时会话上下文，统一持有所有业务状态和持久化能力 */
+  runningSession: RunningSession;
+  /** 初始消息上下文（resume 场景使用），不包含 system message */
+  initialMessages?: LlmMessage[];
 };
 
 /**
@@ -114,7 +121,32 @@ export async function runRepl(options: RunReplOptions): Promise<void> {
   };
   /** 依据实际注册的工具组装 system message，整段会话复用同一份。 */
   const systemMessage = buildSystemMessage(options.tools);
-  let messages: LlmMessage[] = [systemMessage];
+  let messages: LlmMessage[] = [systemMessage, ...(options.initialMessages ?? [])];
+
+  /** 是否已自动命名（用第一条用户消息） */
+  let hasAutoNamed = !!options.initialMessages?.length; // resume 的会话已经有名字了，或者不需要自动命名了
+
+  if (options.initialMessages?.length) {
+    console.log(`已恢复 ${options.initialMessages.length} 条历史消息`);
+
+    // 显示最近的 3 条消息，让用户有上下文感，又不会刷屏
+    const recentMessages = options.initialMessages.slice(-3);
+    if (recentMessages.length > 0) {
+      console.log("");
+      console.log("─── 最近对话 ───");
+      for (const msg of recentMessages) {
+        const roleLabel = msg.role === "user" ? "👤 用户" : "🤖 助手";
+        const textContent = msg.content
+          .filter((c) => c.type === "text")
+          .map((c) => c.text)
+          .join(" ");
+        const truncated = textContent.length > 100 ? textContent.slice(0, 100) + "..." : textContent;
+        console.log(`${roleLabel}: ${truncated}`);
+      }
+      console.log("────────────────");
+    }
+    console.log("");
+  }
 
   console.log("LoopForge");
   console.log("A from-scratch local coding agent harness.");
@@ -145,13 +177,9 @@ export async function runRepl(options: RunReplOptions): Promise<void> {
         /**
          * /exit 表示用户主动结束当前 session。
          *
-         * 这里写入 session_end 事件后直接 return；finally 中会统一关闭 readline 和 log writer。
+         * v0.7 移除了 session_end 事件：大部分场景（崩溃/Ctrl+C）无法写入，
+         * 保持不对称不如一致不写。metadata 的 lastActiveAt 已能标记最后活跃时间。
          */
-        await options.sessionLog.write({
-          type: "session_end",
-          id: options.sessionLog.id,
-          endedAt: new Date().toISOString(),
-        });
         return;
       }
 
@@ -168,25 +196,28 @@ export async function runRepl(options: RunReplOptions): Promise<void> {
       /**
        * 普通用户输入会先进入内存 messages，再写入 session log。
        *
-       * 这样 runAgent 看到的是包含最新用户消息的完整上下文；session log 也能保留用户原始输入。
+       * 架构原则：CLI 层不直接写持久化，委托给 RunningSession。
+       * 这样未来加 Web/TUI 时，持久化逻辑完全复用。
        */
       const userMessage = createUserMessage(userInput);
       messages = [...messages, userMessage];
-      await options.sessionLog.write({ type: "message", message: userMessage });
+      await options.runningSession.recordMessage(userMessage);
 
-      /**
-       * 记录 runAgent 调用前的 message 数量。
-       *
-       * runAgent 会追加 assistant message 和 tool_result message；运行结束后通过这个索引只把
-       * 本轮新增的 message 事件写入 session log，避免重复写旧消息。
-       */
-      const previousMessageCount = messages.length;
+      // 第一条用户输入时自动命名会话
+      if (!hasAutoNamed) {
+        const autoName = userInput.slice(0, 20).trim();
+        if (autoName) {
+          await writeSessionMetadata(options.runningSession.sessionId, { name: autoName });
+        }
+        hasAutoNamed = true;
+      }
 
       /**
        * 交给 agent loop 执行一次完整 agent run。
        *
-       * REPL 只负责注入依赖和展示 callbacks；模型调用、工具调用收集、工具执行和 tool_result
-       * 回灌都封装在 runAgent 中，避免 CLI 层变成 main loop。
+       * 架构说明：
+       * - runningSession 传给 runAgent，所有持久化写入自动完成
+       * - callbacks 只用于终端展示，不做任何业务逻辑或持久化
        */
       const result = await runAgent({
         provider: options.provider,
@@ -195,41 +226,27 @@ export async function runRepl(options: RunReplOptions): Promise<void> {
         tools: options.tools,
         toolExecutor: options.toolExecutor,
         toolExecutionContext,
+        runningSession: options.runningSession,
         callbacks: {
           onTextDelta(text) {
             /** 文本 delta 直接写到 stdout，保留 streaming 输出体验。 */
             process.stdout.write(text);
           },
-          async onToolCall(toolCall) {
-            /**
-             * 工具调用开始时做最小可见化，并记录过程事件。
-             *
-             * 注意 tool_call 过程事件不是 LlmMessage；它用于调试和 replay 观察工具执行过程。
-             */
+          onToolCall(toolCall) {
+            /** 工具调用时只做终端展示，持久化由 Agent 层自动完成。 */
             process.stdout.write(`\n[tool_call] ${toolCall.name} ${JSON.stringify(toolCall.input)}\n`);
-            await options.sessionLog.write({ type: "tool_call", toolCall });
           },
-          async onToolResult(toolResult) {
-            /**
-             * 工具结果同样先做最小终端展示，再写入 session log。
-             *
-             * 真正回灌给模型的 tool_result message 由 runAgent 负责追加，这里只记录过程事件。
-             */
+          onToolResult(toolResult) {
+            /** 工具结果只做终端展示，持久化由 Agent 层自动完成。 */
             const status = toolResult.isError ? "failed" : "succeeded";
             process.stdout.write(`[tool_result] ${toolResult.toolCallId} ${status}\n`);
 
-            /**
-             * 失败时把错误内容也打到终端。
-             *
-             * 否则用户只看到 failed，真正原因（例如网络错误、权限拒绝）只能去 session log 翻，
-             * 排查体验很差。这里只在 isError 时展示，正常结果仍保持简洁。
-             */
+            /** 失败时把错误内容也打到终端，方便排查。 */
             if (toolResult.isError && typeof toolResult.content === "string") {
               process.stdout.write(`${toolResult.content}\n`);
             }
 
             process.stdout.write("\n");
-            await options.sessionLog.write({ type: "tool_result", toolResult });
           },
         },
       });
@@ -238,12 +255,14 @@ export async function runRepl(options: RunReplOptions): Promise<void> {
       messages = result.messages;
 
       /**
-       * runAgent 内部会追加 assistant message 和 tool_result message。这里把新增的
-       * message 事件写入 session log。tool_call / tool_result 过程事件已经在 callback 中写入。
+       * 记录一轮对话完成。
+       *
+       * 架构原则：CLI 层不直接维护 turnCount 状态，委托给 Agent 层的 RunningSession。
+       * RunningSession 负责：
+       * 1. 内部计数器 +1
+       * 2. 自动写入 metadata
        */
-      for (const message of messages.slice(previousMessageCount)) {
-        await options.sessionLog.write({ type: "message", message });
-      }
+      await options.runningSession?.recordTurn();
 
       if (result.stopReason === "max_turns") {
         /** 达到最大轮数时提示用户，避免 agent 悄悄停止但用户不知道原因。 */
@@ -274,7 +293,7 @@ export async function runRepl(options: RunReplOptions): Promise<void> {
      * 这样可以释放 stdin 监听器，并确保 JSONL writer 刷新 / 关闭。
      */
     rl.close();
-    await options.sessionLog.close();
+    await options.runningSession.sessionLog.close();
   }
 }
 

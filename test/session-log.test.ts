@@ -13,7 +13,7 @@ afterEach(async () => {
 });
 
 describe("session log", () => {
-  it("writes lifecycle events and LlmMessage events as JSONL", async () => {
+  it("writes session_start and LlmMessage events as JSONL", async () => {
     const cwd = await mkdtemp(path.join(os.tmpdir(), "loopforge-session-log-"));
     tempDirs.push(cwd);
 
@@ -29,11 +29,6 @@ describe("session log", () => {
         content: [{ type: "text", text: "你好" }],
       },
     });
-    await log.write({
-      type: "session_end",
-      id: log.id,
-      endedAt: "2026-06-07T00:00:01.000Z",
-    });
     await log.close();
 
     const file = await readFile(log.filePath, "utf8");
@@ -42,7 +37,7 @@ describe("session log", () => {
       .split("\n")
       .map((line) => JSON.parse(line) as { type: string; [key: string]: unknown });
 
-    expect(events).toHaveLength(3);
+    expect(events).toHaveLength(2);
     expect(events[0]).toMatchObject({ type: "session_start", id: log.id });
     expect(events[1]).toEqual({
       type: "message",
@@ -51,6 +46,5 @@ describe("session log", () => {
         content: [{ type: "text", text: "你好" }],
       },
     });
-    expect(events[2]).toMatchObject({ type: "session_end", id: log.id });
   });
 });

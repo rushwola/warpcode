@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 LoopForge 是一个从零实现的本地编程 Agent Harness。项目刻意避免使用 agent / harness 框架：模型 SDK 可以作为 API 通信层使用，但 agent loop、tool execution、permissions、context management、memory、skills、hooks、subagent orchestration 等核心 harness 能力都应在本仓库中自行实现。
 
-当前代码库处于 v0.6.2 Bash Safety Hardening 阶段，包含 provider-independent LLM 抽象、OpenAI-compatible provider adapter、JSONL session log、manual tool loop，`read_file` / `list_files` / `glob` / `grep` 四个只读 workspace 工具，`edit_file` / `write_file` 文件编辑工具，在 workspace root 下执行命令的 `bash` 工具，受控网络检索工具 `web_search` / `web_fetch`，以及在 ToolExecutor 前统一做权限决策的 PermissionGate。`bash` 走 two-phase（prepare → confirm → commit）流程，支持 timeout 和输出截断，非零退出码不视为错误以支撑 verify loop。v0.6.2 起，`bash` 命令经规则分类器归到 `BashRiskLevel`（read_only / test_or_build / workspace_write / network_or_external / dangerous）：PermissionGate 据此差异化处置——dangerous 默认拒绝（bypassPermissions 也不放行），network_or_external 强制确认 / dontAsk 下拒绝；命令通过 `src/shell/` 的 ShellProvider 抽象执行（显式 shell 路径探测、环境变量白名单、超时终止整棵进程树），输出经 secret 脱敏后再回灌。网络检索是可选能力：只有配置 `LOOPFORGE_WEB_SEARCH_PROVIDER` 才注册 web 工具；`web_search` 通过 search provider 抽象接第三方搜索服务（首发 Tavily），`web_fetch` 把抓回内容视为不可信数据（转文本 → Unicode 净化 → 截断 → 边界包裹）。下一阶段是 v0.7 Session Persistence。
+当前代码库处于 v0.7 Session Persistence 阶段，包含 provider-independent LLM 抽象、OpenAI-compatible provider adapter、JSONL session log、manual tool loop，`read_file` / `list_files` / `glob` / `grep` 四个只读 workspace 工具，`edit_file` / `write_file` 文件编辑工具，在 workspace root 下执行命令的 `bash` 工具，受控网络检索工具 `web_search` / `web_fetch`，以及在 ToolExecutor 前统一做权限决策的 PermissionGate。`bash` 走 two-phase（prepare → confirm → commit）流程，支持 timeout 和输出截断，非零退出码不视为错误以支撑 verify loop。v0.6.2 起，`bash` 命令经规则分类器归到 `BashRiskLevel`（read_only / test_or_build / workspace_write / network_or_external / dangerous）：PermissionGate 据此差异化处置——dangerous 默认拒绝（bypassPermissions 也不放行），network_or_external 强制确认 / dontAsk 下拒绝；命令通过 `src/shell/` 的 ShellProvider 抽象执行（显式 shell 路径探测、环境变量白名单、超时终止整棵进程树），输出经 secret 脱敏后再回灌。网络检索是可选能力：只有配置 `LOOPFORGE_WEB_SEARCH_PROVIDER` 才注册 web 工具；`web_search` 通过 search provider 抽象接第三方搜索服务（首发 Tavily），`web_fetch` 把抓回内容视为不可信数据（转文本 → Unicode 净化 → 截断 → 边界包裹）。v0.7 新增会话持久化能力：独立 metadata 文件、`session list` / `session resume` / `session replay` 子命令、启动时"继续上次会话"提示、分层架构重构（cli/agent/persistence 三层职责清晰）。下一阶段是 v0.8 Context Manager。
 
 ## 开发命令
 
@@ -53,28 +53,44 @@ LOOPFORGE_WEB_SEARCH_BASE_URL=<custom-endpoint>
 
 ## 架构概览
 
-当前结构：
+当前结构（v0.7 三层架构）：
 
-- `src/cli/main.ts` 是 CLI 启动入口。它只负责组合依赖：读取配置、创建 provider、创建 workspace、注册工具、创建 session log，然后启动 REPL。
-- `src/cli/repl.ts` 是当前交互入口。它维护 `LlmMessage[]`，读取用户输入，并通过 callbacks 展示工具调用 / 工具结果。
-- `src/config/env.ts` 负责读取 `.env` / 环境变量中的 `LOOPFORGE_*` 配置。
-- `src/llm/provider.ts` 定义 LoopForge 内部的 LLM message、stream event、chat request 和 provider interface。harness core 依赖这些抽象，而不是依赖具体 SDK 类型。
-- `src/llm/openai-compatible.ts` 使用 `openai` SDK 调用 OpenAI-compatible Chat Completions API，并把 SDK stream chunk 转换为 LoopForge 内部 `LlmStreamEvent`。
-- `src/persistence/session-log.ts` 定义 `SessionLogEvent`，并写入 `.loopforge/sessions/*.jsonl`。生命周期事件不是 `LlmMessage`，只有 `message` 事件携带 `message: LlmMessage`。
-- `src/agent/run-agent.ts` 实现 manual agent loop，负责模型调用、tool call 收集、ToolExecutor 执行和 tool_result 回灌。
-- `src/tools/` 定义工具类型、注册表、执行器、只读工具，写入工具 `edit_file` / `write_file`，命令执行工具 `bash`，以及网络检索工具 `web_search` / `web_fetch`。写入工具依赖 `ReadTracker`、diff preview 和 permission interaction；`bash` 通过 two-phase prepare/commit 暴露命令预览，经 `bash-risk.ts` 风险分类、`secret-redaction.ts` 输出脱敏，并通过 `src/shell/` 的 ShellProvider 执行；web 工具同样走 two-phase，`web_fetch` 把抓回内容视为不可信数据处理。
-- `src/shell/` 定义 ShellProvider 抽象、工厂（懒缓存）、bash 实现和 shell 路径探测，把命令执行的跨平台差异、环境变量白名单和进程树终止收敛到一处（与 `src/llm/`、`src/web/` 的 provider 抽象同构）。
-- `src/web/` 定义 SearchProvider 抽象、search provider 工厂和 Tavily 适配器，用于把不同搜索服务的响应翻译成统一结构（与 `src/llm/` 的 provider 抽象同构）。
-- `src/permissions/` 定义 PermissionBehavior、PermissionDecision、PermissionMode、PermissionPolicy、PermissionGate 和 `.loopforge/config.json` 配置读取。
-- `src/workspace/` 集中 workspace root 管理、path safety、目录读取、递归遍历、默认忽略目录和安全文本写入。
-- `src/utils/product.ts` 保存 CLI 和测试共用的产品元信息。
-- `src/utils/errors.ts` 定义项目基础错误类型。
-- `docs/roadmap.md` 是长期渐进式产品路线图。
-- `docs/stages/v0.6.2-bash-safety-hardening.md` 是当前阶段的实现指导和验收标准。
+### CLI 层（`src/cli/`）- 纯交互/展示
+- `main.ts`：CLI 入口，负责参数解析和命令分发（`session list` / `session resume` / `session replay`）。
+- `repl.ts`：交互式 REPL 循环，支持 `initialMessages` 恢复会话上下文。
+- `args.ts`：命令行参数解析器，支持 `session` 子命令和 `--name` 选项。
+- `list.ts`：会话列表格式化展示。
+- `replay.ts`：会话回放只读展示。
+
+### Agent 核心层（`src/agent/`）- 业务逻辑/流程编排
+- `bootstrap.ts`：全局依赖组装（组合根），负责创建 provider、workspace、工具注册表、权限门、工具执行器等基础设施。
+- `run-agent.ts`：manual agent loop，负责模型调用、tool call 收集、ToolExecutor 执行和 tool_result 回灌。
+- `session/manager.ts`：会话管理用例，`prepareNewSession` 新建会话、`prepareResumeSession` 恢复会话上下文、`listSessions` 获取会话列表。
+
+### Persistence 层（`src/persistence/`）- 纯数据读写
+- `session-log.ts`：定义 `SessionLogEvent`，写入 `.loopforge/sessions/*.jsonl`。生命周期事件不是 `LlmMessage`，只有 `message` 事件携带 `message: LlmMessage`。**注意：v0.7 起移除了 `session_end` 事件**。
+- `session-metadata.ts`：会话元数据读写，包含 provider、model、name、createdAt、lastActiveAt、turnCount 等，每个会话独立 `.meta.json` 文件。
+- `session-reader.ts`：JSONL 解析、坏行跳过、上下文重建（只提取 message 事件）。
+
+### 基础设施层
+- `src/config/env.ts`：环境变量读取。
+- `src/llm/provider.ts`：LLM provider 抽象接口。
+- `src/tools/`：工具类型、注册表、执行器、各工具实现。
+- `src/shell/`：ShellProvider 抽象和实现。
+- `src/web/`：SearchProvider 抽象和实现。
+- `src/permissions/`：PermissionGate、权限策略、配置读取。
+- `src/workspace/`：工作区根目录管理、路径安全。
+- `src/utils/product.ts`：产品元信息。
+- `src/utils/errors.ts`：基础错误类型。
+
+### 文档
+- `docs/roadmap.md`：长期渐进式产品路线图。
+- `docs/stages/v0.7-session-persistence.md`：当前阶段的实现指导和验收标准。
 
 根据 roadmap 规划，后续模块边界如下：
 
-- `src/agent/`：manual agent loop、message handling、stop reason 处理和任务状态。
+- `src/agent/session/`：会话生命周期、持久化恢复、回放。
+- `src/agent/`：agent loop、message handling、stop reason、任务状态。
 - `src/tools/`：tool definitions、registry、executor 和 permission 集成。
 - `src/workspace/`：workspace root 管理、path safety 和文件访问边界。
 - `src/context/`：system prompt 组装、context trimming（上下文裁剪 / 压缩）、summary、memory / skill 注入。
