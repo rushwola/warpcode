@@ -134,6 +134,7 @@ export async function createAppDependencies(): Promise<AppDependencies> {
     provider: env.provider,
     apiKey: env.apiKey,
     baseUrl: env.baseUrl,
+    contextWindow: env.contextWindow,
   });
 
   // ─── 第三步：工作区与权限基础设施 ───────────────────────────────────

@@ -41,6 +41,16 @@ export type LoopForgeEnv = {
    * provider-neutral，不让具体搜索服务细节泄漏到 harness 核心。
    */
   webSearch?: WebSearchEnv;
+
+  /**
+   * 可选：强制覆盖模型的 context window 大小。
+   *
+   * v0.8 Context Manager 会根据这个值计算裁剪阈值。如果未设置，会根据模型名称
+   * 从已知列表中匹配，或使用默认值 128K。
+   *
+   * 当使用非标准模型、自建模型、或者想保守地限制上下文大小时，可以设置这个值。
+   */
+  contextWindow?: number;
 };
 
 /** 网络检索相关配置；仅在用户配置了搜索 provider 时存在。 */
@@ -60,10 +70,26 @@ export type WebSearchEnv = {
  * `process.env.LOOPFORGE_API_KEY`，否则会让配置细节泄漏到 harness 核心逻辑中。
  */
 export function loadEnv(): LoopForgeEnv {
+  // 核心 LLM 配置：这四项是运行 agent 的最小必需条件
   const provider = readProvider(process.env.LOOPFORGE_PROVIDER);
   const apiKey = readRequiredEnv("LOOPFORGE_API_KEY");
   const model = readRequiredEnv("LOOPFORGE_MODEL");
   const baseUrl = readRequiredEnv("LOOPFORGE_BASE_URL");
+
+  // 可选：强制覆盖模型的 context window 大小（v0.8 Context Manager 使用）
+  //
+  // 未设置时，Context Manager 会根据模型名称从 KNOWN_CONTEXT_WINDOWS 匹配，
+  // 未知模型兜底为 128K。当遇到以下场景时，设置这个值：
+  // - 使用非标准模型（如私有部署、自建模型）
+  // - 使用第三方中转服务，模型名和官方不一致
+  // - 想保守地限制上下文大小，避免高成本
+  //
+  // 环境变量是字符串，需要用 parseInt 转成数字；空值 / 非数字统一转成 undefined，
+  // 由下游 getContextWindowSize 走"根据模型名匹配"的默认路径。
+  const contextWindowStr = readOptionalEnv("LOOPFORGE_CONTEXT_WINDOW");
+  const contextWindow = contextWindowStr
+    ? parseInt(contextWindowStr, 10)
+    : undefined;
 
   return {
     provider,
@@ -71,6 +97,7 @@ export function loadEnv(): LoopForgeEnv {
     model,
     baseUrl,
     webSearch: readWebSearchEnv(),
+    contextWindow,
   };
 }
 

@@ -107,6 +107,7 @@ export type LlmMessageContent = LlmContentBlock[];
  * provider adapter 负责把它转换成外部模型 API 需要的具体格式。
  */
 export type LlmMessage = {
+  id?: string;
   role: LlmRole;
   content: LlmMessageContent;
 };
@@ -158,6 +159,7 @@ export type LlmChatRequest = {
 export interface LlmProvider {
   id: LlmProviderId;
   streamChat(request: LlmChatRequest): AsyncIterable<LlmStreamEvent>;
+  getContextWindowSize(model: string): number;
 }
 
 /**

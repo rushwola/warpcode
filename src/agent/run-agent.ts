@@ -6,7 +6,14 @@ import {
   type LlmToolCallContent,
   type LlmToolResultContent,
   type LlmUsage,
+  type LlmToolDefinition,
 } from "../llm/provider.js";
+import {
+  prepareForInference,
+  compressToolResult,
+  type PrepareForInferenceResult,
+} from "../context/index.js";
+import { generateMessageId } from "../llm/message-id.js";
 import type { ToolExecutionContext } from "../tools/types.js";
 import { ToolExecutor } from "../tools/executor.js";
 import { ToolRegistry } from "../tools/registry.js";
@@ -77,6 +84,18 @@ export type RunAgentCallbacks = {
    * v0.7 新增：每次模型请求完成后触发，用于累计 session usage。
    */
   onUsage?: (usage: LlmUsage) => void | Promise<void>;
+
+  /**
+   * Context Manager 处理完成后的元信息（v0.8 新增）。
+   *
+   * 每次 API round 调用模型前都会触发，用于：
+   * - CLI 层展示裁剪提示给用户（当 result.wasTrimmed = true）
+   * - 调试时观察 token 数变化和阈值判断
+   * - 未来写入 session log 记录裁剪事件
+   *
+   * 设计原则：agent 层只负责触发事件，展示决策由 CLI / UI 层做。
+   */
+  onContextPrepared?: (result: PrepareForInferenceResult) => void | Promise<void>;
 };
 
 /**
@@ -180,10 +199,16 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
      * assistant message 写入 messages，保证下一轮请求的上下文完整。
      *
      * Agent 层内聚：自动记录 assistant message 到 session log。
+     *
+     * v0.8：给 assistant message 加 id，用于 API round 分组。
      */
     if (turn.assistantMessage) {
-      messages.push(turn.assistantMessage);
-      await input.runningSession?.recordMessage(turn.assistantMessage);
+      const assistantMsgWithId: LlmMessage = {
+        ...turn.assistantMessage,
+        id: turn.assistantMessage.id ?? generateMessageId(),
+      };
+      messages.push(assistantMsgWithId);
+      await input.runningSession?.recordMessage(assistantMsgWithId);
     }
 
     /**
@@ -216,8 +241,11 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
      * provider adapter 再负责把它转换为外部模型服务需要的具体 message 格式。
      *
      * Agent 层内聚：自动记录 tool result message 到 session log。
+     *
+     * v0.8：给 tool result message 加 id，用于 API round 分组。
      */
     const toolResultMessage: LlmMessage = {
+      id: generateMessageId(),
       role: "user",
       content: toolResults,
     };
@@ -279,10 +307,34 @@ async function runOneModelTurn(
    * input.tools 是内部 ToolRegistry；这里调用 toLlmToolDefinitions()，只把模型需要看的
    * name / description / inputSchema 暴露给 provider。工具的 run 函数、只读/并发等
    * harness 内部字段不会传给模型。
+   *
+   * v0.8 Context Manager：调用模型前先检查上下文大小，超限则裁剪早期历史。
    */
+  const contextResult = prepareForInference({
+    messages: input.messages,
+    model: input.model,
+    contextWindowSize: input.provider.getContextWindowSize(input.model),
+  });
+
+  // 触发 callback，让 CLI 层决定是否给用户展示裁剪提示
+  await input.callbacks?.onContextPrepared?.(contextResult);
+
+  // 详细 debug 日志：只在 LOOPFORGE_CONTEXT_DEBUG=1 时打印
+  // 用于开发者验证 Context Manager 每次的判断详情
+  if (process.env.LOOPFORGE_CONTEXT_DEBUG === "1") {
+    const contextWindow = input.provider.getContextWindowSize(input.model);
+    console.log(
+      `[context:debug] tokens=${contextResult.tokenCount}/${contextWindow} ` +
+        `(before=${contextResult.tokenCountBeforeTrim}) ` +
+        `strategy=${contextResult.strategy} ` +
+        `wasTrimmed=${contextResult.wasTrimmed} ` +
+        `messagesTrimmed=${contextResult.messagesTrimmed}`,
+    );
+  }
+
   for await (const event of input.provider.streamChat({
     model: input.model,
-    messages: input.messages,
+    messages: contextResult.messages,
     tools: input.tools.toLlmToolDefinitions(),
   })) {
     /**

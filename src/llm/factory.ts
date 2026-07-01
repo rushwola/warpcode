@@ -13,6 +13,7 @@ export type LlmProviderFactoryConfig = {
   provider: LlmProviderId;
   apiKey: string;
   baseUrl: string;
+  contextWindow?: number;
 };
 
 /**
@@ -28,6 +29,7 @@ export function createLlmProvider(config: LlmProviderFactoryConfig): LlmProvider
       return new OpenAICompatibleProvider({
         apiKey: config.apiKey,
         baseUrl: config.baseUrl,
+        contextWindow: config.contextWindow,
       });
 
     case "custom":

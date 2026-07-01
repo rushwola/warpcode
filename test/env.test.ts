@@ -15,10 +15,11 @@ describe("environment config", () => {
     process.env.LOOPFORGE_API_KEY = "test-key";
     process.env.LOOPFORGE_MODEL = "test-model";
     process.env.LOOPFORGE_BASE_URL = "https://example.com/v1";
-    // 清掉可选的网络检索配置，确保断言不受开发者本地 .env 影响。
+    // 清掉可选配置，确保断言不受开发者本地 .env 影响。
     delete process.env.LOOPFORGE_WEB_SEARCH_PROVIDER;
     delete process.env.LOOPFORGE_WEB_SEARCH_API_KEY;
     delete process.env.LOOPFORGE_WEB_SEARCH_BASE_URL;
+    delete process.env.LOOPFORGE_CONTEXT_WINDOW;
 
     expect(loadEnv()).toEqual({
       provider: "openai-compatible",
@@ -26,6 +27,7 @@ describe("environment config", () => {
       model: "test-model",
       baseUrl: "https://example.com/v1",
       webSearch: undefined,
+      contextWindow: undefined,
     });
   });
 

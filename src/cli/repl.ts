@@ -3,6 +3,7 @@ import { stdin as input, stdout as output } from "node:process";
 
 import { runAgent } from "../agent/run-agent.js";
 import type { LlmMessage, LlmProvider } from "../llm/provider.js";
+import { generateMessageId } from "../llm/message-id.js";
 import { writeSessionMetadata } from "../persistence/session-metadata.js";
 import { ToolExecutor } from "../tools/executor.js";
 import type { PermissionPrompt } from "../permissions/types.js";
@@ -82,6 +83,7 @@ function buildSystemMessage(tools: ToolRegistry): LlmMessage {
   );
 
   return {
+    id: generateMessageId(),
     role: "system",
     content: [{ type: "text", text: lines.join("\n") }],
   };
@@ -248,6 +250,20 @@ export async function runRepl(options: RunReplOptions): Promise<void> {
 
             process.stdout.write("\n");
           },
+          onContextPrepared(result) {
+            /**
+             * v0.8 Context Manager：只在真的发生裁剪时提示用户。
+             *
+             * 未触发裁剪的正常情况不打印（避免刷屏）。
+             * 详细数据可以通过 LOOPFORGE_CONTEXT_DEBUG=1 查看。
+             */
+            if (result.wasTrimmed) {
+              process.stdout.write(
+                `\n[context] 已裁剪 ${result.messagesTrimmed} 条早期消息 ` +
+                  `(${result.tokenCountBeforeTrim} → ${result.tokenCount} tokens)\n`,
+              );
+            }
+          },
         },
       });
 
@@ -305,6 +321,7 @@ export async function runRepl(options: RunReplOptions): Promise<void> {
  */
 function createUserMessage(text: string): LlmMessage {
   return {
+    id: generateMessageId(),
     role: "user",
     content: [{ type: "text", text }],
   };

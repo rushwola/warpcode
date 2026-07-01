@@ -16,6 +16,7 @@ import {
   type LlmToolDefinition,
   type LlmToolResultContent,
 } from "./provider.js";
+import { getContextWindowSize as getContextWindowSizeBase } from "./context-window.js";
 
 /**
  * OpenAI-compatible provider 的初始化参数。
@@ -26,6 +27,7 @@ import {
 export type OpenAICompatibleProviderOptions = {
   apiKey: string;
   baseUrl: string;
+  contextWindow?: number;
 };
 
 /**
@@ -51,6 +53,7 @@ export class OpenAICompatibleProvider implements LlmProvider {
   readonly id = "openai-compatible" as const;
 
   private readonly client: OpenAI;
+  private readonly contextWindowOverride?: number;
 
   constructor(options: OpenAICompatibleProviderOptions) {
     /**
@@ -61,6 +64,16 @@ export class OpenAICompatibleProvider implements LlmProvider {
       apiKey: options.apiKey,
       baseURL: options.baseUrl,
     });
+    this.contextWindowOverride = options.contextWindow;
+  }
+
+  /**
+   * 获取模型的 context window 大小
+   * 如果用户通过环境变量指定了覆盖值，则使用该值
+   * 否则根据模型名称从已知列表匹配
+   */
+  getContextWindowSize(model: string): number {
+    return getContextWindowSizeBase(model, this.contextWindowOverride);
   }
 
   /**
