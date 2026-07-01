@@ -1,55 +1,49 @@
 import type { LlmMessage } from "../llm/provider.js";
 
 /**
- * 按 API round 分组消息
+ * 按模型响应的边界给消息数组分组。
  *
- * ─── 什么是 API round？ ───
+ * ─── LoopForge 里 id 是什么 ───
  *
- * 一次 API round = 一次 "我 → LLM → 我" 的完整往返：
- *   1. 我方：把 messages 数组发给 LLM（通过 provider.streamChat）
- *   2. LLM：思考并生成一条 assistant message
- *   3. 我方：接收这条 assistant message，可能触发 tool 执行
- *
- * 每个 API round 产生**一条**新的 assistant message，这条 message 有唯一 id。
- * "同一个 API round 内的所有消息"指的是：
- *   - 这条 assistant message 本身
- *   - 它触发的 tool 调用的返回结果（tool_result 回灌成的 user message）
- *   - 这些内容会作为下一次 API round 的输入的一部分
+ * 每条 LlmMessage 都有一个 id 字段，本质上就是消息的**主键**——
+ * 每条消息（system / user / assistant / tool_result）在被创建时都会生成一个唯一 id。
  *
  * ─── 分组规则 ───
  *
  * 1. 第一条如果是 system prompt，单独成组（永远保留，不参与裁剪）
- * 2. 用 assistant.message.id 作为分组边界
- * 3. 同一个 API round 的所有消息（assistant + 后续 tool_result）都在同一个组里
- * 4. 裁剪时以整个组为单位，保证同一次 LLM 调用的推理上下文完整
+ * 2. **从头往后扫，每遇到一条"新 id 的 assistant 消息"就切一刀，开始新的一组**
+ * 3. assistant 消息 + 它之后到下一个 assistant 之前的所有消息，属于同一组
+ * 4. 裁剪时以整个组为单位，不拆开
  *
- * ─── 为什么用 API round 而不是"人类 Turn"分组？ ───
+ * ─── 为什么这样分？ ───
  *
- * "人类 Turn"指用户输入到 agent 最终回复之间的完整交互，可能包含多个 API round。
- * 我们选择了更细粒度的 API round 分组，权衡如下：
+ * 每条 assistant 消息代表"模型的一次回复"，一次回复可能触发多个工具调用。
+ * 这些工具的返回结果（tool_result）逻辑上是"这次回复的延续"——直到下一次
+ * assistant 消息出现，才算进入新一轮推理。
  *
- * ✅ 优点：
- * - 粒度细，裁剪灵活。特别适合"用户只输入一次、agent 执行很多步"的场景
- *   （如：'实现登录功能' → agent 读文件 + 改文件 + 跑测试，可能 20+ 个 API round）
- *   这种场景按 Turn 分组会变成一个巨大的不可裁剪 group，Context Manager 失效
- * - group 大小相对稳定，token 数量可预测
- * - 符合 API 契约：每个组就是一次 API 调用
+ * 分组的目的是：**裁剪时不能把"一次回复"和"它触发的工具结果"拆开**——
+ * 只留 tool_result 没有触发它的 assistant，或者只留 assistant 没有它的
+ * tool_result，模型都会看不懂。
  *
- * ⚠️ 缺点：
- * - 同一"人类 Turn"内的推理链可能被拆成多个组，裁剪时可能切断
- *   （例如：assistant 决定读文件 + tool_result → 保留；后续 assistant 分析 → 被裁）
+ * ─── 为什么不按"用户输入"分组？ ───
  *
- * ─── 缓解切断推理链的方式 ───
+ * "按用户输入分组"意味着一个用户输入到下一个用户输入之间的所有消息算一组。
+ * 这种分组在"用户和 agent 频繁一问一答"的场景够用，但在"用户说一句、
+ * agent 干半天"的场景（如"实现登录功能" → agent 读 5 个文件 + 改 3 个 +
+ * 跑测试，可能几十次模型调用）会形成一个巨大的不可裁剪 group，
+ * Context Manager 完全失效。
  *
- * 1. 调大 keepRecentRounds（当前默认 10），保留更多历史
- * 2. v0.9+ 做 summary 时，可以让模型总结被裁掉的关键决策
- * 3. 未来可以加"合并连续 tool_call 链"的后处理
+ * 按 assistant 边界分组粒度更细，避免了这个问题。
  *
- * ─── 参考实现 ───
+ * 代价：同一个"用户交互"内的推理链可能被拆成多个组，裁剪时可能切断。
+ * 缓解方式：调大 keepRecentRounds，保留更多组。
  *
- * 与 Claude Code 官方 groupMessagesByApiRound 保持一致——他们的经验：
- * "从原来按人类回合分组，改为更细粒度的 API round 分组，让 reactive compact 能
- * 在'单次用户输入的 agentic 会话'里生效——那种场景整个任务就是一个 Turn"
+ * ─── 术语说明（历史遗留） ───
+ *
+ * 这个函数的名字沿用 Claude Code 官方的 groupMessagesByApiRound——他们把
+ * "每次 assistant 响应对应一次 API 往返"这个单位叫 "API round"。
+ * 在 LoopForge 里其实简单地按 assistant.id 边界切就够了，你可以把它
+ * 理解为"按模型响应分组"。函数名保留是为了未来对齐参考实现方便。
  */
 export function groupMessagesByApiRound(messages: LlmMessage[]): LlmMessage[][] {
   const groups: LlmMessage[][] = [];
@@ -70,7 +64,7 @@ export function groupMessagesByApiRound(messages: LlmMessage[]): LlmMessage[][] 
       msg.id !== lastAssistantId &&
       current.length > 0
     ) {
-      // 遇到新的 assistant 消息，开始新的分组
+      // 遇到新 id 的 assistant 消息，切一刀，开始新的分组
       groups.push(current);
       current = [msg];
     } else {
