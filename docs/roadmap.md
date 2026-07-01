@@ -815,6 +815,24 @@ roadmap 里"要做"章节列了 8 项，但 **v0.8 实际交付的是核心子�
 
 ## v0.9 Plan & Todo：任务状态管理
 
+### 术语澄清（重要）
+
+Claude Code 里有两种截然不同的概念都涉及"Plan"，容易混淆：
+
+| 概念 | Claude Code 里叫什么 | 本质 |
+|------|-----------------------|------|
+| **结构化任务清单** | TodoWrite 工具 | 数据结构 + 工具，模型主动用它追踪进度 |
+| **只读规划模式** | Plan Mode（Shift+Tab 切换）| 一种运行模式，工具集变只读，先审阅方案再动手 |
+
+**v0.9 只做前者（结构化 Todo）。**
+
+- ✅ v0.9 做：结构化 todo state / update_todo 工具 / 终端展示 / context 注入
+- ❌ v0.9 不做：Plan Mode（用户主动切换的只读模式）
+
+**为什么不一起做**：Plan Mode 涉及"工具集运行时切换"、"模式 UI"、"用户命令交互"，改动量约等于再做一个 v0.9，违反"先做透一个"的原则。Plan Mode 放到 v0.14（详见下文）。
+
+**为什么章节名保留 "Plan & Todo"**：v0.7、v0.8 已经在多处引用了"依赖 v0.9 的结构化 todo"，改名成本大于收益。术语澄清在这里说清就好，名字不动。
+
 ### 目标
 
 让 LoopForge 在长任务中显式维护计划和进度。
@@ -1197,6 +1215,79 @@ LoopForge 能启动多个只读 subagent 分别搜索，然后主 agent 汇总�
 ### 验收标准
 
 LoopForge 不再只是流式打印，而是有基本终端布局。
+
+## v0.15.1 Plan Mode：只读规划模式
+
+### 目标
+
+引入用户可切换的 **Plan Mode**（对齐 Claude Code 的同名功能）：进入后 agent
+只读、不写，让用户在大改动前先审阅方案，方案批准后才退出模式开始动手。
+
+这是 harness 第一次引入"运行模式"（Mode）这个抽象——不是加一个新工具，而是
+**根据模式约束整个 agent 的行为**。
+
+### 前置依赖
+
+- v0.9 结构化 Todo（Plan 输出用 Todo 格式承载最自然）
+- v0.15 Minimal TUI（模式切换需要视觉状态，status line 显示"当前模式"）
+
+### 要做
+
+- **Mode 抽象**：在 harness 引入 `AgentMode` 概念，`normal` / `plan` 两种
+- **工具集运行时切换**：Plan Mode 下 ToolRegistry 只暴露只读工具（read_file /
+  grep / list_files / glob / web_search / web_fetch），edit_file / write_file /
+  bash / update_todo 不注册
+- **`ExitPlanMode` 工具**：Plan Mode 下模型用它提交"计划"给用户审阅
+- **计划展示 & 审批 UI**：TUI 里展示计划文档 + 用户输入 [Approve/Reject]
+- **模式切换命令**：`/plan` 进入 Plan Mode，`ExitPlanMode` + 用户批准后自动退出
+- **Status line 显示当前模式**：让用户随时知道自己在哪个模式
+- **session log 记录模式切换事件**：进入 / 退出 Plan Mode 都写入日志
+
+### 学习重点
+
+- 什么是"运行模式"——harness 层的行为约束机制
+- Mode 和 Permission 的区别：Permission 是"这个操作要不要允许"，Mode 是
+  "整个 agent 现在能不能这么想"
+- 为什么"研究 vs 执行"要分开：让用户审阅方案的价值
+- 工具集运行时切换会踩什么坑（ToolRegistry 状态、session log 兼容）
+
+### 验收标准
+
+用户可以：
+
+```bash
+> /plan 帮我重构整个 auth 模块
+
+[进入 Plan Mode]
+Status: 🔍 Plan Mode（只读）
+
+Agent: 我来看一下现有代码...
+[Agent 读了 auth.ts / login.tsx / middleware/auth.ts...]
+
+Agent: 我建议按以下步骤重构：
+  1. 拆分 auth.ts 为 authClient.ts / authServer.ts
+  2. 抽 JWT 逻辑到独立文件
+  3. 加中间件层
+  4. 每步写测试
+  5. 最后跑 CI
+
+  预计影响 12 个文件。是否批准？
+
+[Approve/Reject/Refine]: Approve
+
+[退出 Plan Mode]
+Status: 💻 Normal Mode
+
+Agent: 好的，我开始按计划执行...
+[开始 update_todo 追踪进度，动手改代码]
+```
+
+### 为什么放在 v0.15.1 而不是 v0.9
+
+- v0.9 只做 Todo（结构化任务清单），已经足够复杂
+- Plan Mode 涉及"运行模式切换"，是新的抽象层，改动量大
+- TUI（v0.15）之后做体验最好——status line 天然承载模式状态显示
+- 提前做会让 v0.9 拖泥带水，违反"先做透一个"原则
 
 ## v0.16 开源可用版本
 
