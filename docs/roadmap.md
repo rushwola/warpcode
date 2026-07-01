@@ -821,11 +821,123 @@ roadmap 里"要做"章节列了 8 项，但 **v0.8 实际交付的是核心子�
 
 ### 要做
 
-- todo state
-- plan display
-- `update_todo` tool
-- 当前任务状态注入 context
-- 最终总结引用 todo 完成情况
+#### todo state
+
+**是什么**：任务清单的**结构化数据模型**——不是 messages 里的一段文本，是一个独立的、有结构的状态对象。
+
+**数据结构示意**：
+```typescript
+type TodoState = {
+  items: TodoItem[];       // 任务项数组
+  createdAt: string;       // 创建时间
+  updatedAt: string;       // 最后更新时间
+};
+
+type TodoItem = {
+  id: string;              // 每项 todo 有唯一 id
+  content: string;         // 描述（"分析项目结构"）
+  status: "pending" | "in_progress" | "completed";
+  activeForm: string;      // 进行时描述（"正在分析项目结构"，用于展示）
+};
+```
+
+**为什么要结构化**：
+- 文本形态的 todo（"我要先做 A 再做 B"）harness 无法理解、无法展示、无法持久化
+- 结构化后，todo 变成"数据"，harness 能读、能改、能展示
+- 也是 v0.8 放弃"保护 todo 消息"的最终解决方案——todo 不在 messages 里，天然不会被裁剪
+
+---
+
+#### plan display
+
+**是什么**：在 CLI 终端里把 todo state 展示给用户看。
+
+**展示效果**（对应"验收标准"里的样子）：
+```
+Todo:
+- [x] 分析项目结构      ← completed
+- [🔄] 定位问题文件    ← in_progress
+- [ ] 修改代码          ← pending
+- [ ] 运行测试
+```
+
+**关键点**：
+- 每次 todo state 变化时自动更新展示（不是模型输出文本，是 harness 主动渲染）
+- 让用户随时知道 agent 在哪一步
+- 消除"agent 是黑盒"的感觉
+
+---
+
+#### `update_todo` tool
+
+**是什么**：给模型的一个工具，让它能修改 todo state。
+
+**工具接口**：
+```typescript
+{
+  name: "update_todo",
+  description: "Update the current todo list.",
+  input: {
+    items: TodoItem[]  // 完整替换当前 todo 列表
+  }
+}
+```
+
+**关键点**：
+- 模型不能"直接改内存"，只能通过工具调用来改
+- 每次 update 都写入 session log，可审计、可 replay
+- 让模型从"用文本描述计划" → "用工具管理计划"，是一个语义升级
+
+---
+
+#### 当前任务状态注入 context
+
+**是什么**：每次调用 LLM 前，把当前的 todo state **转成文本注入 messages**，让模型看到"我们在做什么、做到哪里了"。
+
+**注入位置示意**：
+```
+[system]
+[Current Todos:                    ← v0.9 新增，每次注入
+  1. [x] 分析现有 auth 代码
+  2. [🔄] 设计新的登录流程  ← 正在做
+  3. [ ] 修改 login.tsx
+]
+[历史对话]
+[最新用户输入]
+```
+
+**为什么这样做**：
+- todo state 独立存储，但模型看不到独立存储——只能看到 messages
+- 每次注入 = 每次都提醒模型"你的计划是什么、进度到哪"
+- 长任务里模型不会"迷失"——它总能看到全局
+
+**和 v0.8 Context Manager 的关系**：
+- v0.8 只做了"消息裁剪"，todo 如果在 messages 里可能会丢
+- v0.9 的注入是**主动补充**，即使早期消息被裁，todo state 也每次重新注入
+- 这才是"structured memory > 文本摘要"哲学的第一个具体实现
+
+---
+
+#### 最终总结引用 todo 完成情况
+
+**是什么**：任务结束时，agent 的最终总结能引用 todo 的完成情况。
+
+**效果示意**：
+```
+Agent：任务完成！
+       - [x] 分析现有 auth 代码
+       - [x] 设计新的登录流程
+       - [x] 修改 login.tsx
+       - [x] 添加 JWT 处理
+       - [x] 写测试
+
+       所有 5 项都完成，登录功能已经实现。
+```
+
+**为什么这重要**：
+- 让"任务是否完成"变成可验证的事实（对着 todo 检查）
+- 用户能直接判断"agent 说完成了" ≠ "agent 真的完成了"
+- 未完成的 todo 会明确暴露出来，避免"假完成"
 
 ### 学习重点
 
