@@ -1,4 +1,5 @@
 import type { LlmMessage, LlmToolCallContent, LlmToolResultContent, LlmUsage } from "../../llm/provider.js";
+import type { TodoItem } from "../../todo/types.js";
 import { writeSessionMetadata } from "../../persistence/session-metadata.js";
 import type { SessionLog } from "../../persistence/session-log.js";
 
@@ -9,7 +10,7 @@ import type { SessionLog } from "../../persistence/session-log.js";
  * 这是 Agent 层唯一的持久化统一入口。
  *
  * 为什么单独一个类：
- * 1. ✅ 状态内聚：turnCount / totalUsage / sessionLog 统一持有
+ * 1. ✅ 状态内聚：turnCount / totalUsage / todos / sessionLog 统一持有
  * 2. ✅ 业务封装：所有写入操作都是明确的业务行为
  * 3. ✅ 可测试：纯业务逻辑，不依赖终端交互
  * 4. ✅ 架构清晰：CLI 层只调用业务方法，不直接写持久化
@@ -22,15 +23,60 @@ export class RunningSession {
   private turnCount: number;
   private totalUsage: LlmUsage;
 
+  /**
+   * v0.9 新增：当前会话的 Todo 状态。
+   *
+   * 存内存中，不写入单独文件：
+   * - update_todo 的 tool_call 已由 recordToolCall 天然写入 session log
+   * - resume 时通过 extractTodosFromMessages 从 messages 反向扫描恢复
+   * - Todo 是"会话内任务状态"，生命周期等同会话，不需要跨会话持久化
+   */
+  private todos: TodoItem[];
+
   constructor(
     public readonly sessionId: string,
     /** 会话日志写入器，所有事件写入统一入口 */
     public readonly sessionLog: SessionLog,
     initialTurnCount: number,
     initialUsage: LlmUsage,
+    /**
+     * v0.9 新增：resume 场景下从历史 messages 恢复的初始 todo 列表。
+     *
+     * 新建会话时不传，默认为空数组；恢复会话时由 manager.ts 调用
+     * extractTodosFromMessages 提取后传入。
+     */
+    initialTodos?: TodoItem[],
   ) {
     this.turnCount = initialTurnCount;
     this.totalUsage = { ...initialUsage };
+    this.todos = initialTodos ? [...initialTodos] : [];
+  }
+
+  // ========================================================================
+  // Todo 状态管理（v0.9 新增）
+  // ========================================================================
+
+  /**
+   * 获取当前 todo 列表（只读副本）。
+   *
+   * 返回副本防止外部代码直接 mutate 内部数组。
+   * 注入 context、UI 展示、resume 初始化都通过这个方法读取。
+   */
+  getTodos(): TodoItem[] {
+    return [...this.todos];
+  }
+
+  /**
+   * 设置新的 todo 列表（完全覆盖语义）。
+   *
+   * update_todo 工具调用这个方法替换整个列表；不做增量修改。
+   *
+   * 注意：这个方法**不写 session log**——update_todo 的 tool_call
+   * 已经由 run-agent.ts 中的 recordToolCall 自动记录，Todo 状态
+   * 可以在 resume 时从 tool_call 反向恢复，不需要额外持久化。
+   */
+  setTodos(items: TodoItem[]): void {
+    this.todos = [...items];
   }
 
   // ========================================================================

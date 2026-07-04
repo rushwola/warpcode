@@ -17,12 +17,17 @@ import { prepareResumeSession } from "../../agent/session/manager.js";
 
 /**
  * 恢复指定会话并启动 REPL。
+ *
+ * @param sessionId - 要恢复的会话 ID
+ * @param deps - 应用依赖
+ * @param cwd - 工作区根目录（session log 存储位置）
  */
 export async function runResumeSession(
   sessionId: string,
-  deps: AppDependencies
+  deps: AppDependencies,
+  cwd?: string,
 ): Promise<void> {
-  const resumeData = await prepareResumeSession(sessionId, deps);
+  const resumeData = await prepareResumeSession(sessionId, deps, cwd);
 
   await runRepl({
     provider: deps.provider,

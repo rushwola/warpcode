@@ -44,6 +44,31 @@ import type { LlmMessage } from "../llm/provider.js";
  * "每次 assistant 响应对应一次 API 往返"这个单位叫 "API round"。
  * 在 LoopForge 里其实简单地按 assistant.id 边界切就够了，你可以把它
  * 理解为"按模型响应分组"。函数名保留是为了未来对齐参考实现方便。
+ *
+ * ─── 已知边界情况：孤立 tool_call / tool_result（未处理） ───
+ *
+ * 本函数只做"按 assistant.id 边界切分组"，**不修复孤立配对**：
+ *
+ * - "孤立 tool_call"：assistant 消息里有 tool_call，但后面没有对应的 tool_result
+ * - "孤立 tool_result"：user 消息里有 tool_result，但前面没有对应的 tool_call
+ *
+ * 这两种情况在**正常运行**下不会出现（run-agent.ts 的循环保证 tool_call 和
+ * tool_result 配对生成）。但在异常场景下可能出现：
+ *
+ * - 用户 Ctrl+C 中断在 tool_call 已 push、tool_result 未 push 的瞬间
+ * - Provider API 错误发生在 tool_call 已生成后
+ * - Resume 时读到不完整的 session log
+ *
+ * **对 API 的影响**：Anthropic Claude 会拒绝孤立配对（"tool_use_id must have
+ * a corresponding tool_result"）；OpenAI 相对宽松但也不完全允许。
+ *
+ * **为什么不修**：目前触发概率极低，实现修复逻辑（参考 Claude Code 的
+ * ensureToolResultPairing 函数，src/utils/messages.ts:5133）需要额外的
+ * 校验和消息重构，属于过度工程。等真的遇到 API 报错时再实现。
+ *
+ * **未来实现路径**：在 trimOldMessages 之后 / API 调用之前，加一个
+ * ensureToolResultPairing 步骤，把孤立的 tool_call / tool_result 剥离或标记为
+ * "aborted"。
  */
 export function groupMessagesByApiRound(messages: LlmMessage[]): LlmMessage[][] {
   const groups: LlmMessage[][] = [];

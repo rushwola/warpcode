@@ -5,6 +5,7 @@ import type {
   LlmToolResultContent,
 } from "../llm/provider.js";
 import type { PermissionPrompt, PermissionPromptResult } from "../permissions/types.js";
+import type { SessionState } from "../agent/session/state-types.js";
 import type { Workspace } from "../workspace/types.js";
 import type { ReadTracker } from "./read-tracker.js";
 
@@ -30,9 +31,20 @@ export type ToolBusinessContext = {
   /**
    * 当前 session 内的完整 read_file 快照记录。
    *
-   * 写入工具通过它实现“编辑前必须完整读取”和 staleness check。
+   * 写入工具通过它实现”编辑前必须完整读取”和 staleness check。
    */
   readTracker: ReadTracker;
+
+  /**
+   * 会话级状态访问接口（v0.9 新增，用于 update_todo 等内部状态工具）。
+   *
+   * 这是一个聚合接口，包含 todos 等子状态。具体业务工具通过相应的子字段访问，
+   * 不需要关心其他子状态。tools/ 层只知道 SessionState 的中立结构，不反向依赖
+   * todo/ 等具体业务模块——这样避免了模块循环依赖。
+   *
+   * 普通文件/网络工具不需要关心这个字段，只有 harness 内部状态工具会使用。
+   */
+  sessionState?: SessionState;
 };
 
 export type ToolExecutionContext = {

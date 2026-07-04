@@ -60,23 +60,26 @@ async function main(): Promise<void> {
 
   // ─── 第二步：一次性组装所有基础设施 ───────────────────────────────
   // 这是整个应用唯一一次"创建所有依赖"的地方
-  // 之后所有业务代码都只消费这个 deps 对象，不再新建基础设施
-  const deps = await createAppDependencies();
+  // 之后所有业务代码都只消费这个 deps 对象，不再新建基础设施。
+  // cwd 从 CLI 参数（--cwd）透传进来，影响 workspace 根目录和 session 持久化位置，
+  // 方便在临时目录测试 agent 而不污染真实项目。
+  const deps = await createAppDependencies(command.cwd);
 
   // ─── 第三步：命令分发 ───────────────────────────────────────────
   // 核心架构原则：main.ts 只做"路由分发"，不做具体执行逻辑
-  // 所有子命令的具体实现全部内聚到 cli/session/ 子目录下
+  // 所有子命令的具体实现全部内聚到 cli/session/ 子目录下。
+  // cwd 透传给每个子命令处理器，用于 session 持久化目录定位。
   switch (command.type) {
     // ─── list 子命令：列出所有会话
     case SESSION_COMMAND.LIST:
-      await listSessionsCli();
+      await listSessionsCli(command.cwd);
       return;
 
     // ─── resume 子命令：恢复历史会话
     case SESSION_COMMAND.RESUME:
       if (command.sessionId) {
         // resume 的完整流程内聚在 session/resume.ts
-        await runResumeSession(command.sessionId, deps);
+        await runResumeSession(command.sessionId, deps, command.cwd);
       } else {
         // TODO(v0.7+): 交互式会话选择器
         // 理想体验：列出最近 10 个会话，用户输入数字选择
@@ -89,7 +92,7 @@ async function main(): Promise<void> {
     case SESSION_COMMAND.REPLAY:
       if (command.sessionId) {
         // 回放是纯 CLI 层展示，不需要启动完整 agent 环境
-        await runReplaySession(command.sessionId);
+        await runReplaySession(command.sessionId, command.cwd);
       } else {
         // TODO(v0.7+): 同样做交互式选择
         console.log(`请指定会话 ID: ${SESSION_CLI_USAGE.replay}`);
@@ -100,7 +103,7 @@ async function main(): Promise<void> {
     // ─── new 命令（无参数默认）：新建会话
     case SESSION_COMMAND.NEW:
       // 新建会话的完整流程（检测最近会话 + 询问是否继续）全部内聚在 session/new.ts
-      await runNewSessionFlow(command.name, deps);
+      await runNewSessionFlow(command.name, deps, command.cwd);
       return;
   }
 }

@@ -10,6 +10,7 @@ import type { PermissionPrompt } from "../permissions/types.js";
 import type { ToolBusinessContext, ToolExecutionContext } from "../tools/types.js";
 import { ToolRegistry } from "../tools/registry.js";
 import type { RunningSession } from "../agent/session/running-session.js";
+import type { TodoItem } from "../todo/types.js";
 
 /**
  * REPL 运行所需的依赖。
@@ -33,10 +34,50 @@ export type RunReplOptions = {
 };
 
 /**
+ * v0.9：格式化 todo 列表为终端展示文本。
+ *
+ * 复选框语义：[x] 已完成，[🔄] 进行中，[ ] 待办。
+ */
+function formatTodoList(todos: TodoItem[]): string {
+  return todos
+    .map((item) => {
+      switch (item.status) {
+        case "completed":
+          return "- [x] " + item.content;
+        case "in_progress":
+          return "- [working] " + item.content;
+        case "pending":
+          return "- [ ] " + item.content;
+      }
+    })
+    .join("\n");
+}
+
+/**
+ * v0.9: render todo updates in the terminal.
+ */
+function renderTodoUpdate(todos: TodoItem[]): void {
+  if (todos.length === 0) {
+    process.stdout.write("\n[todo] All tasks completed! Todo list cleared.\n\n");
+    return;
+  }
+
+  const completed = todos.filter((t) => t.status === "completed").length;
+  const inProgress = todos.filter((t) => t.status === "in_progress").length;
+  const pending = todos.filter((t) => t.status === "pending").length;
+
+  process.stdout.write(
+    "\n[todo] Updated " + todos.length + " items (" + completed + " completed, " +
+      inProgress + " in progress, " + pending + " pending)\n",
+  );
+  process.stdout.write("Todo:\n" + formatTodoList(todos) + "\n\n");
+}
+
+/**
  * 根据当前实际注册的工具组装 system message。
  *
  * 用函数而非常量，是因为部分工具（bash、web_search / web_fetch）是按配置 / 阶段注册的：
- * system prompt 应该如实反映“当前真正具备哪些能力”，而不是写死一份可能和 registry 不一致的
+ * system prompt 应该如实反映"当前真正具备哪些能力"，而不是写死一份可能和 registry 不一致的
  * 文案。能力声明仍只是引导——工具能否被调用由 ToolRegistry 决定，但保持两者一致能减少模型误判。
  */
 function buildSystemMessage(tools: ToolRegistry): LlmMessage {
@@ -81,6 +122,13 @@ function buildSystemMessage(tools: ToolRegistry): LlmMessage {
     "For project understanding tasks, use list_files, glob, and grep to discover relevant files before reading many files one by one.",
     "Be concise and clear.",
   );
+
+  // v0.9 Todo：提醒模型主动使用 todo 工具追踪多步任务
+  if (tools.get("update_todo") !== undefined) {
+    lines.push(
+      "For complex multi-step tasks (3+ steps), proactively use update_todo to track your progress. Keep exactly one task in_progress at a time. Mark tasks completed immediately after finishing them.",
+    );
+  }
 
   return {
     id: generateMessageId(),
@@ -147,6 +195,16 @@ export async function runRepl(options: RunReplOptions): Promise<void> {
       }
       console.log("────────────────");
     }
+
+    // v0.9：resume 时如果有未完成的 todo，显示当前进度
+    const restoredTodos = options.runningSession.getTodos();
+    if (restoredTodos.length > 0) {
+      console.log("");
+      console.log("─── 恢复的 Todo ───");
+      console.log(formatTodoList(restoredTodos));
+      console.log("───────────────────");
+    }
+
     console.log("");
   }
 
@@ -263,6 +321,12 @@ export async function runRepl(options: RunReplOptions): Promise<void> {
                   `(${result.tokenCountBeforeTrim} → ${result.tokenCount} tokens)\n`,
               );
             }
+          },
+          onTodoUpdated(items) {
+            /**
+             * v0.9 Todo：每次模型调用 update_todo 后，在终端渲染最新的 todo 列表。
+             */
+            renderTodoUpdate(items);
           },
         },
       });

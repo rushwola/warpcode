@@ -7,6 +7,7 @@ import {
 } from "../../persistence/session-metadata.js";
 import { openSessionLog, createSessionLog } from "../../persistence/session-log.js";
 import { readSessionEvents, rebuildMessages } from "../../persistence/session-reader.js";
+import { extractTodosFromMessages, isAllCompleted } from "../../todo/extract.js";
 import type { AppDependencies } from "../bootstrap.js";
 import { RunningSession } from "./running-session.js";
 
@@ -19,9 +20,11 @@ import { RunningSession } from "./running-session.js";
  *
  * Application 层用例：只负责获取数据，不负责展示格式。
  * CLI 层负责把数据格式化为用户友好的输出。
+ *
+ * @param cwd - 工作区根目录（默认 process.cwd()）
  */
-export async function getAllSessions(): Promise<SessionMetadata[]> {
-  return listSessions();
+export async function getAllSessions(cwd?: string): Promise<SessionMetadata[]> {
+  return listSessions({ cwd });
 }
 
 /**
@@ -47,22 +50,27 @@ export type SessionPreparationResult = {
  *
  * 架构原则：Manager 层是"会话工厂"，负责创建和组装所有相关对象，
  * 确保 CLI 层不需要知道对象创建细节。
+ *
+ * @param name - 会话名（可选）
+ * @param deps - 应用依赖
+ * @param cwd - 工作区根目录（默认取 deps.workspace.root，即 CLI 传入的 --cwd）
  */
 export async function prepareNewSession(
   name: string | undefined,
-  deps: AppDependencies
+  deps: AppDependencies,
+  cwd: string = deps.workspace.root,
 ): Promise<SessionPreparationResult> {
-  const sessionLog = await createSessionLog();
+  const sessionLog = await createSessionLog({ cwd });
 
   await writeSessionMetadata(sessionLog.id, {
     name: name ?? null,
     provider: deps.env.provider,
     model: deps.env.model,
-    cwd: process.cwd(),
-  });
+    cwd,
+  }, { cwd });
 
   // 读取刚创建的 metadata
-  const metadata = await readSessionMetadata(sessionLog.id);
+  const metadata = await readSessionMetadata(sessionLog.id, { cwd });
   if (!metadata) {
     throw new Error("Failed to read session metadata");
   }
@@ -90,20 +98,25 @@ export async function prepareNewSession(
  *
  * 架构原则：Manager 层是"会话工厂"，负责创建和组装所有相关对象，
  * 确保 CLI 层不需要知道对象创建细节。
+ *
+ * @param sessionId - 要恢复的会话 ID
+ * @param deps - 应用依赖
+ * @param cwd - 工作区根目录（默认取 deps.workspace.root）
  */
 export async function prepareResumeSession(
   sessionId: string,
-  deps: AppDependencies
+  deps: AppDependencies,
+  cwd: string = deps.workspace.root,
 ): Promise<SessionPreparationResult> {
   // 读取历史事件并重建上下文
-  const events = await readSessionEvents(sessionId);
+  const events = await readSessionEvents(sessionId, { cwd });
   const initialMessages = rebuildMessages(events);
 
   // 复用旧会话的 ID 继续写入
-  const sessionLog = await openSessionLog(sessionId);
+  const sessionLog = await openSessionLog(sessionId, { cwd });
 
   // 读取现有 metadata（包含历史 turnCount 和 usage）
-  const metadata = await readSessionMetadata(sessionId);
+  const metadata = await readSessionMetadata(sessionId, { cwd });
   if (!metadata) {
     throw new Error(`Session metadata not found: ${sessionId}`);
   }
@@ -111,7 +124,12 @@ export async function prepareResumeSession(
   // 更新 metadata：标记为活跃
   await writeSessionMetadata(sessionId, {
     lastActiveAt: new Date().toISOString(),
-  });
+  }, { cwd });
+
+  // v0.9：从历史消息中提取最近一次 update_todo 的 state，恢复 todo 列表
+  // 如果最后一次是全 completed，传空数组（isAllCompleted 判断），避免 resume 后还显示已完成任务
+  const restoredTodos = extractTodosFromMessages(initialMessages);
+  const initialTodos = isAllCompleted(restoredTodos) ? [] : restoredTodos;
 
   // Manager 层负责创建 RunningSession，CLI 层直接使用
   const runningSession = new RunningSession(
@@ -119,6 +137,7 @@ export async function prepareResumeSession(
     sessionLog,  // ✅ 传入 sessionLog，RunningSession 统一持有
     metadata.turnCount,
     metadata.usage,
+    initialTodos,  // v0.9：传入恢复的 todo state
   );
 
   return {
@@ -132,7 +151,9 @@ export async function prepareResumeSession(
  * 获取最近活跃的会话。
  *
  * 用于启动时的"是否继续"提示。
+ *
+ * @param cwd - 工作区根目录（默认 process.cwd()）
  */
-export async function getLastSession(): Promise<SessionMetadata | null> {
-  return getMostRecentSession();
+export async function getLastSession(cwd?: string): Promise<SessionMetadata | null> {
+  return getMostRecentSession({ cwd });
 }

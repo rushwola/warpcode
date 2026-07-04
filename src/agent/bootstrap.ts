@@ -14,6 +14,7 @@ import { bashTool } from "../tools/bash.js";
 import { webFetchTool } from "../tools/web-fetch.js";
 import { createWebSearchTool } from "../tools/web-search.js";
 import { createSearchProvider } from "../web/search-provider-factory.js";
+import { updateTodoTool } from "../todo/tool.js";
 
 /**
  * 应用启动依赖。
@@ -122,7 +123,9 @@ export type AppDependencies = {
  *   env → workspace → permission → tools → toolExecutor
  *   （上层依赖下层的实例，下层不感知上层）
  */
-export async function createAppDependencies(): Promise<AppDependencies> {
+export async function createAppDependencies(
+  cwd: string = process.cwd(),
+): Promise<AppDependencies> {
   // ─── 第一步：加载环境配置 ─────────────────────────────────────────────
   // 环境变量是所有配置的根，其他组件的创建都可能依赖它
   const env = loadEnv();
@@ -138,8 +141,10 @@ export async function createAppDependencies(): Promise<AppDependencies> {
   });
 
   // ─── 第三步：工作区与权限基础设施 ───────────────────────────────────
-  // workspace 是文件系统的安全边界，所有文件操作都要经过它
-  const workspace = createWorkspace();
+  // workspace 是文件系统的安全边界，所有文件操作都要经过它。
+  // cwd 由 CLI 层（通过 --cwd 参数）传入，允许用户指定任意工作区根目录，
+  // 方便在临时目录测试 agent 而不污染真实项目。
+  const workspace = createWorkspace(cwd);
 
   // 权限策略从 workspace 根目录下的 .loopforge/config.json 读取
   // 动态 import 是为了避免循环依赖：permissions 可能依赖其他模块
@@ -171,7 +176,14 @@ export async function createAppDependencies(): Promise<AppDependencies> {
   // 命令执行工具：风险最高，有独立的 bash-risk 分类器做二级拦截
   tools.register(bashTool);
 
-  // ─── 第五步：网络工具按需注册 ─────────────────────────────────────────
+  // ─── 第五步：Todo 任务状态追踪工具 ──────────────────────────────────
+  // v0.9 新增：update_todo 是 harness 内部状态工具（只修改内存），不涉及文件/网络。
+  // 可通过 LOOPFORGE_DISABLE_TODO=1 环境变量禁用。
+  if (process.env.LOOPFORGE_DISABLE_TODO !== "1") {
+    tools.register(updateTodoTool);
+  }
+
+  // ─── 第六步：网络工具按需注册 ─────────────────────────────────────────
   // 设计决策：默认不启用网络能力，用户必须显式配置 LOOPFORGE_WEB_SEARCH_PROVIDER。
   // 这是安全默认：开箱即用的 Agent 不应该自动联网。
   if (env.webSearch) {
@@ -185,7 +197,7 @@ export async function createAppDependencies(): Promise<AppDependencies> {
     tools.register(webFetchTool);
   }
 
-  // ─── 第六步：组装工具执行器 ──────────────────────────────────────────
+  // ─── 第七步：组装工具执行器 ──────────────────────────────────────────
   // ToolExecutor 是工具系统的"运行时"：它拿到 tool call → 查注册表 →
   // 过权限门 → 执行 prepare → 可能要用户确认 → 执行 commit → 返回结果。
   //
@@ -194,7 +206,7 @@ export async function createAppDependencies(): Promise<AppDependencies> {
   const { ToolExecutor } = await import("../tools/executor.js");
   const toolExecutor = new ToolExecutor(tools, permissionGate);
 
-  // ─── 第七步：返回完整的依赖图谱 ──────────────────────────────────────
+  // ─── 第八步：返回完整的依赖图谱 ──────────────────────────────────────
   // 所有基础设施组装完成，作为一个整体返回给上层使用。
   return {
     env,

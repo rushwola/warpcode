@@ -57,18 +57,26 @@ async function promptContinueLastSession(
  * 1. 检测是否有最近会话，询问用户是否继续
  * 2. 继续 → 走 resume 流程
  * 3. 不继续 → 走新建流程
+ *
+ * @param name - 会话名（--name 参数）
+ * @param deps - 应用依赖
+ * @param cwd - 工作区根目录（--cwd 参数，影响 session 持久化目录）
  */
 export async function runNewSessionFlow(
   name: string | undefined,
-  deps: AppDependencies
+  deps: AppDependencies,
+  cwd?: string,
 ): Promise<void> {
+  // effectiveCwd 默认取 deps.workspace.root（即 bootstrap 时用的 cwd）
+  const effectiveCwd = cwd ?? deps.workspace.root;
+
   // 如果用户没有指定名字，检测最近会话并询问是否继续
-  const lastSession = await getLastSession();
+  const lastSession = await getLastSession(effectiveCwd);
   if (lastSession && !name) {
     const shouldContinue = await promptContinueLastSession(lastSession);
     if (shouldContinue) {
       // 用户选择继续，走 resume 流程
-      const resumeData = await prepareResumeSession(lastSession.id, deps);
+      const resumeData = await prepareResumeSession(lastSession.id, deps, effectiveCwd);
       await runRepl({
         provider: deps.provider,
         model: deps.env.model,
@@ -84,7 +92,7 @@ export async function runNewSessionFlow(
   }
 
   // 用户选择新建会话，或指定了 --name 参数
-  const newSessionData = await prepareNewSession(name, deps);
+  const newSessionData = await prepareNewSession(name, deps, effectiveCwd);
   await runRepl({
     provider: deps.provider,
     model: deps.env.model,

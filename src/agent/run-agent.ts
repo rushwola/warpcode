@@ -19,6 +19,8 @@ import { ToolExecutor } from "../tools/executor.js";
 import { ToolRegistry } from "../tools/registry.js";
 import { LoopForgeError } from "../utils/errors.js";
 import type { RunningSession } from "./session/running-session.js";
+import { injectTodoState } from "../todo/inject.js";
+import type { TodoItem } from "../todo/types.js";
 
 /**
  * v0.2 agent loop 的默认最大模型调用轮数。
@@ -96,6 +98,14 @@ export type RunAgentCallbacks = {
    * 设计原则：agent 层只负责触发事件，展示决策由 CLI / UI 层做。
    */
   onContextPrepared?: (result: PrepareForInferenceResult) => void | Promise<void>;
+
+  /**
+   * Todo 状态更新（v0.9 新增）。
+   *
+   * 模型调用 update_todo 工具、完成一次 todo 覆盖后触发。
+   * CLI/UI 层据此重绘 todo 列表，展示最新进度。
+   */
+  onTodoUpdated?: (items: TodoItem[]) => void | Promise<void>;
 };
 
 /**
@@ -169,15 +179,29 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
    */
   const messages = [...input.messages];
 
+  /**
+   * v0.9 Todo：构造增强的 toolExecutionContext，注入 sessionState 接口
+   * 供 update_todo 等内部状态工具访问 RunningSession 和触发 UI 回调。
+   *
+   * 不直接把整个 RunningSession 传给工具，而是通过窄接口只暴露 todo 需要的能力。
+   */
+  const enhancedExecContext = enhanceContextWithTodoState(input);
+
   for (let turnIndex = 0; turnIndex < maxTurns; turnIndex++) {
     /**
      * 执行一轮模型调用。
      *
      * 这里把当前最新的 messages 显式传给 runOneModelTurn，而不是让它读取外部状态。
-     * 这样单轮模型调用是一个清晰的“输入 messages → 输出 assistant/tool calls”的过程，
+     * 这样单轮模型调用是一个清晰的”输入 messages → 输出 assistant/tool calls”的过程，
      * 更容易测试，也更符合 main loop 依赖内部数据结构的原则。
+     *
+     * v0.9：传入增强后的 toolExecutionContext（包含 todo sessionState）。
      */
-    const turn = await runOneModelTurn({ ...input, messages });
+    const turn = await runOneModelTurn({
+      ...input,
+      messages,
+      toolExecutionContext: enhancedExecContext,
+    });
 
     /**
      * 如果 provider 在本轮返回 error 事件，说明这次模型调用没有产生可靠的
@@ -226,11 +250,14 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
      * 有工具调用时，交给 ToolExecutor 统一执行。
      *
      * runAgent 不自己查工具、不自己读文件、不自己包装错误结果；这些职责属于工具层。
+     *
+     * v0.9：传入增强后的 toolExecutionContext（包含 todo sessionState），
+     * 这样 update_todo 工具才能访问会话状态。
      */
     const toolResults = await executeToolCalls({
       toolCalls: turn.toolCalls,
       toolExecutor: input.toolExecutor,
-      toolExecutionContext: input.toolExecutionContext,
+      toolExecutionContext: enhancedExecContext,
       runningSession: input.runningSession,
       callbacks: input.callbacks,
     });
@@ -332,9 +359,22 @@ async function runOneModelTurn(
     );
   }
 
+  /**
+   * v0.9 Todo：在 context 裁剪之后、模型调用之前，把当前 todo state
+   * 作为独立 system 消息注入到 messages 中。
+   *
+   * 顺序必须是"先裁剪，再注入"：
+   * - Context Manager 需要看到原始历史消息来判断裁剪
+   * - Todo 注入是临时补充，每次请求都重新生成，不应该被裁剪逻辑当成历史
+   * - 注入的 todo system 消息不会写入 runAgent 的 messages 数组，
+   *   只在本次 streamChat 调用中存在——它是每次请求动态生成的"视图"
+   */
+  const currentTodos = input.runningSession?.getTodos() ?? [];
+  const messagesWithTodo = injectTodoState(contextResult.messages, currentTodos);
+
   for await (const event of input.provider.streamChat({
     model: input.model,
-    messages: contextResult.messages,
+    messages: messagesWithTodo,
     tools: input.tools.toLlmToolDefinitions(),
   })) {
     /**
@@ -446,12 +486,31 @@ async function executeToolCalls(input: {
 }): Promise<LlmToolResultContent[]> {
   const results: LlmToolResultContent[] = [];
 
+  // 标记本轮是否有 update_todo 调用——Agent 层统一分发 UI 回调，
+  // 不让 tool 层感知 UI（保持工具层纯净、可复用）。
+  let todoChanged = false;
+
   for (const toolCall of input.toolCalls) {
     const result = await input.toolExecutor.execute(toolCall, input.toolExecutionContext);
     results.push(result);
     // Agent 层内聚：自动记录工具结果事件到 session log
     await input.runningSession?.recordToolResult(result);
     await input.callbacks?.onToolResult?.(result);
+
+    // v0.9：update_todo 执行成功后，标记 todo 已变化，循环结束后统一触发 UI 回调。
+    // 为什么不在 tool.run() 内直接触发？因为 UI 事件分发是 Agent 层职责，
+    // 所有其他 onXxx 回调都在这里统一分发（onToolCall/onToolResult/onUsage），
+    // todo 也应该保持一致，避免回调分散在 tool 层造成架构混乱。
+    if (toolCall.name === "update_todo" && !result.isError) {
+      todoChanged = true;
+    }
+  }
+
+  // update_todo 改变了内存 state，从 RunningSession 读取最新 state 并通知 UI。
+  // 这里不从 toolCall.input 读取，是因为 tool.run() 内部可能做了清洗/allDone 清空，
+  // RunningSession 才是 todo state 的唯一权威来源。
+  if (todoChanged && input.runningSession) {
+    await input.callbacks?.onTodoUpdated?.(input.runningSession.getTodos());
   }
 
   return results;
@@ -471,4 +530,45 @@ function normalizeMaxTurns(maxTurns: number | undefined): number {
   }
 
   return value;
+}
+
+/**
+ * v0.9：构造增强的 ToolExecutionContext，注入 todo sessionState。
+ *
+ * update_todo 工具通过 businessContext.sessionState.todos 访问 RunningSession
+ * 中的 todo 读写接口，但刻意做成窄接口（只暴露 getTodos/setTodos），
+ * 不让工具获得 recordTurn / recordUsage 等不相关能力。
+ *
+ * sessionState 的类型定义在 agent/session/state-types.ts，是中立的会话层类型，
+ * tools/types.ts 依赖它而不是反向依赖 todo/ 模块，避免模块循环依赖。
+ * 未来 Memory/Plan 等功能可以在 SessionState 下扩展自己的子字段。
+ *
+ * UI 回调（onTodoUpdated）不通过 sessionState 传递——UI 事件分发是 Agent 层职责，
+ * 在 executeToolCalls 中统一检测 update_todo 执行完毕后触发，保持工具层纯净。
+ *
+ * 如果没有 runningSession（纯单轮调用场景），不注入 sessionState，此时
+ * update_todo 工具会在 run() 中返回错误提示。
+ */
+function enhanceContextWithTodoState(
+  input: RunAgentInput,
+): ToolExecutionContext {
+  // 没有 runningSession 的场景（如单轮测试调用），直接返回原 context
+  if (!input.runningSession) {
+    return input.toolExecutionContext;
+  }
+
+  const session = input.runningSession;
+
+  return {
+    ...input.toolExecutionContext,
+    businessContext: {
+      ...input.toolExecutionContext.businessContext,
+      sessionState: {
+        todos: {
+          getTodos: () => session.getTodos(),
+          setTodos: (items) => session.setTodos(items),
+        },
+      },
+    },
+  };
 }

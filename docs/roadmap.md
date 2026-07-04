@@ -555,7 +555,7 @@ LoopForge 应直接拒绝执行，并把拒绝原因回灌给模型。
 
 ### 要做
 
-- JSONL transcript（用“每行一个 JSON 事件”的格式，把一次会话的完整经过——message / tool_call / tool_result / 生命周期事件——按时间追加成会话实录。append-friendly、崩溃时已写入的行仍可解析、可流式读取。v0.2 已实现**写入**到 `.loopforge/sessions/*.jsonl`，v0.7 的重点是补上**读取 / 恢复 / 回放**这一半）
+- JSONL transcript（"transcript" 在 v0.7 语境里特指磁盘上的会话实录文件 `.loopforge/sessions/*.jsonl`。用"每行一个 JSON 事件"的格式，把一次会话的完整经过——message / tool_call / tool_result / 生命周期事件——按时间追加。append-friendly、崩溃时已写入的行仍可解析、可流式读取。v0.2 已实现**写入**，v0.7 的重点是补上**读取 / 恢复 / 回放**这一半）
 - session id（一次会话的唯一标识，时间戳 + 随机后缀，如 `session-2026-06-22T11-44-17-127Z-snpncu`；用于命名 jsonl 文件和 `resume <session-id>` 定位。v0.2 已实现）
 - session metadata（关于会话本身的档案信息：model / provider / 起止时间 / 轮数 / token 用量等，不是会话内容而是描述它的属性；用于“列出历史会话”和快速查询，不必解析整个 transcript。v0.7 新增，需决定放 jsonl 内的 meta 事件还是单独的 .meta.json。注意：**不引入 active/ended 等状态字段**，理由见下方设计决策）
 - tool call log
@@ -837,6 +837,9 @@ Claude Code 里有两种截然不同的概念都涉及"Plan"，容易混淆：
 
 让 LoopForge 在长任务中显式维护计划和进度。
 
+**产品价值**：这是 [philosophy.md](philosophy.md) "目标准确性"里的
+**目标记忆 + 进度追踪**两个子问题的实现。偏移检测和目标调整由后续阶段承担。
+
 ### 要做
 
 #### todo state
@@ -845,28 +848,92 @@ Claude Code 里有两种截然不同的概念都涉及"Plan"，容易混淆：
 
 **数据结构示意**：
 ```typescript
-type TodoState = {
-  items: TodoItem[];       // 任务项数组
-  createdAt: string;       // 创建时间
-  updatedAt: string;       // 最后更新时间
-};
-
 type TodoItem = {
-  id: string;              // 每项 todo 有唯一 id
   content: string;         // 描述（"分析项目结构"）
   status: "pending" | "in_progress" | "completed";
   activeForm: string;      // 进行时描述（"正在分析项目结构"，用于展示）
 };
+
+// TodoState 就是 TodoItem[]（完全覆盖式更新，不需要额外的 id / createdAt 等元数据）
+type TodoState = TodoItem[];
 ```
+
+**为什么 TodoItem 没有 id 字段**：
+- `update_todo` 工具是"完全覆盖"语义（详见下文），不需要 id 定位
+- 模型每次传完整列表，harness 直接替换旧的
+- 参考 Claude Code 的实际实现——他们的 `TodoItem` 也是只有 content / status / activeForm 三个字段
 
 **为什么要结构化**：
 - 文本形态的 todo（"我要先做 A 再做 B"）harness 无法理解、无法展示、无法持久化
 - 结构化后，todo 变成"数据"，harness 能读、能改、能展示
 - 也是 v0.8 放弃"保护 todo 消息"的最终解决方案——todo 不在 messages 里，天然不会被裁剪
 
+**存储机制：内存 + 从 messages 提取（复用 v0.7 现有基础设施）**
+
+Todo state 采用两层配合，都复用 v0.7 已有的机制：
+
+| 层 | 存什么 | 用途 | 读写频率 |
+|---|-------|-----|---------|
+| **内存**（RunningSession.todos）| 当前 todo state | Context 注入（每次调用 LLM 前读）| 高频读、每次 tool 调用后写 |
+| **messages**（session log 里的 message 事件）| `update_todo` 工具调用本身 | Resume 时从 messages 提取 | Update 时天然追加（tool_call 会被记录）|
+
+**关键洞察**：`update_todo` 是一个工具，它的 tool_call 会被 v0.7 现有的 `SessionLogEvent` 自动记录（`type: "tool_call"`）。**不需要新增 session log 事件类型**——todo 变化天然被 tool_call 记录下来。
+
+**具体做法**：
+- **内存**：在 `RunningSession` 上加一个 `todos: TodoItem[]` 字段
+- **Update 时**：`update_todo` 工具执行后，同时更新 `runningSession.todos`（内存）——tool_call 由 v0.7 现有的 `recordToolCall` 天然写入 session log
+- **Resume 时**：新增一个 `extractTodosFromMessages(messages)` 函数——从后往前扫 messages 数组，找最后一次 `update_todo` 的 tool_call，提取 `input.items` 作为初始 todo state
+
+**函数原型**（v0.9 要实现的核心逻辑）：
+```typescript
+function extractTodosFromMessages(messages: LlmMessage[]): TodoItem[] {
+  // 从后往前扫，找最后一次 update_todo 的 tool_call
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i];
+    if (msg.role !== "assistant") continue;
+    const toolCall = msg.content.find(
+      (block): block is LlmToolCallContent =>
+        block.type === "tool_call" && block.name === "update_todo",
+    );
+    if (!toolCall) continue;
+    // 校验 input.items 并返回
+    const items = (toolCall.input as any)?.items;
+    return Array.isArray(items) ? items : [];
+  }
+  return [];
+}
+```
+
+**为什么这样设计**：
+- 复用 v0.7 已有的 tool_call 记录机制，不新增事件类型
+- 符合 [philosophy.md](philosophy.md) "不为了'未来可能用到'而提前抽象"的原则
+- 未来如果真的需要"高效审计 todo 变化历史"，再加专门的事件类型也来得及（Rule of Three）
+
+**会话作用域（重要）**：
+
+Todo state 是**会话内的**，不跨会话：
+
+- ✅ 同一会话中断后 `session resume`，todo 完整恢复（从 messages 提取）
+- ❌ 会话 A 的 todo 不会出现在会话 B 里（新会话的 messages 是空的，提取不到）
+- ❌ 用户偏好、跨项目知识这类跨会话数据不通过 todo 承载
+
+**为什么 todo 是会话内的**：
+
+Todo 承载的是"当前任务的执行状态"，任务的生命周期就是会话的生命周期。跨会话的知识积累（如"这个用户喜欢 TypeScript"、"这个项目用 JWT 认证"）是另一个概念——由 **v0.11 Memory** 承担，两者语义分工清晰。
+
+**和 Claude Code 的做法一致**：
+
+Claude Code 的实现也是**从 messages 里提取 todo**（他们叫 `extractTodosFromTranscript`，我们叫 `extractTodosFromMessages`——本质是一样的），不引入专门的持久化路径。参考 `temp/claude/src/utils/sessionRestore.ts:77-93`。这个设计：
+
+- 复用现有的 tool_call 记录机制，不引入额外的持久化路径
+- 天然支持"会话内"的语义——AppState.todos 每次启动都是空的，只有 `--resume` 时才恢复
+- 简洁、优雅、经过了成熟项目的验证
+
+LoopForge v0.9 采用同样的方案。
+
 ---
 
-#### plan display
+#### todo display
 
 **是什么**：在 CLI 终端里把 todo state 展示给用户看。
 
@@ -901,10 +968,69 @@ Todo:
 }
 ```
 
+**关键设计：完全覆盖语义（不是增量修改）**
+
+`update_todo` 的语义是"**用传入的 items 完全替换当前 todo 列表**"，不是"修改其中某几项"。
+
+- 想改一项 → 传入完整列表，只改那一项
+- 想新增一项 → 传入完整列表 + 新的一项
+- 想删一项 → 传入完整列表，不包含那一项
+- 想重排序 → 传入完整列表，按新顺序
+
+**为什么不做 CRUD 四件套（create / update / delete / list）**：
+
+| 维度 | CRUD 风格 | 完全覆盖风格（选中） |
+|------|-----------|-------------------|
+| **工具数量** | 4 个 | 1 个 |
+| **模型心智** | 要记 id、追踪状态 | 只想"新列表长啥样" |
+| **一次意图的调用次数** | 可能 N 次 | 永远 1 次 |
+| **状态一致性** | 中途失败可能不一致 | 原子替换，天然一致 |
+
+**核心原则**：**面向 LLM 的工具应该幂等、粗粒度、无状态**。CRUD 风格违反了后两条。
+
+**TodoItem 不需要 id 字段**：完全覆盖式更新意味着不需要"定位某一项"来修改，模型直接传新列表就够了。Harness 存储的 TodoItem 也没有 id——这符合 Claude Code 官方 `TodoWriteTool` 的设计。模型只关心 content / status / activeForm，harness 只关心"用新列表替换旧列表"。
+
+**参考实现**：这个设计与 Claude Code 官方 `TodoWrite` 工具一致——一个工具，完全覆盖语义。
+
 **关键点**：
 - 模型不能"直接改内存"，只能通过工具调用来改
 - 每次 update 都写入 session log，可审计、可 replay
 - 让模型从"用文本描述计划" → "用工具管理计划"，是一个语义升级
+
+**何时创建 todo：由模型自主判断，不是用户开关**
+
+Todo 的创建、更新、清空**全部由模型自己决定**，用户不需要显式开启或指定。
+这是通过工具的 `description` / `prompt` 教育模型"什么时候该用 todo"实现的——
+和 Claude Code 的做法一致（参考 `temp/claude/src/tools/TodoWriteTool/prompt.ts`）。
+
+**判断规则示意**（在工具的 prompt 里教给模型）：
+
+| 场景 | 该用 todo 吗 |
+|------|-------------|
+| 复杂多步任务（3 步或以上） | ✅ |
+| 用户提供多个任务（列表 / 逗号分隔）| ✅ |
+| 用户明确要求"列个 todo" | ✅ |
+| 非平凡任务需要先规划 | ✅ |
+| 单一简单任务（改一个错别字）| ❌ |
+| 纯聊天 / 查询 / 概念解释 | ❌ |
+| 3 步以内的琐碎任务 | ❌ |
+
+**为什么选择"模型自主"而不是"用户开关"**：
+
+- ✅ **符合 agent 产品定位**：用户不用理解 todo 的存在，就能享受进度追踪的价值
+- ✅ **符合 [philosophy.md](philosophy.md) 的"目标准确性"**：让 agent 自己保证不偏移，而不是让用户手动配置
+- ✅ **依赖 prompt 工程比依赖用户操作更可靠**：用户不知道"什么时候该开 todo"，但精心设计的 prompt 能让模型学会
+
+**但保留一个兜底开关**：
+
+```env
+# .env（可选）
+LOOPFORGE_DISABLE_TODO=1  # 强制不注册 update_todo 工具
+```
+
+- **默认关闭**——用户不设置，todo 自动可用
+- **特殊场景可用**——如做 benchmark 测试时想排除 todo 的干扰
+- **99% 场景下用不到**——所以默认行为就是"模型自主"
 
 ---
 
@@ -912,16 +1038,21 @@ Todo:
 
 **是什么**：每次调用 LLM 前，把当前的 todo state **转成文本注入 messages**，让模型看到"我们在做什么、做到哪里了"。
 
-**注入位置示意**：
+**采用方案：独立 system 消息注入（放在最新 user 之前）**
+
 ```
-[system]
-[Current Todos:                    ← v0.9 新增，每次注入
-  1. [x] 分析现有 auth 代码
-  2. [🔄] 设计新的登录流程  ← 正在做
-  3. [ ] 修改 login.tsx
-]
-[历史对话]
-[最新用户输入]
+[system]     ← 原始 System Prompt，稳定不变
+[user] "帮我实现登录"
+[assistant] ...
+[user] ...tool_result...
+[assistant] ...
+...历史...
+[system]     ← v0.9 新增：紧邻最新 user 之前动态注入
+             【当前 Todos】
+             1. [x] 分析现有 auth 代码
+             2. [🔄] 设计新的登录流程 ← 正在做
+             3. [ ] 修改 login.tsx
+[user] "继续"
 ```
 
 **为什么这样做**：
@@ -929,10 +1060,98 @@ Todo:
 - 每次注入 = 每次都提醒模型"你的计划是什么、进度到哪"
 - 长任务里模型不会"迷失"——它总能看到全局
 
+**为什么用"独立 system 消息"而不是别的方式**：
+
+考虑过三种方案：
+
+| 方案 | 优点 | 缺点 |
+|------|------|------|
+| **A. 塞进原始 System Prompt 末尾** | 实现最简单 | System Prompt 每次都变 → 破坏 provider 的 prompt caching |
+| **B. 独立 assistant 消息（人造）** | Caching 友好 | 是"假消息"，写进 session log 语义不清 |
+| **C. 独立 system 消息（选中）** | Caching 友好 + 语义清晰 + 靠近最新 user 消息注意力高 | 需要 provider adapter 处理多 system（Anthropic 原生 API 不允许） |
+
+**关于多个 system 消息的处理**：
+
+- **OpenAI-compatible provider**：直接允许 `messages` 数组里有多个 system 消息，按顺序传给模型。模型会把两条 system 都当作"高权威指令"，位置更新的（第二条 Current Todos）通常注意力更高。
+- **Anthropic 原生 provider**（未来支持时）：由 provider adapter 负责合并——把原始 System Prompt 和 Current Todos 拼成一个字符串，传给 Anthropic API 的顶层 `system` 字段。主循环感知不到差异。
+- **两条 system 内容分工**：System 1 定义"我是谁、我该怎么做事"（agent 人格 + 规则）；System 2 告诉"当前的进度状态"（动态信息）。不冲突，是互补的。
+
 **和 v0.8 Context Manager 的关系**：
 - v0.8 只做了"消息裁剪"，todo 如果在 messages 里可能会丢
 - v0.9 的注入是**主动补充**，即使早期消息被裁，todo state 也每次重新注入
 - 这才是"structured memory > 文本摘要"哲学的第一个具体实现
+
+**关于 Prompt Caching 影响（成本考量）**：
+
+现代 LLM provider（Anthropic / OpenAI / DeepSeek 等）都支持 Prompt Caching：
+命中缓存的 tokens 按 10% 计费（比全价便宜 90%）。缓存匹配规则是**从头前缀匹配**——
+遇到第一个变化的位置就停止匹配，之后的全部按全价重算。
+
+三种方案的 caching 效果对比：
+
+| 方案 | 每次不命中缓存的 tokens |
+|------|------------------------|
+| **A. 塞 System Prompt 末尾** | 全部（System 变 → 后续所有历史失效）|
+| **B. 独立 assistant 消息（最新前）** | 只有最后的动态消息 |
+| **C. 独立 system 消息（最新前）** | 只有最后的动态消息 |
+
+**具体成本估算**（10 轮对话 / 累计 50K tokens 历史 / Claude 3.5 Sonnet）：
+
+| 方案 | 10 轮总输入成本 | 相对方案 A 节省 |
+|------|-----------------|-----------------|
+| A | ~$1.50 | - |
+| C | ~$0.37 | **省 75%** |
+
+**结论**：方案 C 大幅缓解 caching 问题，但没有完全消除——
+- 原始 System Prompt 保持稳定：System 部分永久命中 ✅
+- 历史 messages 保持稳定：历史部分命中 ✅
+- 最后的动态 system(todo) + user：不命中 ❌（这是不可避免的代价）
+
+**Context Manager 触发裁剪时的例外**：一旦裁剪发生，messages 数组结构改变，从裁剪
+位置开始 caching 失效。这不是 v0.9 的问题，是 v0.8 Context Manager 和 caching 之间
+的天然矛盾——任何裁剪都会让 caching 失效一次。缓解方式：接受一次损失，之后 caching
+会重新建立。
+
+**Todo 全部完成时的行为：清空 + 停止注入**
+
+Todo 的核心价值是"追踪未完成的进度"——一旦全部完成，todo 就完成了它的使命，
+不应该继续留在 context 里污染后续对话。
+
+**具体规则**：
+
+| 状态 | 行为 |
+|------|------|
+| **有未完成的 todo**（至少一项 status ≠ completed）| ✅ 注入到 context |
+| **全部 todo 完成**（allDone）| ❌ 不注入，且**自动清空** |
+| **没有 todo**（空列表）| ❌ 不注入 |
+
+**为什么全部完成后要"清空"而不是"保留但不注入"**：
+
+- 清空后内存干净，语义明确
+- session log 里最新的 tool_call 就是"清空"的行为，Resume 时提取到空列表，一致
+- 避免下次误注入"5 个已完成任务"这种噪音信息
+
+**参考 Claude Code 的做法**（`temp/claude/src/tools/TodoWriteTool/TodoWriteTool.ts:69-70`）：
+
+```typescript
+const allDone = todos.every(_ => _.status === 'completed');
+const newTodos = allDone ? [] : todos;   // 全完成时清空
+```
+
+**和"最终总结引用 todo 完成情况"（v0.9 第 5 项）的关系**：
+
+清空是在**总结之后**发生的。`update_todo` 工具收到 "全部 completed" 的 items 时：
+
+1. **先生成总结**：工具返回值里包含"5/5 completed: ..."的完成情况
+2. **模型看到 tool_result**，写出用户可见的最终总结（引用 todo 完成情况）
+3. **然后清空 runningSession.todos**
+4. **下一次 API round**：todo 已空，不再注入
+
+**新任务开始时会重新创建**：
+
+如果用户在"全部完成"之后又提新需求（如"再帮我加一个功能"），agent 会自然地
+再次调用 `update_todo` 创建新的 todo 列表——todo 是"当前任务"的追踪，不是
+"整个会话"的追踪。
 
 ---
 

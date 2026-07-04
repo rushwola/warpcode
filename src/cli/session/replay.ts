@@ -7,10 +7,16 @@ import type { SessionLogEvent } from "../../persistence/session-log.js";
  *
  * 按顺序展示整个会话过程：消息、工具调用、工具结果。
  * 只读，不调用模型，不执行工具。
+ *
+ * @param sessionId - 要回放的会话 ID
+ * @param cwd - 工作区根目录（session log 存储位置）
  */
-export async function runReplaySession(sessionId: string): Promise<void> {
+export async function runReplaySession(
+  sessionId: string,
+  cwd?: string,
+): Promise<void> {
   // 读取 metadata
-  const meta = await readSessionMetadata(sessionId);
+  const meta = await readSessionMetadata(sessionId, cwd ? { cwd } : undefined);
   if (!meta) {
     console.error(`会话不存在: ${sessionId}`);
     process.exit(1);
@@ -18,7 +24,7 @@ export async function runReplaySession(sessionId: string): Promise<void> {
   }
 
   // 读取所有事件
-  const events = await readSessionEvents(sessionId);
+  const events = await readSessionEvents(sessionId, cwd ? { cwd } : undefined);
   if (events.length === 0) {
     console.log("该会话暂无记录");
     return;
