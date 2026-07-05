@@ -1194,75 +1194,109 @@ Todo:
 - [ ] 运行测试
 ```
 
-## v0.10 Git Workflow：提交与 PR 工作流
+## v0.10 Git Workflow：提交与推送工作流
 
 ### 目标
 
-让 LoopForge 在用户明确授权下完成本地变更整理、提交、推送 feature branch 和创建 / 更新 PR，形成从“本地修复验证”到“远端协作交付”的受控工作流。
+让 LoopForge 在用户明确授权下完成本地变更整理、提交、推送 feature branch，形成从"本地修复验证"到"远端推送"的受控工作流。
 
 这一阶段实现的不是默认自动 `git push`，而是可审计、可确认的 Git 发布流程。任何影响远端仓库的动作都必须展示目标 remote、branch、commit 列表和风险说明，并经过用户确认。
 
+### 实现原则（v0.10 新增）
+
+**不做独立 git 工具，全部 git 操作通过 bash 执行。** 参考 Claude Code 的实践：
+- 工具数量不膨胀（避免分散模型注意力，保持工具总数在 10 个左右）
+- 在 `bash-risk.ts` 分类器里增加 git 子命令的风险分级
+- 在 bash 工具的 prompt 里加入正确的 git 操作流程指引
+- PR 功能可选，依赖外部 CLI（`gh`），不集成 GitHub API
+
+为什么不加独立 git 工具：
+- git commit/push/diff 本质是 shell 命令，bash 已经能执行
+- 独立工具会让 tool schema 膨胀（git_add/git_commit/git_push/git_diff/...至少 6+ 新工具）
+- 风险控制的关键在"分级确认"而不是"独立工具"——bash 风险分类器已经有这个能力
+
 ### 要做
 
-- git 状态读取能力，例如 `git status` / `git diff` / `git log`
-- commit 前展示完整变更摘要
-- 用户确认后执行 `git add` / `git commit`
-- push 前展示 remote、branch、将要推送的 commit、是否推到 main、是否 force push
-- 默认只允许或推荐 push 到 feature branch
-- `git push --force` 默认拒绝或需要高风险确认
-- push 到 main / release branch 默认拒绝或需要高风险确认
-- 支持创建 / 更新 PR
-- 支持查看 PR / CI 状态
-- git / PR 操作写入 session log，便于恢复和审计
+**核心能力（无外部依赖，开箱即用）：**
+- 增强 bash-risk 分类器，识别 git 子命令的风险等级
+- 在 bash prompt 里加入 git 操作指引（commit 流程、禁止事项、commit message 规范）
+- commit 前执行 `git status`/`git diff --stat`/`git diff --cached` 展示完整变更摘要
+- 用户确认后通过 bash 执行 `git add` / `git commit`
+- push 前展示 remote、branch、将要推送的 commits 列表
+- 检测并拒绝 push 到 main/release、force push 等高危操作
+- git 操作过程中输出结构化的 CLI 提示（commit 创建成功、push 成功等）
+- git 操作写入 session log，便于审计
+
+**可选能力（依赖 `gh` CLI，检测到才启用）：**
+- 启动时检测 `gh --version` 和 `gh auth status` 判断是否可用
+- 检测到 gh 时，在 bash prompt 里告知模型可以用 `gh pr create`
+- `gh pr create` 走 confirm 级权限（需要用户确认标题和正文）
+- 没检测到 gh 时，push 完成后提示用户"PR 创建依赖 gh CLI，请手动安装后再创建，或手动在平台创建"
+- `gh pr merge` 默认拒绝（和 force push 同级）
 
 ### 暂不做
 
+- 不做独立的 git_xxx 工具（git_add/git_commit/git_push/...）
 - 不做任务结束后的默认自动 push
 - 不自动 push 到 main
 - 不自动 force push
 - 不自动 merge PR
 - 不自动发布 release
 - 不自动部署生产环境
+- 不集成 GitHub/GitLab/Gitea API（只通过 git/gh 命令）
+- 不做 PR review / CI 状态查看（后续版本再考虑）
+- 不做 worktree 管理（v0.14 Subagent 阶段再考虑）
 
-### 初版权限策略
+### 初版权限策略（整合进 bash-risk 分类器）
 
 ```text
-git status / git diff / git log       → allow
-git add / git commit                  → confirm
-git push feature branch               → confirm
-git push main / release branch        → high-risk confirm 或 deny
-git push --force                      → deny by default
-gh pr create / gh pr update           → confirm
-gh pr merge                           → deny by default
-release / deploy                      → deny by default
+git status / git diff / git log / git branch / git remote -v  → allow
+git add / git commit                                        → confirm（展示 diff 摘要）
+git push 到非 main/release 的 feature 分支                   → confirm（展示 commits 列表）
+git push 到 main / master / release / develop               → deny 或 high-risk confirm
+git push --force / --force-with-lease                       → deny by default
+git reset --hard / git clean -fd / git checkout -- .        → high-risk confirm
+git config --global                                         → deny（避免修改用户 git 配置）
+gh pr create / gh pr update（gh 存在时）                    → confirm
+gh pr merge                                                 → deny by default
 ```
 
 ### 学习重点
 
-- 为什么 `git push` 虽然是 bash 命令，但本质是远端发布操作
-- 本地验证命令和外部状态变更的权限差异
-- 如何把 diff、commit、push、PR 组织成可审计工作流
-- 为什么自动化交付必须依赖 session、plan/todo 和权限确认
-- 如何降低 agent 把错误代码或敏感信息推到远端的风险
+- 为什么 `git push` 虽然是 bash 命令，但本质是远端发布操作（本地命令 vs 外部状态变更）
+- 如何在通用 bash 工具上叠加专项安全规则，而不是为每种操作新建工具
+- 如何在不膨胀 tool schema 的前提下给模型提供正确的操作流程引导
+- 如何通过能力检测（`gh` 是否存在）做渐进式功能启用
+- 如何把 diff、commit、push 组织成可审计的确认工作流
+- 如何降低 agent 把错误代码、敏感信息或 wip 提交推到远端的风险
 
 ### 验收标准
 
-用户输入：
+**场景 A：本地 commit + push（无 gh）**
 
-```text
-修完这个问题后，帮我提交到 feature 分支并创建 PR
-```
+用户输入："修完这个问题后帮我提交"
 
 LoopForge 能：
-
 1. 修改代码并运行测试
-2. 展示 git diff 摘要
+2. 执行 `git status` / `git diff --stat` 展示变更摘要
 3. 请求用户确认 commit message 和将要提交的文件
-4. 创建 commit
-5. 展示 push 目标 remote / branch / commits
-6. 请求用户确认 push
-7. push 到 feature branch
-8. 创建 PR 并记录 PR URL
+4. 通过 bash 执行 `git add` / `git commit`
+5. 如果当前不在 feature 分支，提示用户或建议创建
+6. 展示 push 目标 remote/branch/commits
+7. 请求用户确认 push
+8. 通过 bash 执行 `git push`
+9. 没有 gh 时，提示用户"如需创建 PR，请安装 GitHub CLI：https://cli.github.com/"
+
+**场景 B：commit + push + 创建 PR（有 gh 时）**
+
+用户输入："修完这个问题后，帮我提交到 feature 分支并创建 PR"
+
+LoopForge 能：
+1-7 步同上
+8. push 到 feature branch
+9. 生成 PR 标题和正文，请求用户确认
+10. 通过 bash 执行 `gh pr create`
+11. 输出 PR URL
 
 ## v0.11 Memory：本地长期记忆
 
