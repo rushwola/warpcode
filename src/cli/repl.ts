@@ -301,9 +301,26 @@ export async function runRepl(options: RunReplOptions): Promise<void> {
             const status = toolResult.isError ? "failed" : "succeeded";
             process.stdout.write(`[tool_result] ${toolResult.toolCallId} ${status}\n`);
 
-            /** 失败时把错误内容也打到终端，方便排查。 */
-            if (toolResult.isError && typeof toolResult.content === "string") {
-              process.stdout.write(`${toolResult.content}\n`);
+            /** 把工具结果文本打到终端，方便用户观察 agent 在做什么。
+             *  失败时内容已经是错误信息，成功时是命令输出/文件内容等。
+             *  截断超长输出（超过 2000 字符）避免刷屏，完整结果始终在模型上下文里。 */
+            if (typeof toolResult.content === "string" && toolResult.content.length > 0) {
+              const maxDisplay = 2000;
+              let display = toolResult.content;
+              let truncated = false;
+              if (display.length > maxDisplay) {
+                display = display.slice(0, maxDisplay);
+                truncated = true;
+              }
+              // 缩进显示，和 [tool_call]/[tool_result] 前缀视觉区分
+              const indented = display
+                .split("\n")
+                .map((line) => `  ${line}`)
+                .join("\n");
+              process.stdout.write(`${indented}\n`);
+              if (truncated) {
+                process.stdout.write(`  ... [output truncated, ${toolResult.content.length - maxDisplay} more chars]\n`);
+              }
             }
 
             process.stdout.write("\n");
