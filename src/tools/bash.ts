@@ -2,7 +2,8 @@ import { spawn } from "node:child_process";
 
 import { LoopForgeError } from "../utils/errors.js";
 import { getShellProvider } from "../shell/shell-provider-factory.js";
-import { classifyBashCommand, type BashRiskLevel } from "./bash-risk.js";
+import { classifyBashCommand, isGitDestructiveCommand, type BashRiskLevel } from "./bash-risk.js";
+import { buildBashDescription } from "./bash-prompt.js";
 import { redactSecrets } from "./secret-redaction.js";
 import {
   DEFAULT_BASH_TIMEOUT_MS,
@@ -83,66 +84,85 @@ type CapturedStream = {
 };
 
 /**
- * 在 workspace root 下执行 shell 命令的工具。
+ * 创建 bash 工具定义。
  *
- * v0.6 采用 two-phase 结构：prepare 阶段只生成命令预览和确认材料，commit 阶段才真正
- * spawn 子进程。用户确认由 ToolExecutor 在两个阶段之间统一处理。
+ * v0.10 Git Workflow 改为工厂函数：description 依赖运行时检测到的 capabilities
+ * （例如 gh CLI 是否安装、是否认证），不能是静态常量。类比 createWebSearchTool(searchProvider)
+ * 通过闭包注入运行时依赖的模式。
  *
- * 注意：这个工具名叫 bash，但初版本质是“本地 shell command runner”。它使用 shell: true，
- * 在不同操作系统上会走不同默认 shell（macOS / Linux 走 POSIX shell，Windows 走 cmd.exe）。
- * 更安全、更跨平台的执行模式（ShellProvider / command + args）留到 v0.6.2。
+ * capabilities 只影响 description 的内容（给模型的教育文案），不影响执行行为——
+ * 执行行为的差异化（危险命令拒绝、破坏性命令 force-confirm、只读自动放行）全部在
+ * bash-risk.ts 分类器和 PermissionGate 里实现，和 description 解耦。
+ *
+ * 注意：这个工具名叫 bash，但初版本质是"本地 shell command runner"。它用 ShellProvider
+ * 走显式 shell 路径（v0.6.2），cwd 固定为 workspace root；stdin 忽略，不支持交互式命令。
  */
-export const bashTool: ToolDefinition<BashToolInput> = {
-  name: "bash",
-  description: "Run a shell command in the workspace root after permission approval.",
-  inputSchema: bashInputSchema,
-  /** bash 会产生副作用，必须标记为非只读工具，不能绕过 PermissionGate。 */
-  isReadOnly: false,
-  /**
-   * 命令执行不能安全并发。
-   *
-   * 命令可能修改 workspace 文件或外部状态，并发执行会产生不可控竞争；后续调度系统应把
-   * bash 当作串行执行的副作用工具。
-   */
-  isConcurrencySafe: false,
-
-  async prepare(input, context): Promise<PreparedToolAction> {
+export function createBashTool(capabilities?: {
+  ghCli?: boolean;
+  ghAuthenticated?: boolean;
+}): ToolDefinition<BashToolInput> {
+  return {
+    name: "bash",
+    description: buildBashDescription(capabilities),
+    inputSchema: bashInputSchema,
+    /** bash 会产生副作用，必须标记为非只读工具，不能绕过 PermissionGate。 */
+    isReadOnly: false,
     /**
-     * prepare 阶段只负责生成可确认的命令动作，不执行命令。
-     * 真正的 spawn 被封装在 commit 中，由 ToolExecutor 在权限通过后调用。
-     */
-    /** 第一步：校验并归一化输入，得到带有效 timeout 的内部结构。 */
-    const parsed = parseBashInput(input);
-
-    /**
-     * 第二步：风险分类。
+     * 命令执行不能安全并发。
      *
-     * 这里分类只是为了把 riskLevel 透传给 CLI 展示和 session log；真正的权限决策
-     * （dangerous 拒绝、network 更严格）仍由 PermissionGate 独立完成，不在工具里做。
+     * 命令可能修改 workspace 文件或外部状态，并发执行会产生不可控竞争；后续调度系统应把
+     * bash 当作串行执行的副作用工具。
      */
-    const riskLevel = classifyBashCommand(parsed.command);
+    isConcurrencySafe: false,
 
-    return {
+    async prepare(input, context): Promise<PreparedToolAction> {
       /**
-       * prompt 是给 PermissionGate 和用户交互层看的确认材料。
-       *
-       * 这里必须填 command 字段：ToolExecutor 的 run-only 确认路径不会携带 command，
-       * 只有 two-phase 的 prepared action 能把命令预览传到 CLI / TUI 展示给用户。
+       * prepare 阶段只负责生成可确认的命令动作，不执行命令。
+       * 真正的 spawn 被封装在 commit 中，由 ToolExecutor 在权限通过后调用。
        */
-      prompt: {
-        toolName: "bash",
-        message: buildApprovalMessage(parsed.command, riskLevel),
-        command: parsed.command,
-        riskLevel,
-      },
-      /** prepare 阶段还没有执行命令，approvalStatus 记录为 not_requested。 */
-      metadata: createPreparedMetadata(parsed, riskLevel),
-      commit() {
-        return runBashCommand(parsed, riskLevel, context);
-      },
-    };
-  },
-};
+      /** 第一步：校验并归一化输入，得到带有效 timeout 的内部结构。 */
+      const parsed = parseBashInput(input);
+
+      /**
+       * 第二步：风险分类。
+       *
+       * 这里分类只是为了把 riskLevel 透传给 CLI 展示和 session log；真正的权限决策
+       * （dangerous 拒绝、network/git-destructive 更严格）仍由 PermissionGate 独立完成，
+       * 不在工具里做。
+       */
+      const riskLevel = classifyBashCommand(parsed.command);
+      const gitDestructive = isGitDestructiveCommand(parsed.command);
+
+      return {
+        /**
+         * prompt 是给 PermissionGate 和用户交互层看的确认材料。
+         *
+         * 这里必须填 command 字段：ToolExecutor 的 run-only 确认路径不会携带 command，
+         * 只有 two-phase 的 prepared action 能把命令预览传到 CLI / TUI 展示给用户。
+         */
+        prompt: {
+          toolName: "bash",
+          message: buildApprovalMessage(parsed.command, riskLevel, gitDestructive),
+          command: parsed.command,
+          riskLevel,
+        },
+        /** prepare 阶段还没有执行命令，approvalStatus 记录为 not_requested。 */
+        metadata: createPreparedMetadata(parsed, riskLevel, gitDestructive),
+        commit() {
+          return runBashCommand(parsed, riskLevel, context);
+        },
+      };
+    },
+  };
+}
+
+/**
+ * 向后兼容：保留一个默认无 capabilities 的 bashTool 常量供测试和旧代码引用。
+ *
+ * 测试环境一般没有 gh CLI，默认 capabilities = { ghCli: false, ghAuthenticated: false }。
+ * 生产环境（bootstrap）使用 createBashTool(ghCaps) 显式传入检测结果。
+ */
+export const bashTool = createBashTool();
 
 /** 校验 bash 的模型输入，并把错误统一转换为清晰的工具错误。 */
 function parseBashInput(input: BashToolInput): ParsedBashInput {
@@ -159,14 +179,32 @@ function parseBashInput(input: BashToolInput): ParsedBashInput {
 /**
  * 按风险等级生成确认提示文案。
  *
- * 高风险等级附带醒目警告，让用户在确认界面警觉地知道“这条命令为什么需要更谨慎”，而不是
+ * 高风险等级附带醒目警告，让用户在确认界面警觉地知道"这条命令为什么需要更谨慎"，而不是
  * 所有命令都用同一句平淡的提示。dangerous 命令通常在 PermissionGate 早期就被直接拒绝、
- * 走不到确认这一步，所以这里主要为 network_or_external 等“需确认但要警惕”的等级加提示。
+ * 走不到确认这一步，所以这里主要为 network_or_external / git_destructive 等"需确认但要警惕"
+ * 的等级加提示。
+ *
+ * v0.10：git 破坏性命令（reset --hard / clean -fd 等）虽然在 bash-risk 分类里属于
+ * workspace_write，但需要比普通 workspace_write 更醒目的警告，用 gitDestructive 标记
+ * 额外附加警告语。
  */
-function buildApprovalMessage(command: string, riskLevel: BashRiskLevel): string {
+function buildApprovalMessage(
+  command: string,
+  riskLevel: BashRiskLevel,
+  gitDestructive: boolean,
+): string {
   const base = `Approve command? ${command}`;
-  const warning = RISK_WARNINGS[riskLevel];
-  return warning ? `${base}\n${warning}` : base;
+  const warnings: string[] = [];
+
+  const riskWarning = RISK_WARNINGS[riskLevel];
+  if (riskWarning) {
+    warnings.push(riskWarning);
+  }
+  if (gitDestructive) {
+    warnings.push("⚠️ This is a destructive git operation that may discard uncommitted changes.");
+  }
+
+  return warnings.length > 0 ? `${base}\n${warnings.join("\n")}` : base;
 }
 
 /** 各风险等级的醒目警告语；没有警告的等级（如 read_only / test_or_build）留空。 */
@@ -237,7 +275,7 @@ function runBashCommand(parsed: ParsedBashInput, riskLevel: BashRiskLevel, conte
      * v0.6.2 改用 ShellProvider.terminateProcessTree：POSIX 下对进程组发信号，连同子孙进程
      * （npm → node → worker）一起终止，避免孤儿进程残留。
      *
-     * 注意一个容易混淆的点：终止的是“已经正常启动的进程”，因此最终走的是下面的 "close"
+     * 注意一个容易混淆的点：终止的是"已经正常启动的进程"，因此最终走的是下面的 "close"
      * 事件，而不是 "error" 事件。"error" 只在进程压根无法启动这类失败时才触发。所以超时的
      * 链路是：setTimeout → terminateProcessTree → 进程终止 → "close" 回调 resolve
      * （此时 timedOut 已为 true）。
@@ -261,7 +299,7 @@ function runBashCommand(parsed: ParsedBashInput, riskLevel: BashRiskLevel, conte
     /**
      * spawn 失败，例如命令无法启动。
      *
-     * 这类“执行层错误”不同于命令非零退出：命令根本没有正常运行，因此结果标记为 isError。
+     * 这类"执行层错误"不同于命令非零退出：命令根本没有正常运行，因此结果标记为 isError。
      * 超时被 kill 不会进这里（见上面计时器说明），只有进程启动失败才会。
      */
     child.on("error", (error: Error) => {
@@ -393,7 +431,7 @@ function buildResult(parsed: ParsedBashInput, riskLevel: BashRiskLevel, executio
   /**
    * isError 规则：
    * - 命令正常退出（任何 exit code，包括非零）都不是错误，模型据此继续 verify loop。
-   * - 只有 spawn 失败或超时这类“命令没有正常完成”的情况才标记 isError。
+   * - 只有 spawn 失败或超时这类"命令没有正常完成"的情况才标记 isError。
    */
   const isError = execution.timedOut || execution.spawnError !== undefined;
 
@@ -451,11 +489,16 @@ function formatStream(stream: CapturedStream, label: string): string {
 }
 
 /** prepare 阶段的 metadata，命令尚未执行。 */
-function createPreparedMetadata(parsed: ParsedBashInput, riskLevel: BashRiskLevel): Record<string, unknown> {
+function createPreparedMetadata(
+  parsed: ParsedBashInput,
+  riskLevel: BashRiskLevel,
+  gitDestructive: boolean,
+): Record<string, unknown> {
   return {
     command: parsed.command,
     timeoutMs: parsed.timeoutMs,
     riskLevel,
+    gitDestructive,
     approvalStatus: "not_requested" satisfies ApprovalStatus,
   };
 }

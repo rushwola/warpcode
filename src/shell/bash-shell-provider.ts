@@ -21,6 +21,11 @@ const BASH_ENV_ALLOWLIST: readonly string[] = [
   "TERM",
   "TMPDIR",
   "TZ",
+  // v0.10 Git Workflow：gh CLI 认证所需
+  // GH_TOKEN 是 gh CLI 官方优先识别的 token；GITHUB_TOKEN 在 GitHub Actions 等 CI 环境
+  // 下自动注入，多个 GitHub 相关工具（gh、hub、各种脚本）都认它。两个都放行以兼容常见配置。
+  "GH_TOKEN",
+  "GITHUB_TOKEN",
 ];
 
 /**

@@ -135,7 +135,8 @@ describe("PermissionGate", () => {
   it("denies network bash commands in dontAsk mode", () => {
     const gate = new PermissionGate(withMode("dontAsk"));
 
-    expect(gate.checkPreparedAction({ toolName: "bash", message: "x", command: "git push origin main" })).toMatchObject({
+    // 使用功能分支而非保护分支——保护分支 (main/master) 在 v0.10 升级为 dangerous，会更早被拒
+    expect(gate.checkPreparedAction({ toolName: "bash", message: "x", command: "git push origin feature/foo" })).toMatchObject({
       behavior: "deny",
       decisionReason: "prepared_action_denied_network",
     });
@@ -173,6 +174,155 @@ describe("PermissionGate", () => {
 
     expect(gate.checkToolCall({ toolName: "bash", toolInput: { command: "rm -rf /" }, isReadOnly: false })).toMatchObject({
       behavior: "deny",
+    });
+  });
+});
+
+// ─── v0.10 Git Workflow 新增测试 ──────────────────────────────────────
+
+describe("v0.10: read-only bash auto-allow", () => {
+  it("auto-allows read-only bash commands at tool-call time in default mode", () => {
+    const gate = new PermissionGate(DEFAULT_PERMISSION_POLICY);
+
+    expect(gate.checkToolCall({ toolName: "bash", toolInput: { command: "git status" }, isReadOnly: false })).toMatchObject({
+      behavior: "allow",
+      decisionReason: "tool_call_allowed_read_only_bash",
+    });
+    expect(gate.checkToolCall({ toolName: "bash", toolInput: { command: "git diff" }, isReadOnly: false })).toMatchObject({
+      behavior: "allow",
+      decisionReason: "tool_call_allowed_read_only_bash",
+    });
+    expect(gate.checkToolCall({ toolName: "bash", toolInput: { command: "ls -la" }, isReadOnly: false })).toMatchObject({
+      behavior: "allow",
+    });
+    expect(gate.checkToolCall({ toolName: "bash", toolInput: { command: "pwd" }, isReadOnly: false })).toMatchObject({
+      behavior: "allow",
+    });
+  });
+
+  it("auto-allows read-only bash in all modes including dontAsk", () => {
+    for (const mode of ["default", "dontAsk", "acceptEdits", "bypassPermissions"] as const) {
+      const gate = new PermissionGate(withMode(mode));
+      expect(gate.checkToolCall({ toolName: "bash", toolInput: { command: "git status" }, isReadOnly: false })).toMatchObject({
+        behavior: "allow",
+      });
+    }
+  });
+
+  it("still denies dangerous commands even though they match no read-only pattern", () => {
+    const gate = new PermissionGate(DEFAULT_PERMISSION_POLICY);
+    // dangerous 短路先于 read_only 检查执行
+    expect(gate.checkToolCall({ toolName: "bash", toolInput: { command: "git push --force" }, isReadOnly: false })).toMatchObject({
+      behavior: "deny",
+    });
+  });
+
+  it("auto-allows gh read-only commands (gh pr list, gh auth status, etc.)", () => {
+    const gate = new PermissionGate(DEFAULT_PERMISSION_POLICY);
+    expect(gate.checkToolCall({ toolName: "bash", toolInput: { command: "gh pr list" }, isReadOnly: false })).toMatchObject({
+      behavior: "allow",
+    });
+    expect(gate.checkToolCall({ toolName: "bash", toolInput: { command: "gh auth status" }, isReadOnly: false })).toMatchObject({
+      behavior: "allow",
+    });
+    expect(gate.checkToolCall({ toolName: "bash", toolInput: { command: "gh --version" }, isReadOnly: false })).toMatchObject({
+      behavior: "allow",
+    });
+  });
+
+  it("auto-allows read-only bash at BOTH checkToolCall and checkPreparedAction (two-phase consistency)", () => {
+    // Bug fix: checkToolCall 已经 allow 但 ToolExecutor 会再调 checkPreparedAction，
+    // 两阶段都必须 allow，否则只读命令在 prepare 之后又会弹确认。
+    const gate = new PermissionGate(DEFAULT_PERMISSION_POLICY);
+
+    for (const cmd of ["git status", "git diff", "ls -la", "pwd", "gh pr list"]) {
+      expect(gate.checkToolCall({ toolName: "bash", toolInput: { command: cmd }, isReadOnly: false })).toMatchObject({
+        behavior: "allow",
+      });
+      expect(gate.checkPreparedAction({ toolName: "bash", message: `Approve command? ${cmd}`, command: cmd })).toMatchObject({
+        behavior: "allow",
+      });
+    }
+  });
+});
+
+describe("v0.10: git destructive force-confirm", () => {
+  it("forces confirmation for git reset --hard in default mode", () => {
+    const gate = new PermissionGate(DEFAULT_PERMISSION_POLICY);
+    expect(gate.checkPreparedAction({ toolName: "bash", message: "x", command: "git reset --hard HEAD~1" })).toMatchObject({
+      behavior: "confirm",
+      decisionReason: "prepared_action_requires_confirmation_git_destructive",
+    });
+  });
+
+  it("forces confirmation for git clean -fd and checkout --", () => {
+    const gate = new PermissionGate(DEFAULT_PERMISSION_POLICY);
+    expect(gate.checkPreparedAction({ toolName: "bash", message: "x", command: "git clean -fd" })).toMatchObject({
+      behavior: "confirm",
+    });
+    expect(gate.checkPreparedAction({ toolName: "bash", message: "x", command: "git checkout -- ." })).toMatchObject({
+      behavior: "confirm",
+    });
+    expect(gate.checkPreparedAction({ toolName: "bash", message: "x", command: "git restore src/foo.ts" })).toMatchObject({
+      behavior: "confirm",
+    });
+  });
+
+  it("does NOT let bypassPermissions auto-allow git destructive commands (hard boundary)", () => {
+    const gate = new PermissionGate(withMode("bypassPermissions"));
+    expect(gate.checkPreparedAction({ toolName: "bash", message: "x", command: "git reset --hard" })).toMatchObject({
+      behavior: "confirm",
+    });
+    expect(gate.checkPreparedAction({ toolName: "bash", message: "x", command: "git branch -D feature" })).toMatchObject({
+      behavior: "confirm",
+    });
+  });
+
+  it("denies git destructive commands in dontAsk mode", () => {
+    const gate = new PermissionGate(withMode("dontAsk"));
+    expect(gate.checkPreparedAction({ toolName: "bash", message: "x", command: "git reset --hard" })).toMatchObject({
+      behavior: "deny",
+      decisionReason: "prepared_action_denied_git_destructive",
+    });
+  });
+});
+
+describe("v0.10: git dangerous hard deny across all modes", () => {
+  it("denies git push --force at both checkToolCall and checkPreparedAction", () => {
+    for (const mode of ["default", "dontAsk", "acceptEdits", "bypassPermissions"] as const) {
+      const gate = new PermissionGate(withMode(mode));
+      expect(gate.checkToolCall({ toolName: "bash", toolInput: { command: "git push --force origin main" }, isReadOnly: false })).toMatchObject({
+        behavior: "deny",
+      });
+      expect(gate.checkPreparedAction({ toolName: "bash", message: "x", command: "git push --force origin main" })).toMatchObject({
+        behavior: "deny",
+      });
+    }
+  });
+
+  it("denies git config --global in bypassPermissions mode", () => {
+    const gate = new PermissionGate(withMode("bypassPermissions"));
+    expect(gate.checkToolCall({ toolName: "bash", toolInput: { command: "git config --global user.name x" }, isReadOnly: false })).toMatchObject({
+      behavior: "deny",
+    });
+  });
+
+  it("denies gh pr merge in all modes", () => {
+    for (const mode of ["default", "dontAsk", "acceptEdits", "bypassPermissions"] as const) {
+      const gate = new PermissionGate(withMode(mode));
+      expect(gate.checkToolCall({ toolName: "bash", toolInput: { command: "gh pr merge 123" }, isReadOnly: false })).toMatchObject({
+        behavior: "deny",
+      });
+    }
+  });
+});
+
+describe("v0.10: gh network write commands force-confirm", () => {
+  it("gh pr create requires confirmation even in bypassPermissions", () => {
+    const gate = new PermissionGate(withMode("bypassPermissions"));
+    expect(gate.checkPreparedAction({ toolName: "bash", message: "x", command: "gh pr create --title x --body y" })).toMatchObject({
+      behavior: "confirm",
+      decisionReason: "prepared_action_requires_confirmation_network",
     });
   });
 });

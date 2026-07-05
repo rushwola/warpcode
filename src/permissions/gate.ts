@@ -1,4 +1,4 @@
-import { classifyBashCommand, type BashRiskLevel } from "../tools/bash-risk.js";
+import { classifyBashCommand, isGitDestructiveCommand, type BashRiskLevel } from "../tools/bash-risk.js";
 import type {
   PermissionBehavior,
   PermissionCheckInput,
@@ -55,13 +55,25 @@ export class PermissionGate {
     /**
      * bash 命令先做风险分类的早期短路。
      *
-     * dangerous 命令（rm -rf /、sudo、dd 等）在进入 prepare/commit 之前就直接拒绝，
-     * 连 preview 都不生成。这是硬安全边界：放在 rule / mode 之前，任何 PermissionMode
-     * （包括 bypassPermissions）都无法把它降级为 allow。
+     * dangerous 命令（rm -rf /、sudo、dd、git push --force 等）在进入 prepare/commit
+     * 之前就直接拒绝，连 preview 都不生成。这是硬安全边界：放在 rule / mode 之前，
+     * 任何 PermissionMode（包括 bypassPermissions）都无法把它降级为 allow。
      */
     const dangerous = checkDangerousBash(input.toolName, readCommand(input.toolInput));
     if (dangerous) {
       return dangerous;
+    }
+
+    /**
+     * v0.10：只读 bash 命令自动放行。
+     *
+     * git status / git diff / ls / pwd / gh pr list 这类纯查询命令不产生任何副作用，
+     * 默认 confirm 会严重打断模型的探索流程（每次看状态都要用户点一次）。
+     * 这里在 rule / mode 之前直接 allow，和 isReadOnly 工具的默认行为对齐。
+     */
+    const readOnlyBash = checkReadOnlyBash(input.toolName, readCommand(input.toolInput));
+    if (readOnlyBash) {
+      return readOnlyBash;
     }
 
     /**
@@ -152,6 +164,29 @@ function checkDangerousBash(toolName: string, command: string | undefined): Perm
 }
 
 /**
+ * tool_call 阶段的 read_only bash 自动放行。
+ *
+ * v0.10 新增：只读 bash 命令（git status / git diff / ls / pwd / gh pr list 等）
+ * 不产生任何副作用，默认 confirm 会打断模型探索流程，这里直接 allow。
+ * 放在 dangerous 检查之后、rule 匹配之前，避免被用户配置的 bash=confirm 规则覆盖——
+ * 只读命令零摩擦是 v0.10 的核心体验目标，显式配置规则不应该降级这个体验。
+ */
+function checkReadOnlyBash(toolName: string, command: string | undefined): PermissionDecision | undefined {
+  if (toolName !== "bash" || command === undefined) {
+    return undefined;
+  }
+
+  if (classifyBashCommand(command) === "read_only") {
+    return {
+      behavior: "allow",
+      decisionReason: "tool_call_allowed_read_only_bash",
+    };
+  }
+
+  return undefined;
+}
+
+/**
  * prepared_action 阶段的 bash 风险处置。
  *
  * 在 checkPreparedAction 里、走正常 rule + mode 流程**之前**调用，对 bash 命令按风险等级
@@ -203,6 +238,46 @@ function checkBashRisk(
       behavior: "confirm",
       message: "This command accesses the network or external state.",
       decisionReason: "prepared_action_requires_confirmation_network",
+    };
+  }
+
+  /**
+   * v0.10：git 破坏性命令强制确认。
+   *
+   * reset --hard / clean -fd / checkout -- / restore / branch -D 这类命令会丢失
+   * 未提交的本地改动，但不影响远端，硬拒绝过于激进（用户偶尔确实需要撤销误改）。
+   * 这里走 force-confirm：dontAsk 下 deny，其余模式强制确认，bypassPermissions 不放行。
+   *
+   * 注意：这些命令在 bash-risk 分类里仍属于 workspace_write，isGitDestructiveCommand
+   * 是叠加的额外检查，不改变 BashRiskLevel 5 级分类。
+   */
+  if (isGitDestructiveCommand(command)) {
+    if (mode === "dontAsk") {
+      return {
+        behavior: "deny",
+        message: "Destructive git command requires confirmation and cannot run in dontAsk mode.",
+        decisionReason: "prepared_action_denied_git_destructive",
+      };
+    }
+
+    return {
+      behavior: "confirm",
+      message: "This is a destructive git operation that may discard uncommitted changes.",
+      decisionReason: "prepared_action_requires_confirmation_git_destructive",
+    };
+  }
+
+  /**
+   * v0.10：read_only bash 在 prepared 阶段也直接 allow，和 checkToolCall 对齐。
+   *
+   * 虽然 checkToolCall 已经返回 allow，但 ToolExecutor 对有 prepare 的工具（bash 是）
+   * 会再次调 checkPreparedAction；如果这里不重复短路，只读命令会走到后面的
+   * rule+mode 流程，因为 bash 的 isReadOnly=false → baseBehavior=confirm → 又弹确认。
+   */
+  if (risk === "read_only") {
+    return {
+      behavior: "allow",
+      decisionReason: "prepared_action_allowed_read_only_bash",
     };
   }
 

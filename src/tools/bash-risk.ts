@@ -30,7 +30,7 @@ export type BashRiskLevel =
   /** 明显危险的命令，例如删除大量文件、提权或破坏性磁盘操作。 */
   | "dangerous";
 
-/** 破坏性、不可逆的命令模式：删大量文件、提权、磁盘级操作等。 */
+/** 破坏性、不可逆的命令模式：删大量文件、提权、磁盘级操作、git/gh 高危操作等。 */
 const DANGEROUS_PATTERNS: RegExp[] = [
   /\brm\b[^|;&]*\s-[a-z]*[rf]/i, // rm -rf / rm -fr / rm -r 等递归或强制删除
   /\bsudo\b/i, // 提权
@@ -42,16 +42,60 @@ const DANGEROUS_PATTERNS: RegExp[] = [
   /\b(shutdown|reboot|halt|poweroff)\b/i, // 关机/重启
   /\b:\(\)\s*\{.*\}\s*;/, // fork bomb 雏形 :(){ :|:& };:
   />\s*\/dev\/(sd|hd|nvme|disk)/i, // 直接写裸设备
+
+  // ─── git/gh 高危操作 ─────────────────────────────────────────────
+  // force push（不挡 --force-with-lease：后者是更安全的替代，归 network force-confirm）
+  // --force\b 后加 (?!-with-lease) 负向前瞻，避免把 --force-with-lease 误判为 --force；
+  // -f\b 不需要负向前瞻：因为 -force-with-lease 中 f 后面紧跟 o（word char），\b 不匹配。
+  /\bgit\s+push\b[^|;&]*\s--force\b(?!-with-lease)/i,
+  /\bgit\s+push\b[^|;&]*\s-f\b/i,
+  // 修改全局 git 配置
+  /\bgit\s+config\b[^|;&]*\s--global\b/i,
+  // 显式推送到保护分支（main/master/release/develop）。
+  // 匹配保护分支作为 push 目标——包括 refspec 形式（src:dst，dst 是保护分支）。
+  // 允许 push 和目标之间夹若干 flag（--force-with-lease、-u、--tags 等）。
+  // 不匹配：git push（无参数，走 tracking 分支无法静态判定）、git push origin feature/foo。
+  /\bgit\s+push(?:\s+--?[a-zA-Z-]+)*(?:\s+(?:origin|upstream))?\s+[^\s|;&]*:(main|master|release|develop)\b/i, // refspec dst 为保护分支
+  /\bgit\s+push(?:\s+--?[a-zA-Z-]+)*(?:\s+(?:origin|upstream))?\s+(main|master|release|develop)\b/i, // 直接给保护分支名
+  // 合并 PR（不可撤回）
+  /\bgh\s+pr\s+merge\b/i,
+];
+
+/**
+ * git 破坏性命令模式。
+ *
+ * 这些命令会丢失未提交的工作区/暂存区改动，但不像 force push 那样影响远端，
+ * 所以不提升到 dangerous（硬拒绝），而是在 PermissionGate 层强制确认
+ * （类似 network_or_external 的 force-confirm 逻辑）。
+ *
+ * 注意：它们仍然会被 WORKSPACE_WRITE_PATTERNS 命中（分类为 workspace_write），
+ * 因为 bash-risk 的 5 级分类保持不变。isGitDestructiveCommand() 是 PermissionGate
+ * 额外检查的叠加层，不改 BashRiskLevel 枚举。
+ */
+const GIT_DESTRUCTIVE_PATTERNS: RegExp[] = [
+  /\bgit\s+reset\b[^|;&]*\s--hard\b/i, // 重置到某提交，丢弃工作区和暂存区
+  /\bgit\s+clean\b[^|;&]*\s-[^|;&]*f/i, // git clean -f / -fd / -df，删除未跟踪文件
+  // git checkout -- <path> / git checkout -- . 丢弃改动
+  // 注意：[^|;&\s-] 确保 `--` 是独立 token，不会把 checkout -b 这类 flag 误判
+  /\bgit\s+checkout\s+--(\s|$)/i,
+  /\bgit\s+restore\b/i, // git restore / git restore --staged，恢复文件
+  // 强制删除分支：-D（大写 D，区别于安全的 -d；不用 /i 以区分大小写）
+  // 匹配 `git branch -D <name>`，不匹配 `git branch -d <name>`（安全删除已合并分支）
+  /\bgit\s+branch\s+[^|;&-]*-D\b/,
 ];
 
 /** 访问网络、安装依赖、推送远端或影响外部状态的命令模式。 */
 const NETWORK_PATTERNS: RegExp[] = [
   /\b(curl|wget|nc|netcat|telnet|ssh|scp|rsync|ftp|sftp)\b/i, // 网络客户端
-  /\bgit\s+(push|pull|fetch|clone|remote)\b/i, // git 远端操作
+  /\bgit\s+(push|pull|fetch|clone|remote|ls-remote|submodule\s+update)\b/i, // git 远端操作
   /\b(npm|pnpm|yarn|bun|npx)\s+(install|i|add|ci|publish|create|dlx)\b/i, // 包管理联网
   /\b(pip|pip3|poetry|uv)\s+(install|download|publish)\b/i,
   /\b(brew|apt|apt-get|yum|dnf|pacman)\s+(install|update|upgrade|add)\b/i,
   /\b(docker|kubectl)\s+(pull|push|run|build|apply)\b/i,
+  // gh 写操作（创建/关闭/编辑 PR、issue、release 等，都需要网络且有外部副作用）
+  /\bgh\s+(pr\s+(create|close|edit|merge|reopen|ready|review|lock|unlock)|issue\s+(create|close|edit|reopen|lock|unlock)|release\s+(create|edit|delete|publish)|repo\s+(create|fork|edit|delete|archive)|gist\s+(create|edit|delete)|api\s+|label\s+(create|edit|delete)|run\s+(cancel|rerun|watch)|workflow\s+run)\b/i,
+  // gh 认证状态以外的 auth 子命令会改外部状态（login/logout/refresh）
+  /\bgh\s+auth\s+(login|logout|refresh|setup-git|token)\b/i,
 ];
 
 /** 会修改 workspace 内文件的写类命令模式。 */
@@ -61,7 +105,14 @@ const WORKSPACE_WRITE_PATTERNS: RegExp[] = [
   /\b(mv|cp|mkdir|touch|ln)\b/i, // 移动/复制/新建
   /\brm\b/i, // 普通删除（非递归/强制，已不在 dangerous 命中）
   /\b(tee|truncate)\b/i,
-  /\bgit\s+(commit|add|checkout|reset|merge|rebase|stash|apply|restore)\b/i, // 改本地仓库状态
+  // 改本地仓库状态的 git 子命令
+  // 注意：stash / checkout / reset 有只读形式（stash list、checkout -b 不算只读但 checkout 一个分支
+  // 是切换状态……这里保持粗粒度，isGitDestructiveCommand 在 PermissionGate 层处理破坏性细分）
+  /\bgit\s+(commit|add|checkout|reset|merge|rebase|restore)\b/i,
+  // stash 写操作（push/pop/apply/drop/clear），裸 git stash = git stash push 也算写
+  // stash list / stash show 除外（由 READ_ONLY_PATTERNS 命中，但因 workspace_write 优先级更高，
+  // 需要这里明确排除——用负向前瞻保证 list/show 不被 workspace_write 匹配）
+  /\bgit\s+stash\b(?!\s+(list|show))/i,
   /(^|[^0-9&])>>?\s*(?![&\s])/, // 重定向写文件（> 或 >>，后跟文件名）；排除 2>&1 / >& 这类流间重定向
 ];
 
@@ -77,9 +128,13 @@ const TEST_OR_BUILD_PATTERNS: RegExp[] = [
 /** 只读、查看信息、不改状态的命令模式。 */
 const READ_ONLY_PATTERNS: RegExp[] = [
   /^\s*(ls|pwd|cat|head|tail|less|more|wc|file|stat|tree|du|df)\b/i,
-  /^\s*git\s+(status|log|diff|show|branch|remote\s+-v|rev-parse)\b/i,
+  // git 只读命令：查看状态/历史/差异/分支/标签/blame/stash 列表/reflog 等
+  /^\s*git\s+(status|log|diff|show|branch(\s+-a)?|remote\s+-v|rev-parse|tag(\s+-l|\s+--list)?|describe|shortlog|blame|stash\s+(list|show)|reflog|mergetool|help|grep)\b/i,
   /^\s*(echo|printf|date|whoami|hostname|uname|env|which|type|id)\b/i,
   /^\s*(grep|rg|find|fd|ag)\b/i,
+  // gh 只读命令：查看 PR/issue/release/repo/auth 状态等，不会改 GitHub 上的状态
+  // 注意：gh --version / gh --help 由上面这条 pattern 的 (--version|--help) 分支覆盖
+  /^\s*gh\s+(pr\s+(list|view|status|checks|check|diff)|issue\s+(list|view|status)|release\s+(list|view|download)|repo\s+(view|clone|list)|gist\s+(list|view)|auth\s+status|--version|--help|help)\b/i,
 ];
 
 /**
@@ -183,4 +238,17 @@ function pickHigher(current: BashRiskLevel | undefined, candidate: BashRiskLevel
     return candidate;
   }
   return RISK_ORDER[candidate] > RISK_ORDER[current] ? candidate : current;
+}
+
+/**
+ * 判断一条命令是否包含 git 破坏性操作（reset --hard / clean -f / checkout -- / restore / branch -D）。
+ *
+ * 这是 classifyBashCommand() 之外的额外检查——这些命令在 bash-risk 里仍分类为 workspace_write，
+ * 但 PermissionGate 会对它们做 force-confirm（bypassPermissions 也不放行）。
+ * 与 dangerous 的区别：这些命令只丢失本地未提交改动，不影响远端，硬拒绝过于激进——
+ * 用户偶尔确实需要 "git checkout -- ." 撤销误改，强制确认比直接拒绝更合适。
+ */
+export function isGitDestructiveCommand(command: string): boolean {
+  const segments = splitSubcommands(command);
+  return segments.some((segment) => matchesAny(segment, GIT_DESTRUCTIVE_PATTERNS));
 }

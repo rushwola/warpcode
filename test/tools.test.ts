@@ -335,7 +335,9 @@ describe("acceptEdits permission mode", () => {
     const gate = new PermissionGate(policy);
 
     // bash 工具在 acceptEdits 模式下仍然需要确认，acceptEdits 只影响文件编辑工具。
-    expect(gate.checkToolCall({ toolName: "bash", toolInput: { command: "echo hi" }, isReadOnly: false })).toMatchObject({
+    // 注意：v0.10 起 echo 等只读 bash 命令会自动放行，所以这里用 workspace_write 命令（mkdir）验证
+    // scope boundary——acceptEdits 不应自动放行非 edit 的副作用操作。
+    expect(gate.checkToolCall({ toolName: "bash", toolInput: { command: "mkdir newdir" }, isReadOnly: false })).toMatchObject({
       behavior: "confirm",
     });
   });

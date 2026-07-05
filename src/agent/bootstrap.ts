@@ -10,11 +10,12 @@ import { globTool } from "../tools/glob.js";
 import { grepTool } from "../tools/grep.js";
 import { editFileTool } from "../tools/edit-file.js";
 import { writeFileTool } from "../tools/write-file.js";
-import { bashTool } from "../tools/bash.js";
+import { createBashTool } from "../tools/bash.js";
 import { webFetchTool } from "../tools/web-fetch.js";
 import { createWebSearchTool } from "../tools/web-search.js";
 import { createSearchProvider } from "../web/search-provider-factory.js";
 import { updateTodoTool } from "../todo/tool.js";
+import type { GhCliCapabilities } from "../tools/gh-detect.js";
 
 /**
  * 应用启动依赖。
@@ -99,6 +100,17 @@ export type AppDependencies = {
     /** 读取追踪器，用于 edit_file 等写入工具做脏读检查 */
     readTracker: ReadTracker;
   };
+
+  /**
+   * v0.10 Git Workflow：运行时检测到的宿主环境能力。
+   *
+   * 例如 gh CLI 是否可用、是否已认证——bash 工具的 description 会根据这些能力
+   * 动态拼接（有 gh 且已认证才教 gh pr create 流程）。其他工具/模块也可以通过
+   * 这个字段感知环境能力。
+   */
+  capabilities: {
+    ghCli: GhCliCapabilities;
+  };
 };
 
 /**
@@ -120,8 +132,8 @@ export type AppDependencies = {
  * 4. 生命周期清晰：所有依赖随应用启动创建，随应用退出销毁
  *
  * 初始化顺序遵循"从底层到上层"：
- *   env → workspace → permission → tools → toolExecutor
- *   （上层依赖下层的实例，下层不感知上层）
+ *   env → workspace → permission → capability detection → tools → toolExecutor
+ *   （上层依赖下层的实例，下层不感知上层；capability detection 决定工具如何构造）
  */
 export async function createAppDependencies(
   cwd: string = process.cwd(),
@@ -158,7 +170,15 @@ export async function createAppDependencies(
   // 防止模型基于过期的文件内容提出修改。每个会话一个实例。
   const readTracker = new ReadTracker();
 
-  // ─── 第四步：注册工具 ────────────────────────────────────────────────
+  // ─── 第四步：运行时能力检测 ────────────────────────────────────────
+  // v0.10 Git Workflow：检测宿主环境是否安装了 gh CLI、是否已认证。
+  // 检测结果决定 bash 工具 description 里是否包含 gh pr create 指引。
+  // gh 缺失不是错误——只是 PR 创建能力降级为"提示装 gh / 手动网页创建"。
+  // 用动态 import 保持 bootstrap 对具体工具模块的单向依赖。
+  const { detectGhCli } = await import("../tools/gh-detect.js");
+  const ghCaps = await detectGhCli(workspace);
+
+  // ─── 第五步：注册工具 ────────────────────────────────────────────────
   // 工具注册表是"能力中心"：有哪些工具、每个工具的 schema 是什么、
   // 实际执行逻辑在哪里，全部在这里集中注册。
   const tools = new ToolRegistry();
@@ -173,17 +193,18 @@ export async function createAppDependencies(
   tools.register(editFileTool);
   tools.register(writeFileTool);
 
-  // 命令执行工具：风险最高，有独立的 bash-risk 分类器做二级拦截
-  tools.register(bashTool);
+  // 命令执行工具：风险最高，有独立的 bash-risk 分类器做二级拦截。
+  // v0.10 改为工厂函数，根据 gh 能力检测结果动态构建 description。
+  tools.register(createBashTool({ ghCli: ghCaps.available, ghAuthenticated: ghCaps.authenticated }));
 
-  // ─── 第五步：Todo 任务状态追踪工具 ──────────────────────────────────
+  // ─── 第六步：Todo 任务状态追踪工具 ──────────────────────────────────
   // v0.9 新增：update_todo 是 harness 内部状态工具（只修改内存），不涉及文件/网络。
   // 可通过 LOOPFORGE_DISABLE_TODO=1 环境变量禁用。
   if (process.env.LOOPFORGE_DISABLE_TODO !== "1") {
     tools.register(updateTodoTool);
   }
 
-  // ─── 第六步：网络工具按需注册 ─────────────────────────────────────────
+  // ─── 第七步：网络工具按需注册 ─────────────────────────────────────────
   // 设计决策：默认不启用网络能力，用户必须显式配置 LOOPFORGE_WEB_SEARCH_PROVIDER。
   // 这是安全默认：开箱即用的 Agent 不应该自动联网。
   if (env.webSearch) {
@@ -197,7 +218,7 @@ export async function createAppDependencies(
     tools.register(webFetchTool);
   }
 
-  // ─── 第七步：组装工具执行器 ──────────────────────────────────────────
+  // ─── 第八步：组装工具执行器 ──────────────────────────────────────────
   // ToolExecutor 是工具系统的"运行时"：它拿到 tool call → 查注册表 →
   // 过权限门 → 执行 prepare → 可能要用户确认 → 执行 commit → 返回结果。
   //
@@ -206,7 +227,7 @@ export async function createAppDependencies(
   const { ToolExecutor } = await import("../tools/executor.js");
   const toolExecutor = new ToolExecutor(tools, permissionGate);
 
-  // ─── 第八步：返回完整的依赖图谱 ──────────────────────────────────────
+  // ─── 第九步：返回完整的依赖图谱 ──────────────────────────────────────
   // 所有基础设施组装完成，作为一个整体返回给上层使用。
   return {
     env,
@@ -217,6 +238,9 @@ export async function createAppDependencies(
     toolBusinessContext: {
       workspace,
       readTracker,
+    },
+    capabilities: {
+      ghCli: ghCaps,
     },
   };
 }
