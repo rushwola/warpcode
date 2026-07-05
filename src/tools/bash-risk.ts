@@ -87,7 +87,13 @@ const GIT_DESTRUCTIVE_PATTERNS: RegExp[] = [
 /** 访问网络、安装依赖、推送远端或影响外部状态的命令模式。 */
 const NETWORK_PATTERNS: RegExp[] = [
   /\b(curl|wget|nc|netcat|telnet|ssh|scp|rsync|ftp|sftp)\b/i, // 网络客户端
-  /\bgit\s+(push|pull|fetch|clone|remote|ls-remote|submodule\s+update)\b/i, // git 远端操作
+  // git 远端操作：push/pull/fetch/clone/ls-remote/submodule update 都会访问网络。
+  // 注意：`git remote` 本身（remote -v 列表、remote add/remove 改配置）不直接联网；
+  // 只有 `git remote update`（= git fetch --all 的别名）会访问网络，单独列出。
+  // 用 (\s|$) 而不是 \b 做边界，避免 push 匹配到 push-cert 之类不相关子命令。
+  /\bgit\s+(push|pull|fetch|clone|ls-remote)(\s|$)/i,
+  /\bgit\s+submodule\s+update(\s|$)/i,
+  /\bgit\s+remote\s+update(\s|$)/i,
   /\b(npm|pnpm|yarn|bun|npx)\s+(install|i|add|ci|publish|create|dlx)\b/i, // 包管理联网
   /\b(pip|pip3|poetry|uv)\s+(install|download|publish)\b/i,
   /\b(brew|apt|apt-get|yum|dnf|pacman)\s+(install|update|upgrade|add)\b/i,
@@ -106,9 +112,12 @@ const WORKSPACE_WRITE_PATTERNS: RegExp[] = [
   /\brm\b/i, // 普通删除（非递归/强制，已不在 dangerous 命中）
   /\b(tee|truncate)\b/i,
   // 改本地仓库状态的 git 子命令
-  // 注意：stash / checkout / reset 有只读形式（stash list、checkout -b 不算只读但 checkout 一个分支
-  // 是切换状态……这里保持粗粒度，isGitDestructiveCommand 在 PermissionGate 层处理破坏性细分）
-  /\bgit\s+(commit|add|checkout|reset|merge|rebase|restore)\b/i,
+  // 注意：
+  // - 用 (\s|$) 而不是 \b 做边界，避免 merge-base / ls-files 这类 "子命令-子子命令" 被误匹配
+  //   （\b 在 - 处会匹配，但 - 是 plumbing 命令的命名分隔符，不是写操作）
+  // - stash / checkout / reset 有只读形式，stash 已用负向前瞻排除 list/show；checkout/reset
+  //   保持粗粒度，isGitDestructiveCommand 在 PermissionGate 层处理破坏性细分
+  /\bgit\s+(commit|add|checkout|reset|merge|rebase|restore)(\s|$)/i,
   // stash 写操作（push/pop/apply/drop/clear），裸 git stash = git stash push 也算写
   // stash list / stash show 除外（由 READ_ONLY_PATTERNS 命中，但因 workspace_write 优先级更高，
   // 需要这里明确排除——用负向前瞻保证 list/show 不被 workspace_write 匹配）
@@ -129,7 +138,16 @@ const TEST_OR_BUILD_PATTERNS: RegExp[] = [
 const READ_ONLY_PATTERNS: RegExp[] = [
   /^\s*(ls|pwd|cat|head|tail|less|more|wc|file|stat|tree|du|df)\b/i,
   // git 只读命令：查看状态/历史/差异/分支/标签/blame/stash 列表/reflog 等
+  // 分两类：porcelain（用户友好）和 plumbing（底层查询），都是只读。
+  // 注意：这些 pattern 都用 ^\s* 锚定行首，只匹配子命令开头是这些词的情况。
   /^\s*git\s+(status|log|diff|show|branch(\s+-a)?|remote\s+-v|rev-parse|tag(\s+-l|\s+--list)?|describe|shortlog|blame|stash\s+(list|show)|reflog|mergetool|help|grep)\b/i,
+  // git plumbing / inspection 只读命令：这些底层命令只查询仓库数据、不修改工作区或对象库。
+  // 常用的如 ls-files（列跟踪文件）、ls-tree（列树对象）、cat-file（查看对象）、rev-list（列提交）、
+  // diff-tree（比较树）、for-each-ref（遍历引用）、symbolic-ref（读符号引用如 HEAD→refs/heads/...）、
+  // name-rev（查提交的符号名）、merge-base（查合并基点）、show-ref（列引用）、var（读 git 变量）等。
+  // 注意：不包含 hash-object（可以 -w 写对象）、unpack-file（创建临时文件）、update-ref（写引用）等
+  // 可能产生写入的 plumbing 命令。
+  /^\s*git\s+(ls-files|ls-tree|cat-file|for-each-ref|symbolic-ref|name-rev|merge-base|cherry|count-objects|verify-commit|verify-tag|fsck|rev-list|diff-tree|show-ref|var)\b/i,
   /^\s*(echo|printf|date|whoami|hostname|uname|env|which|type|id)\b/i,
   /^\s*(grep|rg|find|fd|ag)\b/i,
   // gh 只读命令：查看 PR/issue/release/repo/auth 状态等，不会改 GitHub 上的状态

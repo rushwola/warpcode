@@ -190,7 +190,7 @@ describe("v0.10: gh command classification", () => {
 });
 
 describe("v0.10: additional git read-only commands", () => {
-  it("recognizes more git read-only commands", () => {
+  it("recognizes more git read-only porcelain commands", () => {
     expect(classifyBashCommand("git tag -l")).toBe("read_only");
     expect(classifyBashCommand("git tag --list")).toBe("read_only");
     expect(classifyBashCommand("git describe --tags")).toBe("read_only");
@@ -200,5 +200,25 @@ describe("v0.10: additional git read-only commands", () => {
     expect(classifyBashCommand("git reflog")).toBe("read_only");
     expect(classifyBashCommand("git branch -a")).toBe("read_only");
     expect(classifyBashCommand("git ls-remote origin")).toBe("network_or_external"); // 有网络
+  });
+
+  it("recognizes git plumbing/inspection read-only commands", () => {
+    // 用户常用的底层查询命令，纯只读不应弹确认
+    expect(classifyBashCommand("git ls-files")).toBe("read_only");
+    expect(classifyBashCommand("git ls-tree -r HEAD --name-only")).toBe("read_only");
+    expect(classifyBashCommand("git ls-tree HEAD")).toBe("read_only");
+    expect(classifyBashCommand("git cat-file -p HEAD")).toBe("read_only");
+    expect(classifyBashCommand("git cat-file -t abc123")).toBe("read_only");
+    expect(classifyBashCommand("git rev-list --count HEAD")).toBe("read_only");
+    expect(classifyBashCommand("git diff-tree --no-commit-id -r HEAD")).toBe("read_only");
+    expect(classifyBashCommand("git for-each-ref refs/heads/")).toBe("read_only");
+    expect(classifyBashCommand("git symbolic-ref HEAD")).toBe("read_only");
+    expect(classifyBashCommand("git name-rev --name-only HEAD")).toBe("read_only");
+    expect(classifyBashCommand("git merge-base HEAD main")).toBe("read_only");
+    expect(classifyBashCommand("git show-ref --heads")).toBe("read_only");
+    expect(classifyBashCommand("git var GIT_AUTHOR_IDENT")).toBe("read_only");
+    expect(classifyBashCommand("git fsck")).toBe("read_only");
+    expect(classifyBashCommand("git count-objects -v")).toBe("read_only");
+    expect(classifyBashCommand("git cherry -v main")).toBe("read_only");
   });
 });
