@@ -5,7 +5,7 @@ import type {
   LlmToolResultContent,
 } from "../llm/provider.js";
 import type { PermissionPrompt, PermissionPromptResult } from "../permissions/types.js";
-import type { SessionState } from "../agent/session/state-types.js";
+import type { SessionState } from "../session/state-types.js";
 import type { Workspace } from "../workspace/types.js";
 import type { ReadTracker } from "./read-tracker.js";
 

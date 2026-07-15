@@ -14,14 +14,14 @@ import { createBashTool } from "../tools/bash.js";
 import { webFetchTool } from "../tools/web-fetch.js";
 import { createWebSearchTool } from "../tools/web-search.js";
 import { createSearchProvider } from "../web/search-provider-factory.js";
-import { updateTodoTool } from "../todo/tool.js";
+import { updateTodoTool } from "../working-memory/todo/tool.js";
 import type { GhCliCapabilities } from "../tools/gh-detect.js";
 
 /**
  * 应用启动依赖。
  *
  * 这是所有会话共用的基础设施，不绑定到特定 session。
- * 由 bootstrap 层负责创建，agent/session 层负责使用。
+ * 由 bootstrap 层（runtime 内部）负责创建，session 层和 runtime 层负责使用。
  */
 /**
  * Agent 运行所需的全部核心依赖集合。
@@ -34,14 +34,14 @@ import type { GhCliCapabilities } from "../tools/gh-detect.js";
  * 2. 依赖只创建一次，全局复用，减少重复初始化
  * 3. 类型层面完整描述 Agent 运行需要什么能力，一目了然
  *
- * 分层说明：
+ * 分层说明（v0.11.5 后）：
  * ┌─────────────────────────────────────────────────────────────────┐
  * │  cli 层（main.ts/repl.ts）                                       │
- * │  只做用户交互，不直接创建任何基础设施                             │
+ * │  只做用户交互，通过 runtime 层间接使用依赖                        │
  * └───────────────────────┬─────────────────────────────────────────┘
- *                         ↓ 调用
+ *                         ↓ 调用 createRuntime()
  * ┌─────────────────────────────────────────────────────────────────┐
- * │  agent/bootstrap.ts   │                                          │
+ * │  runtime/bootstrap.ts（本文件）                                  │
  * │  ┌───────────────────────────────────────────────────────────┐  │
  * │  │  本类型定义的就是这里组装的所有依赖                       │  │
  * │  │  env / provider / workspace / tools / toolExecutor        │  │
@@ -49,7 +49,7 @@ import type { GhCliCapabilities } from "../tools/gh-detect.js";
  * └───────────────────────┬─────────────────────────────────────────┘
  *                         ↓ 传递
  * ┌─────────────────────────────────────────────────────────────────┐
- * │  agent/session/manager.ts                                       │
+ * │  session/manager.ts                                             │
  * │  使用依赖执行业务用例：新建会话 / 恢复会话                      │
  * └─────────────────────────────────────────────────────────────────┘
  */
@@ -111,6 +111,32 @@ export type AppDependencies = {
   capabilities: {
     ghCli: GhCliCapabilities;
   };
+
+  /**
+   * v0.11：加载到的项目指令。
+   *
+   * bootstrap 阶段一次性加载完毕，整个会话复用，不支持中途热更新。
+   * null 表示没有加载到任何指令文件。
+   *
+   * 为什么放在 AppDependencies 而不是 RunningSession：指令文件是"启动时的项目环境"，
+   * 不是"会话内状态"，跨 resume 也应该是同一份（不会因为 resume 而重新读取磁盘）。
+   */
+  projectInstructions: import("../memory/instructions/types.js").LoadedProjectInstructions | null;
+
+  /**
+   * v0.11：预构建的静态 System Prompt。
+   *
+   * 由 buildStaticSystemPrompt() 在 bootstrap 阶段一次性构建，包含身份、
+   * 工具规则、todo 教育、project instructions 等所有静态段。
+   * 整段会话不变，可以安全作为 prompt caching 前缀，runAgent 每轮直接复用。
+   *
+   * 为什么在 bootstrap 构建而不是 REPL：
+   * - buildStaticSystemPrompt 的所有输入（tools、workspace.root、projectInstructions）
+   *   在 bootstrap 阶段已全部就绪，没有理由推迟到 CLI 层构建
+   * - bootstrap 是组合根，天然适合做"一次性静态资源组装"
+   * - 避免 CLI 层承担 prompt 组装职责，保持 CLI 只管交互展示
+   */
+  staticSystemMessage: import("../llm/provider.js").LlmMessage;
 };
 
 /**
@@ -227,7 +253,32 @@ export async function createAppDependencies(
   const { ToolExecutor } = await import("../tools/executor.js");
   const toolExecutor = new ToolExecutor(tools, permissionGate);
 
-  // ─── 第九步：返回完整的依赖图谱 ──────────────────────────────────────
+  // ─── 第九步：加载项目指令 ─────────────────────────────────────────
+  // v0.11 新增：在工具注册完成后、ToolExecutor 创建后，加载项目指令文件。
+  // 加载失败（IO 错误、权限问题）不阻塞启动，返回 null + console.warn。
+  // 指令文件是增强体验的，不是核心功能——读取失败应该 fallback 到"无指令"模式。
+  let projectInstructions: import("../memory/instructions/types.js").LoadedProjectInstructions | null = null;
+  try {
+    const { loadProjectInstructions } = await import("../memory/instructions/load.js");
+    projectInstructions = await loadProjectInstructions(workspace.root);
+  } catch (err) {
+    console.warn(
+      `[instructions] Failed to load project instructions: ${(err as Error).message}`,
+    );
+  }
+
+  // ─── 第十步：构建静态 System Prompt ────────────────────────────────
+  // v0.11：所有静态段输入（tools、workspace.root、projectInstructions）
+  // 在 bootstrap 阶段已全部就绪，在这里一次性构建，整段会话复用。
+  // CLI/agent 层直接消费 staticSystemMessage，不需要自己调 buildStaticSystemPrompt。
+  const { buildStaticSystemPrompt } = await import("../prompt/system-prompt.js");
+  const staticSystemMessage = buildStaticSystemPrompt({
+    tools,
+    workspaceRoot: workspace.root,
+    projectInstructions,
+  });
+
+  // ─── 第十一步：返回完整的依赖图谱 ────────────────────────────────────
   // 所有基础设施组装完成，作为一个整体返回给上层使用。
   return {
     env,
@@ -242,5 +293,7 @@ export async function createAppDependencies(
     capabilities: {
       ghCli: ghCaps,
     },
+    projectInstructions,
+    staticSystemMessage,
   };
 }

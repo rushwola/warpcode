@@ -7,7 +7,7 @@ import {
   compressToolResult,
   prepareForInference,
   getContextWindowSize,
-} from "../src/context/index.js";
+} from "../src/working-memory/context.js";
 import { generateMessageId } from "../src/llm/message-id.js";
 import type { LlmMessage } from "../src/llm/provider.js";
 
@@ -301,7 +301,6 @@ describe("prepareForInference", () => {
     ];
     const result = prepareForInference({
       messages,
-      model: "gpt-4o",
       contextWindowSize: 128_000,
     });
     expect(result.wasTrimmed).toBe(false);
@@ -334,7 +333,6 @@ describe("prepareForInference", () => {
 
     const result = prepareForInference({
       messages,
-      model: "gpt-4o",
       contextWindowSize: 128_000,
       keepRecentRounds: 2,
     });

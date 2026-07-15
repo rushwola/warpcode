@@ -1,4 +1,4 @@
-import { getAllSessions } from "../../agent/session/manager.js";
+import { getAllSessions } from "../../session/manager.js";
 
 /**
  * 列出所有会话。

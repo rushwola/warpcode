@@ -4,14 +4,14 @@ import {
   writeSessionMetadata,
   readSessionMetadata,
   type SessionMetadata,
-} from "../../persistence/session-metadata.js";
-import { openSessionLog, createSessionLog } from "../../persistence/session-log.js";
-import { readSessionEvents, rebuildMessages } from "../../persistence/session-reader.js";
-import { extractTodosFromMessages, isAllCompleted } from "../../todo/extract.js";
-import type { AppDependencies } from "../bootstrap.js";
+} from "../persistence/session-metadata.js";
+import { openSessionLog, createSessionLog } from "../persistence/session-log.js";
+import { readSessionEvents, rebuildMessages } from "../persistence/session-reader.js";
+import { extractTodosFromMessages, isAllCompleted } from "../working-memory/todo/extract.js";
+import type { AppDependencies } from "../runtime/bootstrap.js";
 import { RunningSession } from "./running-session.js";
 
-// 注意：agent/session 层不依赖 cli 层。
+// 注意：session 层不依赖 cli 层。
 // runRepl / promptContinueLastSession 等需要用户交互的逻辑，
 // 留在 cli 层或单独的 presentation 层。
 

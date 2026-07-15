@@ -1,4 +1,4 @@
-import type { SessionTodoItem, SessionTodoState } from "../agent/session/state-types.js";
+import type { SessionTodoItem, SessionTodoState } from "../../session/state-types.js";
 
 /**
  * Todo 项的状态。

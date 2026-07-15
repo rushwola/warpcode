@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { injectTodoState } from "../src/todo/inject.js";
-import { extractTodosFromMessages, isAllCompleted } from "../src/todo/extract.js";
-import { updateTodoTool } from "../src/todo/tool.js";
+import { injectTodoState } from "../src/working-memory/todo/inject.js";
+import { extractTodosFromMessages, isAllCompleted } from "../src/working-memory/todo/extract.js";
+import { updateTodoTool } from "../src/working-memory/todo/tool.js";
 import type { LlmMessage } from "../src/llm/provider.js";
-import type { TodoItem } from "../src/todo/types.js";
+import type { TodoItem } from "../src/working-memory/todo/types.js";
 
 // ─── helpers ──────────────────────────────────────────────────────────────
 

@@ -1,4 +1,4 @@
-import type { LlmMessage, LlmToolCallContent } from "../llm/provider.js";
+import type { LlmMessage, LlmToolCallContent } from "../../llm/provider.js";
 import type { TodoItem, TodoStatus } from "./types.js";
 
 const VALID_STATUSES: TodoStatus[] = ["pending", "in_progress", "completed"];

@@ -18,14 +18,6 @@ export interface PrepareForInferenceOptions {
   messages: LlmMessage[];
 
   /**
-   * 当前使用的模型名称。
-   *
-   * 目前只用于日志和调试展示，不参与阈值计算（contextWindowSize 已经在外面查好了）。
-   * 未来可能用于"针对不同模型使用不同压缩策略"。
-   */
-  model: string;
-
-  /**
    * 模型的 context window 大小（tokens）。
    *
    * 由调用方通过 provider.getContextWindowSize(model) 提前查好后传入。

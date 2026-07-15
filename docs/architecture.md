@@ -2,6 +2,7 @@
 
 ## 目录
 
+- [认知架构隐喻](#认知架构隐喻)
 - [整体架构](#整体架构)
 - [目录结构](#目录结构)
 - [分层设计](#分层设计)
@@ -11,36 +12,120 @@
 
 ---
 
+## 认知架构隐喻
+
+LoopForge 的模块组织以类人智能体隐喻为指导。这个隐喻不是装饰，而是决定目录结构、模块边界和职责划分的核心设计原则。
+
+```
+                    ┌─────────────────────────────────┐
+                    │        念头（Prompt Assembly）    │
+                    │  src/prompt/assembler.ts         │
+                    │  把所有信息组装成模型看到的输入    │
+                    └──────────┬──────────────────────┘
+                               │
+           ┌───────────────────┼───────────────────┐
+           │                   │                   │
+    ┌──────┴──────┐    ┌──────┴──────┐    ┌───────┴──────┐
+    │  长期记忆    │    │  工作记忆    │    │   身体/感知   │
+    │  src/memory/ │    │src/working- │    │  src/tools/  │
+    │             │    │  memory/    │    │  src/shell/  │
+    │ 跨会话稳定， │    │             │    │  src/web/    │
+    │ 启动时加载   │    │ 每轮变化，   │    │             │
+    │             │    │ 有限容量     │    │ 可做的动作、  │
+    │ • 项目指令   │    │             │    │ 可用的感官    │
+    │ • 经验记忆   │    │ • 对话历史   │    │              │
+    │ • 技能包     │    │ • Todo/Plan  │    │ 启动时注册，  │
+    │             │    │ • 上下文裁剪 │    │ 整段会话不变  │
+    └─────────────┘    └─────────────┘    └──────────────┘
+           │                   │                   │
+           └───────────────────┼───────────────────┘
+                               │
+                    ┌──────────┴──────────┐
+                    │    神经通路/安全边界  │
+                    │  src/llm/           │
+                    │  src/permissions/   │
+                    │  src/workspace/     │
+                    │  src/persistence/   │
+                    └─────────────────────┘
+```
+
+### 隐喻 → 工程映射
+
+| 隐喻 | 目录 | 特性 | 注入位置 | 缓存 |
+|------|------|------|---------|------|
+| **长期记忆** | `src/memory/` | 跨会话稳定，启动时加载 | 静态 system prompt，按 priority 排序 | ✅ |
+| ├ 配置记忆（项目约定）| `memory/instructions/` | v0.11: AGENTS.md 等 | priority=100 | ✅ |
+| ├ 经验记忆（AI 积累）| `memory/episodic/` | v0.12: 自主记忆 | priority=200 | ✅ |
+| └ 技能记忆 | `memory/skills/` | v0.13: 任务技能包 | priority=300 | ✅ |
+| **工作记忆** | `src/working-memory/` | 每轮变化，有限容量 | 动态注入（最新 user 前） | ❌ |
+| ├ 对话历史裁剪 | `working-memory/context.*` | v0.8 已有（原 `src/context/`）| messages 主体 | 部分 |
+| ├ Todo 状态 | `working-memory/todo/` | v0.9 已有（原 `src/todo/`）| 动态 system 消息 | ❌ |
+| └ Plan 状态 | `working-memory/plan.ts` | v0.15.1 预留 | 动态 system 消息 | ❌ |
+| **身体/感知** | `src/tools/` `src/shell/` `src/web/` | 启动时注册 | tools 字段传给 provider | ✅ |
+| **念头组装** | `src/prompt/` | 每轮调用，编排所有来源 | 输出 ModelInput | — |
+| **神经通路** | `src/llm/` | 与模型通信 | — | — |
+| **安全边界** | `src/permissions/` `src/workspace/` | 贯穿所有层 | — | — |
+| **持久化** | `src/persistence/` | JSONL 日志、元数据 | — | — |
+
+### 隐喻驱动的设计原则
+
+1. **静态 vs 动态的判断标准**：整段会话不变 → 放长期记忆（静态 system 段，享受 prompt caching）；每轮可能变化 → 放工作记忆（动态注入）
+2. **优先级排序**：静态 system 段用 priority 数值排序，值越大越靠后（模型注意力越高）。身份/工具规则（10/20/30） < 项目指令（100） < 经验记忆（200） < 技能（300） < 模式提示（500）
+3. **念头组装是唯一入口**：`assembleModelInput()` 是把记忆/历史/工具组装成模型输入的唯一地方，`run-agent.ts` 不应自己拼 messages
+4. **新增记忆类型的扩展方式**：在 `src/memory/` 下加子目录，实现 `loadXxx(): PromptSection[]`，在 `system-prompt.ts` 的 sources 里加一个字段即可——不改 agent loop、不改 CLI、不改工具
+
+> **注意**：本文档反映 v0.11.5 完成后的当前架构状态。runtime 契约层、认知架构目录（memory/working-memory/prompt）都已到位。
+
+---
+
 ## 整体架构
 
-LoopForge 是一个从零实现的本地编程 Agent Harness。采用经典的四层分层架构：
+LoopForge 是一个从零实现的本地编程 Agent Harness。采用分层架构，核心组织原则参考[认知架构隐喻](#认知架构隐喻)：
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│                        CLI 层                                │
-│  ┌─────────┐  ┌────────┐  ┌────────┐  ┌────────┐            │
-│  │  main   │  │  repl  │  │ session│  │  list  │            │
-│  │ (入口)   │  │ (交互) │  │ 子命令  │  │ (展示) │            │
-│  └─────────┘  └────────┘  └────────┘  └────────┘            │
+│                    交互入口层 (Entry)                        │
+│  ┌─────────┐  ┌────────┐   （未来：Web / TUI / IDE 插件）    │
+│  │  main   │  │  repl  │   都用同样的模式：                   │
+│  │ (入口)   │  │(纯IO)  │   订阅 runtime 事件 + 输入分发       │
+│  └─────────┘  └────────┘                                    │
 ├─────────────────────────────────────────────────────────────┤
-│                      Agent 核心层                            │
-│  ┌────────────┐  ┌───────────────────────────────────┐     │
-│  │ run-agent  │  │        Session Manager            │     │
-│  │ (主循环)    │  │  ┌─────────────────────────────┐ │     │
-│  │            │  │  │      RunningSession         │ │     │
-│  │            │  │  │  - turnCount / usage 统计   │ │     │
-│  │            │  │  │  - 统一持久化入口           │ │     │
-│  │            │  │  └─────────────────────────────┘ │     │
-│  └────────────┘  └───────────────────────────────────┘     │
+│       Runtime 契约层（v0.11.5，harness 对外唯一 API）        │
+│  ┌────────────────────┐  ┌────────────────────────────┐    │
+│  │  AgentRuntime      │  │  createRuntime() 工厂       │    │
+│  │  - sendUserMessage │  │  内部完成 bootstrap +       │    │
+│  │  - clearHistory    │  │  session 准备 + runtime 构造 │    │
+│  │  - close           │  │                            │    │
+│  │  - events.on()     │  │  RuntimeEvents:            │    │
+│  │  - 状态查询方法    │  │  textDelta/toolCall/        │    │
+│  │                    │  │  permissionRequested/etc.  │    │
+│  └────────────────────┘  └────────────────────────────┘    │
 ├─────────────────────────────────────────────────────────────┤
-│                    基础设施层                                │
+│              Agent 核心层 + 念头组装（内核）                  │
+│  ┌────────────┐  ┌──────────────┐  ┌──────────────────┐    │
+│  │ run-agent  │  │Session Mgr   │  │ Prompt Assembler │    │
+│  │ (主循环)    │  │(RunningSession)│  │ (念头组装器)    │    │
+│  └────────────┘  └──────────────┘  └──────────────────┘    │
+├─────────────────────────────────────────────────────────────┤
+│              记忆层（长期记忆 + 工作记忆）                     │
+│  ┌────────────────┐  ┌────────────────────────────────┐     │
+│  │  长期记忆       │  │  工作记忆                      │     │
+│  │  src/memory/   │  │  src/working-memory/           │     │
+│  │  instructions/ │  │  context (裁剪/压缩)           │     │
+│  │  episodic/ (v12)│  │  todo (状态/注入/恢复)        │     │
+│  │  skills/   (v13)│  │  plan (v15.1)                 │     │
+│  └────────────────┘  └────────────────────────────────┘     │
+├─────────────────────────────────────────────────────────────┤
+│                   身体/感知层（基础设施）                      │
 │  ┌─────────┐  ┌─────────┐  ┌─────────┐  ┌─────────┐        │
 │  │  LLM    │  │  Tools  │  │ Perms   │  │  Shell  │        │
-│  │ Provider│  │  Exec   │  │  Gate   │  │ Provider│        │
+│  │ Provider│  │Registry/│  │  Gate   │  │ Provider│        │
+│  │ (神经)   │  │ Executor│  │ (安全)   │  │ (动作)  │        │
 │  └─────────┘  └─────────┘  └─────────┘  └─────────┘        │
 │  ┌─────────┐  ┌─────────┐  ┌─────────┐                     │
 │  │  Web    │  │Workspace│  │ Config  │                     │
 │  │ Search  │  │  Path   │  │   Env   │                     │
+│  │(外部感知) │  │ (边界)  │(配置)    │                     │
 │  └─────────┘  └─────────┘  └─────────┘                     │
 ├─────────────────────────────────────────────────────────────┤
 │                    Persistence 层                           │
@@ -51,39 +136,85 @@ LoopForge 是一个从零实现的本地编程 Agent Harness。采用经典的�
 └─────────────────────────────────────────────────────────────┘
 ```
 
+**关键架构原则**：
+- **交互入口只依赖 Runtime 层**——不直接 import agent/tools/llm 等内核模块。所有 harness 能力通过 `AgentRuntime` 类和 `RuntimeEvents` 事件系统访问。
+- **Runtime 是黑盒 API 层**——内部完成 bootstrap、会话生命周期、事件多播、权限流程。加新入口（Web/TUI/IDE）只需订阅同一套事件，不改任何内核代码。
+- **主循环不再自己拼 messages/tools**——统一调用 Prompt Assembler（念头组装器），Assembler 从长期记忆拿静态段、从工作记忆拿裁剪后的历史和动态注入、从工具注册表拿 schema，拼成最终的 `ModelInput`。
+
 ---
 
 ## 目录结构
 
+> **状态说明**：以下目录结构反映当前 v0.11.5 状态。src/runtime/ 是 harness 对外契约层，其余按认知架构组织。
+
 ```
 src/
-├── agent/                    # Agent 核心层
-│   ├── bootstrap.ts          # 全局依赖组装（组合根）
-│   ├── run-agent.ts          # Manual Agent Loop 主循环
-│   └── session/
-│       ├── manager.ts        # 会话工厂 & 查询服务
-│       └── running-session.ts # 运行时会话上下文（统一持久化入口）
+├── agent/                    # Agent 核心层（单轮推理主循环）
+│   └── run-agent.ts          # Manual Agent Loop（调用 prompt/assembler）
 │
-├── cli/                      # CLI 交互层
+├── session/                  # 会话生命周期与状态（v0.11.5 独立为顶层）
+│   ├── manager.ts            # 会话工厂 & 查询服务
+│   ├── running-session.ts    # 运行时会话上下文（统一持久化入口）
+│   └── state-types.ts        # 中立的会话状态类型
+│
+├── memory/                   # 长期记忆（跨会话稳定，启动时加载，静态 system 段）
+│   ├── instructions/         # 项目指令（v0.11：AGENTS.md 等）
+│   │   ├── discover.ts       # 文件发现（优先级链、目录遍历）
+│   │   ├── load.ts           # 内容加载、截断、拼接
+│   │   ├── conflict-detect.ts # 启发式冲突检测
+│   │   └── types.ts
+│   ├── episodic/             # AI 自主积累的经验记忆（v0.12 预留）
+│   └── skills/               # 任务技能包（v0.13 预留）
+│
+├── working-memory/           # 工作记忆（每轮变化，动态注入，有限容量）
+│   ├── context.ts            # 上下文裁剪主入口（原 src/context/index.ts）
+│   ├── token-estimate.ts     # Token 用量估算
+│   ├── group-by-api-round.ts # API round 分组
+│   ├── trimmer.ts            # 早期历史裁剪、工具结果压缩
+│   ├── todo/                 # Todo 状态管理（原 src/todo/）
+│   │   ├── types.ts
+│   │   ├── tool.ts           # update_todo 工具实现
+│   │   ├── prompt.ts         # 工具使用教育
+│   │   ├── inject.ts         # 注入到 messages
+│   │   └── extract.ts        # 从历史反向恢复
+│   ├── plan.ts               # Plan Mode 状态（v0.15.1 预留）
+│   ├── types.ts              # WorkingMemoryAccess 统一接口
+│   └── index.ts              # 对外统一入口
+│
+├── prompt/                   # 念头组装（从记忆/工作记忆/工具组装 ModelInput）
+│   ├── system-prompt.ts      # buildStaticSystemPrompt() 静态段组装
+│   ├── assembler.ts          # assembleModelInput() 完整输入编排
+│   └── types.ts              # PromptSection、ModelInput 等类型
+│
+├── runtime/                  # Runtime 契约层（v0.11.5，harness 对外唯一 API）
+│   ├── types.ts              # RuntimeEvents、CreateRuntimeOptions
+│   ├── typed-emitter.ts      # 类型安全的 EventEmitter 包装
+│   ├── bootstrap.ts          # 全局依赖组装（组合根，runtime 内部实现）
+│   ├── agent-runtime.ts      # AgentRuntime 类（封装会话 + 事件分发）
+│   └── index.ts              # createRuntime() 工厂 + 公开类型 re-export
+│
+├── cli/                      # CLI 交互入口（纯 IO 适配器）
 │   ├── main.ts               # 命令行入口 & 路由分发
-│   ├── repl.ts               # 交互式 REPL 循环
+│   ├── repl.ts               # runCliRuntime()：订阅 runtime 事件 + readline 输入
 │   └── session/              # session 子命令
 │       ├── commands.ts       # 命令类型定义
 │       ├── parser.ts         # 命令行参数解析
 │       ├── list.ts           # 会话列表展示
-│       ├── new.ts            # 新建会话流程
-│       ├── resume.ts         # 恢复会话流程
+│       ├── new.ts            # 新建会话（调 createRuntime）
+│       ├── resume.ts         # 恢复会话（调 createRuntime with resumeSessionId）
 │       └── replay.ts         # 会话只读回放
 │
 ├── config/
 │   └── env.ts                # 环境变量配置读取
 │
-├── llm/                      # LLM Provider 抽象
+├── llm/                      # LLM Provider 抽象（神经通路）
 │   ├── provider.ts           # LlmProvider 接口定义
 │   ├── factory.ts            # Provider 工厂
-│   └── openai-compatible.ts  # OpenAI 兼容协议适配器
+│   ├── openai-compatible.ts  # OpenAI 兼容协议适配器
+│   ├── context-window.ts     # 模型 context window 大小
+│   └── message-id.ts         # 消息 id 生成
 │
-├── permissions/              # 权限系统
+├── permissions/              # 权限系统（安全边界）
 │   ├── types.ts              # 权限类型定义
 │   ├── config.ts             # 权限配置读取
 │   ├── default-policy.ts     # 默认权限策略
@@ -94,7 +225,7 @@ src/
 │   ├── session-metadata.ts   # 会话元数据读写
 │   └── session-reader.ts     # JSONL 解析 & 上下文重建
 │
-├── shell/                    # Shell 执行抽象
+├── shell/                    # Shell 执行抽象（动作）
 │   ├── shell-provider.ts     # ShellProvider 接口
 │   ├── shell-provider-factory.ts # 工厂
 │   ├── bash-shell-provider.ts # Bash 实现
@@ -143,20 +274,26 @@ src/
 ### 严格的依赖方向
 
 ```
-CLI 层 → Agent 层 → 基础设施层 → Persistence 层
+交互入口层 → Runtime 契约层 → 内核（Agent/Prompt/Memory/Working-Memory/Tools/LLM）
+                              ↓
+                        基础设施 + Persistence
 ```
 
 **反向依赖是禁止的**：
+- ❌ 内核不能调用交互入口层
 - ❌ Persistence 层不能调用 Agent 层
-- ❌ Agent 层不能调用 CLI 层
 - ❌ 基础设施层不能依赖上层
+- ❌ **交互入口层（cli/）不能直接 import 内核模块**（agent/tools/llm 等），只能通过 Runtime 层
 
 ### 各层职责边界
 
 | 层级 | 职责 | 不应包含 |
 |------|------|----------|
-| **CLI 层** | 用户交互、终端展示、命令路由、权限询问 | 业务逻辑、持久化写入、状态管理 |
-| **Agent 层** | 主循环调度、会话管理、业务状态、统一持久化 | 终端渲染、具体工具实现、直接文件 I/O |
+| **交互入口层**（cli/、未来 web/tui/） | 纯 IO 适配：订阅 runtime 事件渲染、收集用户输入、应答权限请求 | 消息状态、agent loop 编排、prompt 组装、内核概念 |
+| **Runtime 契约层**（runtime/） | 会话生命周期、事件多播、权限流程、状态查询 API | 具体渲染、UI 交互方式（readline/模态框都不管） |
+| **Agent 核心层** | 主循环调度、会话管理、业务状态、统一持久化 | 终端渲染、具体工具实现、直接文件 I/O |
+| **Prompt 层** | 静态 system prompt 组装、每轮 ModelInput 编排 | 副作用、UI 回调、模型调用 |
+| **记忆层**（memory/、working-memory/） | 提供长期/短期状态与工具，输出结构化数据 | prompt 文本格式化（那是 prompt 层的事）|
 | **基础设施层** | 工具实现、Provider 适配、权限策略、路径安全 | 业务流程控制、UI 逻辑 |
 | **Persistence 层** | 纯数据读写、文件格式解析 | 业务逻辑、状态计算 |
 
@@ -164,45 +301,40 @@ CLI 层 → Agent 层 → 基础设施层 → Persistence 层
 
 ## 核心模块详解
 
-### 1. CLI 层
+### 1. 交互入口层（CLI）
 
 #### `cli/main.ts` - 入口分发
 
 **职责**：
 - 解析命令行参数
 - 路由到对应的子命令处理器
-- 初始化全局依赖（调用 bootstrap）
 
 **设计原则**：
 - 只做分发，不执行业务逻辑
-- 所有具体实现委托给专门的命令处理器
+- **v0.11.5 起不再调用 `createAppDependencies`**——bootstrap 由 runtime 层内部完成
+- 完全不接触内核概念（AppDependencies/provider/tools 等）
 
-#### `cli/repl.ts` - 交互式 REPL
+#### `cli/repl.ts` - 纯 IO 适配器
 
 **核心能力**：
-- 维护内存中的 `messages` 上下文
-- 读取用户输入，处理 `/exit` `/clear` 命令
-- 调用 `runAgent` 执行一次完整的 agent run
-- 展示 streaming 输出、工具调用、工具结果
+- `runCliRuntime(runtime)`：订阅 `AgentRuntime` 事件，把它们渲染到终端
+- 用 readline 收集用户输入，转发为 `runtime.sendUserMessage()`
+- 处理 `/exit` `/clear` 命令
+- 应答 `permissionRequested` 事件（用 readline 问 y/N）
 
-**关键架构决策**：
+**关键架构决策（v0.11.5）**：
 
 ```typescript
-// ✅ 正确：持久化委托给 RunningSession
-await options.runningSession.recordMessage(userMessage);
+// ✅ 正确：CLI 只订阅事件 + 渲染
+runtime.events.on("textDelta", (text) => process.stdout.write(text));
+runtime.events.on("permissionRequested", (req, res) => {
+  askUser(req).then((ok) => (ok ? res.approve() : res.deny()));
+});
+await runtime.sendUserMessage(userInput);
 
-// ❌ 错误：CLI 层不应该直接写持久化
-// await sessionLog.write({ type: "message", message: userMessage });
-```
-
-**回调职责分离**：
-```typescript
-callbacks: {
-  // 只做终端展示，不做任何业务逻辑或持久化
-  onTextDelta(text) { process.stdout.write(text); },
-  onToolCall(toolCall) { process.stdout.write(`[tool_call] ...\n`); },
-  onToolResult(toolResult) { process.stdout.write(`[tool_result] ...\n`); },
-}
+// ❌ 错误：CLI 不再持有 messages 状态或直接调 runAgent
+// let messages = [systemMessage];  // 这些都由 runtime 内部管理
+// await runAgent({ messages, ... });
 ```
 
 #### `cli/session/*.ts` - 子命令处理器
@@ -212,15 +344,85 @@ callbacks: {
 | 文件 | 职责 |
 |------|------|
 | `list.ts` | 调用 `getAllSessions()` 获取数据，格式化为表格输出 |
-| `new.ts` | 询问"是否继续上次会话"，分发到 resume 或 create |
-| `resume.ts` | 调用 `prepareResumeSession()`，启动 REPL |
+| `new.ts` | 询问"是否继续上次会话"，调 `createRuntime()` + `runCliRuntime()` |
+| `resume.ts` | 调 `createRuntime({ resumeSessionId })` + `runCliRuntime()` |
 | `replay.ts` | 只读回放会话历史，不启动 agent |
 
 ---
 
-### 2. Agent 核心层
+### 2. Runtime 契约层（v0.11.5 新增）
 
-#### `agent/bootstrap.ts` - 组合根 (Composition Root)
+`src/runtime/` 是 harness 对外唯一 public API 层，作为所有交互入口和内核之间的防火墙。
+
+#### 设计目的
+
+- **入口即事件订阅者**：CLI/Web/TUI/IDE 都只订阅 `RuntimeEvents`，不直接调用内核
+- **内核对入口是黑盒**：入口不需要知道 bootstrap、AppDependencies、runAgent、ToolExecutor 等概念
+- **加新入口零内核改动**：写一个新的 `src/web/`，订阅同样的事件即可
+
+#### `runtime/agent-runtime.ts` - AgentRuntime 类
+
+**核心 API**：
+
+```typescript
+class AgentRuntime {
+  readonly events: TypedEventEmitter<RuntimeEvents>;
+
+  // 状态查询
+  getSessionId(): string;
+  getMessages(): LlmMessage[];  // 对话历史（不含 system）
+  getTodos(): TodoItem[];
+  getTurnCount(): number;
+  getUsage(): LlmUsage;
+  getProjectInstructions(): LoadedProjectInstructions | null;
+
+  // 操作
+  async sendUserMessage(text: string): Promise<void>;
+  clearHistory(): void;
+  async close(): Promise<void>;
+}
+```
+
+内部：持有 AppDependencies + RunningSession + history 数组，`sendUserMessage()` 调用 `runAgent()` 并把 6 个 callbacks 直接转发为对应的 runtime 事件。
+
+#### `runtime/types.ts` - 事件契约
+
+9 个 typed 事件：
+
+| 事件 | 语义 |
+|------|------|
+| `textDelta` | 模型流式输出文本增量 |
+| `toolCall` | 模型请求工具调用 |
+| `toolResult` | 工具执行完成 |
+| `usage` | 模型请求完成后的 token 用量 |
+| `contextTrimmed` | 上下文被裁剪（wasTrimmed=true 时才有意义） |
+| `todoUpdated` | Todo 状态更新 |
+| `permissionRequested` | **需要用户确认权限，携带 `approve()`/`deny()` 应答句柄** |
+| `turnComplete` | 一条用户消息处理完成 |
+| `error` | provider 错误 |
+
+#### `runtime/typed-emitter.ts` - 类型安全的 EventEmitter
+
+基于 Node 原生 EventEmitter 的泛型包装：
+- `on()` 返回 unsubscribe 函数，方便组件卸载时清理
+- 支持 `once()` 一次性订阅
+- `emit()` 参数类型和事件定义严格匹配
+
+#### `runtime/index.ts` - createRuntime 工厂
+
+```typescript
+export async function createRuntime(options: CreateRuntimeOptions = {}): Promise<AgentRuntime> {
+  const deps = await createAppDependencies(options.cwd);
+  const sessionResult = options.resumeSessionId
+    ? await prepareResumeSession(options.resumeSessionId, deps, options.cwd)
+    : await prepareNewSession(options.sessionName, deps, options.cwd);
+  return new AgentRuntime(deps, sessionResult);
+}
+```
+
+内部完成 bootstrap、会话准备、runtime 构造——入口只需要调这一个函数。
+
+#### `runtime/bootstrap.ts` - 组合根 (Composition Root)
 
 **设计模式**：依赖注入的组合根
 
@@ -230,12 +432,19 @@ callbacks: {
 - 创建 Workspace 实例
 - 注册所有工具到 ToolRegistry
 - 创建 PermissionGate 和 ToolExecutor
+- 加载项目指令并预构建静态 System Prompt
 - 返回组装好的 `AppDependencies`
 
 **关键原则**：
 - 所有依赖在这里一次性创建完成
-- 上层不需要知道依赖是怎么创建的
-- 便于测试时替换 mock 依赖
+- **v0.11.5 起放在 `runtime/` 内部**——bootstrap 只被 `createRuntime()` 调用，不对外暴露
+- 上层入口（CLI/Web/TUI）不需要知道 AppDependencies 结构，只通过 AgentRuntime 使用
+
+---
+
+### 3. Agent 核心层
+
+Agent 层只有一个文件——单轮推理主循环。会话生命周期由独立的 §4 Session 层管理。
 
 #### `agent/run-agent.ts` - Manual Agent Loop
 
@@ -272,7 +481,13 @@ await input.runningSession?.recordUsage(event.usage);
 4. `usage` → 持久化用量统计
 5. `error` → 中止并返回错误
 
-#### `agent/session/manager.ts` - 会话工厂
+---
+
+### 4. Session 层（v0.11.5 独立为顶层）
+
+`src/session/` 管理会话生命周期和状态，独立于 agent 主循环。为什么独立：session 是"跨越多次推理的对话容器"，agent 是"一次推理循环"——session 包含 agent，不是被 agent 包含。
+
+#### `session/manager.ts` - 会话工厂
 
 **设计模式**：Factory + Application Service
 
@@ -287,10 +502,10 @@ await input.runningSession?.recordUsage(event.usage);
 
 **关键职责**：
 - 是所有 `RunningSession` 的唯一创建入口
-- CLI 层永远不直接 `new RunningSession()`
+- 内部由 `runtime/index.ts` 的 `createRuntime()` 调用
 - 确保创建时的一致性（sessionLog + metadata + runningSession）
 
-#### `agent/session/running-session.ts` - 统一持久化入口
+#### `session/running-session.ts` - 统一持久化入口
 
 **这是 v0.7 架构的核心创新**
 
@@ -319,9 +534,82 @@ export class RunningSession {
 3. **可测**：可以 mock RunningSession 测试上层逻辑
 4. **可扩展**：未来加数据库持久化只改这一个地方
 
+#### `session/state-types.ts` - 中立会话状态类型
+
+定义 `SessionState`、`SessionTodoState` 等最小接口，供 `tools/` 和 `working-memory/todo/` 引用而不产生循环依赖。工具通过这些接口访问会话内运行时状态（如 todos），不直接依赖具体业务模块。
+
 ---
 
-### 3. Persistence 层
+### 5. Prompt 组装（念头）
+
+#### `prompt/assembler.ts` - 念头组装器
+
+**职责**：这是模型看到什么的唯一真相来源。每次模型调用前，assembler 从长期记忆、工作记忆、工具注册表拉取信息，组装成完整的 `ModelInput`。
+
+```typescript
+assembleModelInput({
+  model,
+  staticSystemPrompt,  // 来自 prompt/system-prompt.ts
+  history,             // 来自 RunningSession.messages
+  tools,               // ToolRegistry
+  workingMemory,       // WorkingMemoryAccess（裁剪、todo 注入等）
+  contextWindowSize,
+}) → ModelInput { messages, tools, meta }
+```
+
+**为什么需要独立的 assembler**：
+- 避免 `run-agent.ts` 散落调用 `prepareForInference()` + `injectTodoState()` + `tools.toLlmToolDefinitions()`
+- 新增动态注入源（plan mode、memory recall 结果）时只需改 assembler，不改 agent loop
+- 可测试：输入 sources，输出 ModelInput，不依赖真实 LLM
+
+#### `prompt/system-prompt.ts` - 静态段组装
+
+**职责**：组装整段会话不变的 system prompt，享受 prompt caching。
+
+```typescript
+buildStaticSystemPrompt(sources: SystemPromptSources): LlmMessage
+```
+
+各段通过 `PromptSection` 接口按 `priority` 排序拼接：
+- priority=10: 核心身份
+- priority=20: 工具使用规则
+- priority=30: Todo 使用教育
+- priority=100: Project Instructions（v0.11）
+- priority=200: Episodic Memory（v0.12）
+- priority=300: Active Skill（v0.13）
+- priority=500: Mode 提示（Plan Mode 等，v0.15.1）
+
+---
+
+### 6. 记忆层
+
+#### `src/memory/` - 长期记忆
+
+跨会话稳定的知识，启动时加载，注入到静态 system prompt。所有长期记忆模块输出 `PromptSection[]`，由 system-prompt.ts 按 priority 排序。
+
+| 子模块 | 版本 | 职责 |
+|--------|------|------|
+| `memory/instructions/` | v0.11 | 项目指令文件（AGENTS.md/CLAUDE.md 等），文件发现、冲突检测 |
+| `memory/episodic/` | v0.12 | AI 自主积累的经验事实，write_memory 工具写入 |
+| `memory/skills/` | v0.13 | 任务技能包（code-review、test-writer），按 `/skill` 加载 |
+
+**关键设计**：长期记忆的共同特征是"启动时加载，会话内不变（或变化频率极低）"，适合放在静态 system prompt 享受 prompt caching。
+
+#### `src/working-memory/` - 工作记忆
+
+每轮可能变化的有限容量状态，动态注入到 messages 中（最新 user 消息前的独立 system 消息），不享受缓存。
+
+| 子模块 | 版本 | 职责 |
+|--------|------|------|
+| `working-memory/context.*` | v0.8（原 src/context/）| Token 估算、API round 分组、消息裁剪、工具结果压缩 |
+| `working-memory/todo/` | v0.9（原 src/todo/）| Todo 状态管理、update_todo 工具、注入、从历史恢复 |
+| `working-memory/plan.ts` | v0.15.1 | Plan Mode 状态和提示 |
+
+**统一入口** `working-memory/index.ts` 导出 `WorkingMemoryAccess` 接口，assembler 调用它来完成裁剪和动态注入，不需要知道里面有 todo 还是 plan。
+
+---
+
+### 7. Persistence 层
 
 #### 双存储模型
 
@@ -386,7 +674,7 @@ type SessionLogEvent =
 
 ---
 
-### 4. 基础设施层
+### 8. 基础设施层（身体/感知/神经通路）
 
 #### LLM Provider 抽象
 
@@ -452,7 +740,7 @@ secret redaction → output truncation → error handling
 
 ## 数据流向
 
-### 新建会话流程
+### 新建会话流程（v0.11.5）
 
 ```
 用户: npm run dev
@@ -461,57 +749,73 @@ cli/main.ts → parse args → runNewSessionFlow()
     ↓
 cli/session/new.ts → getLastSession() → 询问是否继续?
     ↓ 选择新建
-agent/session/manager.ts → prepareNewSession()
-    ├─ createSessionLog() → 写 session_start
-    ├─ writeSessionMetadata() → 初始化 metadata
-    └─ new RunningSession() → 组装统一入口
+runtime/index.ts → createRuntime({ sessionName })
+    ├─ createAppDependencies()（内部）
+    │   ├─ 初始化 provider/workspace/tools/permissions
+    │   ├─ 加载 AGENTS.md 项目指令
+    │   └─ 预构建 staticSystemMessage
+    ├─ prepareNewSession()（内部）
+    │   ├─ createSessionLog() → 写 session_start
+    │   ├─ writeSessionMetadata() → 初始化 metadata
+    │   └─ new RunningSession() → 组装统一持久化入口
+    └─ new AgentRuntime(deps, sessionResult)
     ↓
-cli/repl.ts → runRepl() → 等待用户输入
+cli/repl.ts → runCliRuntime(runtime)
+    ├─ 订阅 runtime.events 事件（textDelta/toolCall/permissionRequested/...）
+    ├─ 显示启动 banner
+    └─ 等待用户输入 → 转发到 runtime.sendUserMessage()
 ```
 
-### 恢复会话流程
+### 恢复会话流程（v0.11.5）
 
 ```
 用户: npm run dev session resume <id>
     ↓
-cli/main.ts → 路由到 runResumeSession()
+cli/main.ts → 路由到 runResumeSession(sessionId, cwd)
     ↓
-agent/session/manager.ts → prepareResumeSession()
-    ├─ readSessionEvents() → 读 JSONL
-    ├─ rebuildMessages() → 重建上下文
-    ├─ openSessionLog() → 追加模式打开日志
-    ├─ readSessionMetadata() → 读 turnCount/usage
-    └─ new RunningSession(恢复的状态)
+runtime/index.ts → createRuntime({ resumeSessionId: sessionId, cwd })
+    ├─ createAppDependencies()（内部）
+    └─ prepareResumeSession(sessionId, deps)（内部）
+        ├─ readSessionEvents() → 读 JSONL
+        ├─ rebuildMessages() → 重建上下文
+        ├─ openSessionLog() → 追加模式打开日志
+        ├─ readSessionMetadata() → 读 turnCount/usage
+        └─ new RunningSession(恢复的状态)
     ↓
-cli/repl.ts → runRepl(initialMessages=恢复的上下文)
+cli/repl.ts → runCliRuntime(runtime)（同新建流程）
 ```
 
-### 单轮 Agent Run 数据流向
+### 单轮 Agent Run 数据流向（v0.11.5）
 
 ```
 用户输入
     ↓
-repl.ts → createUserMessage()
+cli/repl.ts → runtime.sendUserMessage(text)
     ↓
-RunningSession.recordMessage() → 写 JSONL
+runtime/agent-runtime.ts
+    ├─ 构造 userMessage，push 到 history
+    ├─ RunningSession.recordMessage() → 写 JSONL
+    ├─ 首次消息自动命名会话
+    ├─ 构造 toolExecutionContext（权限请求转为 permissionRequested 事件）
+    └─ runAgent() → 主循环
+        ├─ assembleModelInput() → 拼接 messages + 裁剪 + 注入 todo + 导出 tools
+        ├─ provider.streamChat() → 模型请求
+        │   ├─ text_delta → onTextDelta → emit "textDelta"
+        │   ├─ tool_call_done → RunningSession.recordToolCall() + emit "toolCall"
+        │   ├─ usage → RunningSession.recordUsage() + emit "usage"
+        │   └─ message_done → 保存完整消息
+        ├─ 有工具调用?
+        │   └─ ToolExecutor.execute()
+        │       ├─ PermissionGate 决策
+        │       ├─ 需要确认时 → emit "permissionRequested"（含 approve/deny 句柄）
+        │       │   ↓ CLI 层用 readline 询问用户，调 approve()/deny()
+        │       ├─ 工具执行
+        │       └─ RunningSession.recordToolResult() + emit "toolResult"
+        └─ 循环到模型请求
     ↓
-runAgent() → 主循环
-    ├─ provider.streamChat() → 模型请求
-    │   ├─ text_delta → UI callback
-    │   ├─ tool_call_done → RunningSession.recordToolCall() + UI
-    │   ├─ usage → RunningSession.recordUsage()
-    │   └─ message_done → 保存完整消息
-    ├─ 有工具调用?
-    │   └─ ToolExecutor.execute()
-    │       ├─ PermissionGate
-    │       ├─ 工具执行
-    │       └─ RunningSession.recordToolResult() + UI
-    ├─ RunningSession.recordMessage(toolResultMessage)
-    └─ 循环到模型请求
+runtime 更新 history、RunningSession.recordTurn()、emit "turnComplete"
     ↓
-repl.ts → RunningSession.recordTurn() → turnCount++ + 写 metadata
-    ↓
-等待下一次用户输入
+CLI 事件监听器完成最后一段渲染，等待下一次用户输入
 ```
 
 ---

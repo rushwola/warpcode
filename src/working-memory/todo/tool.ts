@@ -1,4 +1,4 @@
-import type { ToolDefinition, ToolResult } from "../tools/types.js";
+import type { ToolDefinition, ToolResult } from "../../tools/types.js";
 import { TODO_FULL_DESCRIPTION } from "./prompt.js";
 import type { TodoItem, TodoStatus } from "./types.js";
 
@@ -103,7 +103,7 @@ function validateAndCleanItem(raw: unknown, index: number): TodoItem | null {
 export const updateTodoTool: ToolDefinition = {
   name: "update_todo",
   description: TODO_FULL_DESCRIPTION,
-  inputSchema: inputSchema as unknown as import("../tools/types.js").JsonSchema,
+  inputSchema: inputSchema as unknown as import("../../tools/types.js").JsonSchema,
   isReadOnly: true,
   isConcurrencySafe: false,
 

@@ -1,0 +1,110 @@
+/**
+ * ModelInput 组装器。
+ *
+ * assembleModelInput() 是念头组装的统一入口：它编排工作记忆裁剪、
+ * 动态段注入（todo、未来的 plan mode）、工具定义导出，返回一份可以直接
+ * 传给 provider.streamChat() 的完整 ModelInput。
+ *
+ * 设计原则：
+ * - main loop（run-agent.ts）不应该自己散落调用 prepareForInference + injectTodoState
+ *   + tools.toLlmToolDefinitions()——这些都是"组装给模型的输入"的步骤，
+ *   统一由 assembler 编排。
+ * - 静态 system prompt（buildStaticSystemPrompt 的结果）作为参数传入，
+ *   它在整个会话期间不变，由调用方缓存复用。
+ * - assembler 是纯数据组装函数：输入数据，输出 ModelInput，不触发 UI 回调、
+ *   不持有 provider 引用、不做副作用操作（debug 日志除外）。
+ *   这样 assembler 可以在测试、TUI、Web IDE 等任何场景复用，
+ *   不需要 mock 模型 provider 或 UI。
+ * - 最小依赖原则：assembler 只接收它真正需要的数据（contextWindowSize 数字
+ *   而不是整个 LlmProvider），调用方负责准备好这些数据。
+ */
+
+import type { LlmMessage, LlmToolDefinition } from "../llm/provider.js";
+import type { ToolRegistry } from "../tools/registry.js";
+import { prepareForInference } from "../working-memory/context.js";
+import { injectTodoState } from "../working-memory/todo/inject.js";
+import type { TodoItem } from "../working-memory/todo/types.js";
+import type { ModelInput } from "./types.js";
+
+/**
+ * assembleModelInput 的输入参数。
+ */
+export interface AssembleModelInputOptions {
+  /** 已经构建好的静态 system prompt（整段会话不变） */
+  staticSystemPrompt: LlmMessage;
+  /** 不含 system prompt 的对话历史 */
+  history: LlmMessage[];
+  /**
+   * 模型的 context window 大小（tokens）。
+   *
+   * 为什么直接传数字而不是传 LlmProvider？
+   * - assembler 只需要这个数字来判断是否裁剪，不需要 streamChat() 能力
+   * - 避免 assembler 依赖整个 LlmProvider 接口，保持最小依赖
+   * - 调用方（run-agent）持有 provider，负责提前查好传进来
+   * - 测试时直接传一个数字即可，不需要 mock provider
+   */
+  contextWindowSize: number;
+  /** 工具注册表 */
+  tools: ToolRegistry;
+  /** 当前 todo state（从 RunningSession 获取） */
+  todos: TodoItem[];
+}
+
+/**
+ * 组装一次模型调用的完整输入。
+ *
+ * 处理流程：
+ * 1. 把 staticSystemPrompt 和 history 拼接成完整消息数组
+ * 2. 调用 prepareForInference 做上下文裁剪
+ * 3. 调用 injectTodoState 注入动态 todo 段
+ * 4. 获取 tools.toLlmToolDefinitions()
+ * 5. 返回 ModelInput（包含裁剪元信息，调用方可据此触发 UI 事件）
+ */
+export function assembleModelInput(
+  options: AssembleModelInputOptions,
+): ModelInput {
+  const injectedDynamicSections: string[] = [];
+
+  // 1. 拼接 system prompt + 历史消息
+  const fullMessages = [options.staticSystemPrompt, ...options.history];
+
+  // 2. 上下文裁剪（根据 context window 大小决定是否丢弃早期历史）
+  const contextResult = prepareForInference({
+    messages: fullMessages,
+    contextWindowSize: options.contextWindowSize,
+  });
+
+  // 详细 debug 日志（LOOPFORGE_CONTEXT_DEBUG=1 时打印）
+  if (process.env.LOOPFORGE_CONTEXT_DEBUG === "1") {
+    console.log(
+      `[context:debug] tokens=${contextResult.tokenCount}/${options.contextWindowSize} ` +
+        `(before=${contextResult.tokenCountBeforeTrim}) ` +
+        `strategy=${contextResult.strategy} ` +
+        `wasTrimmed=${contextResult.wasTrimmed} ` +
+        `messagesTrimmed=${contextResult.messagesTrimmed}`,
+    );
+  }
+
+  // 3. 动态注入 todo state
+  let messages = contextResult.messages;
+  if (options.todos.length > 0) {
+    messages = injectTodoState(messages, options.todos);
+    injectedDynamicSections.push("todo");
+  }
+
+  // 4. 导出工具 schema
+  const llmTools: LlmToolDefinition[] = options.tools.toLlmToolDefinitions();
+
+  // 5. 返回组装结果（meta 中包含裁剪元信息，调用方决定是否通知 UI）
+  return {
+    messages,
+    tools: llmTools,
+    meta: {
+      wasTrimmed: contextResult.wasTrimmed,
+      tokensBeforeTrim: contextResult.tokenCountBeforeTrim,
+      tokensAfterTrim: contextResult.tokenCount,
+      injectedDynamicSections,
+      contextResult,
+    },
+  };
+}

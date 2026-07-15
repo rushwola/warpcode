@@ -1,5 +1,5 @@
-import type { LlmMessage } from "../llm/provider.js";
-import { generateMessageId } from "../llm/message-id.js";
+import type { LlmMessage } from "../../llm/provider.js";
+import { generateMessageId } from "../../llm/message-id.js";
 import type { TodoItem } from "./types.js";
 
 /**

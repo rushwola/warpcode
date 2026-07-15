@@ -6,21 +6,17 @@ import {
   type LlmToolCallContent,
   type LlmToolResultContent,
   type LlmUsage,
-  type LlmToolDefinition,
 } from "../llm/provider.js";
-import {
-  prepareForInference,
-  compressToolResult,
-  type PrepareForInferenceResult,
-} from "../context/index.js";
+import { compressToolResult } from "../working-memory/context.js";
 import { generateMessageId } from "../llm/message-id.js";
 import type { ToolExecutionContext } from "../tools/types.js";
 import { ToolExecutor } from "../tools/executor.js";
 import { ToolRegistry } from "../tools/registry.js";
 import { LoopForgeError } from "../utils/errors.js";
-import type { RunningSession } from "./session/running-session.js";
-import { injectTodoState } from "../todo/inject.js";
-import type { TodoItem } from "../todo/types.js";
+import type { RunningSession } from "../session/running-session.js";
+import type { TodoItem } from "../working-memory/todo/types.js";
+import { assembleModelInput } from "../prompt/assembler.js";
+import type { PrepareForInferenceResult } from "../working-memory/context.js";
 
 /**
  * v0.2 agent loop 的默认最大模型调用轮数。
@@ -308,6 +304,10 @@ type ModelTurnResult = {
  *
  * provider adapter 已经负责把 SDK stream chunk 转成 LlmStreamEvent，因此这里不解析任何
  * provider-specific 数据结构。这里处理的是 LoopForge 自己的事件协议。
+ *
+ * v0.11：使用 prompt/assembler 统一编排 context 裁剪、todo 注入、tools 导出。
+ * input.messages 的第一条必须是静态 system prompt（由 buildStaticSystemPrompt 生成），
+ * 其余为对话历史。
  */
 async function runOneModelTurn(
   input: RunAgentInput & { messages: LlmMessage[] },
@@ -329,53 +329,46 @@ async function runOneModelTurn(
   const toolCallsFromEvents: LlmToolCallContent[] = [];
 
   /**
-   * 发起 provider-neutral 的模型请求。
+   * v0.11：从 messages 中分离静态 system prompt（第一条）和对话历史（其余）。
    *
-   * input.tools 是内部 ToolRegistry；这里调用 toLlmToolDefinitions()，只把模型需要看的
-   * name / description / inputSchema 暴露给 provider。工具的 run 函数、只读/并发等
-   * harness 内部字段不会传给模型。
-   *
-   * v0.8 Context Manager：调用模型前先检查上下文大小，超限则裁剪早期历史。
+   * 静态 system prompt 由 buildStaticSystemPrompt 在会话开始时一次性生成，
+   * 整段会话不变。assembleModelInput 负责每轮动态裁剪+注入。
    */
-  const contextResult = prepareForInference({
-    messages: input.messages,
-    model: input.model,
-    contextWindowSize: input.provider.getContextWindowSize(input.model),
-  });
-
-  // 触发 callback，让 CLI 层决定是否给用户展示裁剪提示
-  await input.callbacks?.onContextPrepared?.(contextResult);
-
-  // 详细 debug 日志：只在 LOOPFORGE_CONTEXT_DEBUG=1 时打印
-  // 用于开发者验证 Context Manager 每次的判断详情
-  if (process.env.LOOPFORGE_CONTEXT_DEBUG === "1") {
-    const contextWindow = input.provider.getContextWindowSize(input.model);
-    console.log(
-      `[context:debug] tokens=${contextResult.tokenCount}/${contextWindow} ` +
-        `(before=${contextResult.tokenCountBeforeTrim}) ` +
-        `strategy=${contextResult.strategy} ` +
-        `wasTrimmed=${contextResult.wasTrimmed} ` +
-        `messagesTrimmed=${contextResult.messagesTrimmed}`,
-    );
-  }
+  const [staticSystemPrompt, ...history] = input.messages;
 
   /**
-   * v0.9 Todo：在 context 裁剪之后、模型调用之前，把当前 todo state
-   * 作为独立 system 消息注入到 messages 中。
+   * v0.11：使用 assembler 统一组装 ModelInput。
+   * assembleModelInput 内部会：
+   * 1. 拼接 staticSystemPrompt + history
+   * 2. 调用 prepareForInference 做 context 裁剪
+   * 3. 注入 todo state（动态 system 消息）
+   * 4. 导出 tools.toLlmToolDefinitions()
    *
-   * 顺序必须是"先裁剪，再注入"：
-   * - Context Manager 需要看到原始历史消息来判断裁剪
-   * - Todo 注入是临时补充，每次请求都重新生成，不应该被裁剪逻辑当成历史
-   * - 注入的 todo system 消息不会写入 runAgent 的 messages 数组，
-   *   只在本次 streamChat 调用中存在——它是每次请求动态生成的"视图"
+   * 注意：
+   * - assembler 是纯数据组装函数，不触发 UI 回调。
+   *   onContextPrepared 回调由 run-agent 层在拿到 modelInput 后触发。
+   * - assembler 不持有 LlmProvider 引用，只接收它真正需要的最小数据
+   *   （contextWindowSize 数字），保持最小依赖原则。
+   *   contextWindowSize 由 run-agent 层提前从 provider 查询后传入。
    */
   const currentTodos = input.runningSession?.getTodos() ?? [];
-  const messagesWithTodo = injectTodoState(contextResult.messages, currentTodos);
+  const contextWindowSize = input.provider.getContextWindowSize(input.model);
+  const modelInput = assembleModelInput({
+    staticSystemPrompt,
+    history,
+    contextWindowSize,
+    tools: input.tools,
+    todos: currentTodos,
+  });
+
+  // 触发裁剪回调，让 CLI/UI 层决定是否给用户展示提示。
+  // assembler 不感知 UI，原始 contextResult 通过 meta 返回，由 run-agent 层分发事件。
+  await input.callbacks?.onContextPrepared?.(modelInput.meta.contextResult);
 
   for await (const event of input.provider.streamChat({
     model: input.model,
-    messages: messagesWithTodo,
-    tools: input.tools.toLlmToolDefinitions(),
+    messages: modelInput.messages,
+    tools: modelInput.tools,
   })) {
     /**
      * 统一事件分发。
@@ -539,7 +532,7 @@ function normalizeMaxTurns(maxTurns: number | undefined): number {
  * 中的 todo 读写接口，但刻意做成窄接口（只暴露 getTodos/setTodos），
  * 不让工具获得 recordTurn / recordUsage 等不相关能力。
  *
- * sessionState 的类型定义在 agent/session/state-types.ts，是中立的会话层类型，
+ * sessionState 的类型定义在 session/state-types.ts，是中立的会话层类型，
  * tools/types.ts 依赖它而不是反向依赖 todo/ 模块，避免模块循环依赖。
  * 未来 Memory/Plan 等功能可以在 SessionState 下扩展自己的子字段。
  *
