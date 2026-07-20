@@ -14,6 +14,7 @@
 import type { ToolRegistry } from "../tools/registry.js";
 import type { LlmMessage, LlmToolDefinition } from "../llm/provider.js";
 import type { LoadedProjectInstructions } from "../memory/instructions/types.js";
+import type { LoadedMemory } from "../memory/episodic/types.js";
 
 /**
  * 一段可注入到**静态** system prompt 的内容。
@@ -51,6 +52,7 @@ export interface PromptSection {
    * - 10  核心身份（"You are LoopForge..."）
    * - 20  工具使用规则（bash 风险、web 安全、edit 规范）
    * - 30  Todo 使用教育
+   * - 40  持久记忆写入教育
    * - 100 Project Instructions（v0.11）
    * - 200 Episodic Memory（v0.12）
    * - 300 Active Skill（v0.13）
@@ -78,8 +80,12 @@ export interface SystemPromptSources {
   workspaceRoot: string;
   /** 项目指令（v0.11 提供；无指令时为 null） */
   projectInstructions: LoadedProjectInstructions | null;
+  /**
+   * v0.12：启动时加载的经验记忆。
+   * 会话内保持不变，作为 priority=200 静态段注入 system prompt。
+   */
+  memory: LoadedMemory | null;
   // 未来扩展，加字段即可，不碰核心组装逻辑：
-  // episodicMemory: EpisodicMemorySection | null;   // v0.12
   // activeSkill: SkillSection | null;              // v0.13
   // mode: AgentMode;                               // v0.15.1
 }

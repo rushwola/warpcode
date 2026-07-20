@@ -145,7 +145,7 @@ LoopForge 是一个从零实现的本地编程 Agent Harness。采用分层架�
 
 ## 目录结构
 
-> **状态说明**：以下目录结构反映当前 v0.11.5 状态。src/runtime/ 是 harness 对外契约层，其余按认知架构组织。
+> **状态说明**：以下目录结构反映当前 v0.12 状态。src/runtime/ 是 harness 对外契约层，其余按认知架构组织。
 
 ```
 src/
@@ -160,10 +160,17 @@ src/
 ├── memory/                   # 长期记忆（跨会话稳定，启动时加载，静态 system 段）
 │   ├── instructions/         # 项目指令（v0.11：AGENTS.md 等）
 │   │   ├── discover.ts       # 文件发现（优先级链、目录遍历）
-│   │   ├── load.ts           # 内容加载、截断、拼接
+│   │   ├── load.ts           # 内容加载、截断、结构化输出
 │   │   ├── conflict-detect.ts # 启发式冲突检测
 │   │   └── types.ts
-│   ├── episodic/             # AI 自主积累的经验记忆（v0.12 预留）
+│   ├── episodic/             # v0.12 Auto-Memory（项目本地四分类记忆）
+│   │   ├── discover.ts       # 扫描 .loopforge/memory/<type>/*.md
+│   │   ├── load.ts           # frontmatter 解析、2KB/32KB 大小控制
+│   │   ├── write.ts          # 主题文件写入 + MEMORY.md 索引维护
+│   │   ├── frontmatter.ts    # 最小扁平 frontmatter 编解码
+│   │   ├── slug-validator.ts # kebab-case + 路径穿越防护
+│   │   ├── size.ts           # UTF-8 字节级安全截断
+│   │   └── types.ts
 │   └── skills/               # 任务技能包（v0.13 预留）
 │
 ├── working-memory/           # 工作记忆（每轮变化，动态注入，有限容量）
@@ -183,6 +190,7 @@ src/
 │
 ├── prompt/                   # 念头组装（从记忆/工作记忆/工具组装 ModelInput）
 │   ├── system-prompt.ts      # buildStaticSystemPrompt() 静态段组装
+│   ├── memory-section.ts     # v0.12 记忆段（priority=200 + 漂移教育）
 │   ├── assembler.ts          # assembleModelInput() 完整输入编排
 │   └── types.ts              # PromptSection、ModelInput 等类型
 │
@@ -375,6 +383,8 @@ class AgentRuntime {
   getTurnCount(): number;
   getUsage(): LlmUsage;
   getProjectInstructions(): LoadedProjectInstructions | null;
+  getMemory(): LoadedMemory | null;
+  getWorkspaceRoot(): string;
 
   // 操作
   async sendUserMessage(text: string): Promise<void>;
@@ -387,7 +397,7 @@ class AgentRuntime {
 
 #### `runtime/types.ts` - 事件契约
 
-9 个 typed 事件：
+10 个 typed 事件（含 v0.12 `memoryWritten`）：
 
 | 事件 | 语义 |
 |------|------|
@@ -397,6 +407,7 @@ class AgentRuntime {
 | `usage` | 模型请求完成后的 token 用量 |
 | `contextTrimmed` | 上下文被裁剪（wasTrimmed=true 时才有意义） |
 | `todoUpdated` | Todo 状态更新 |
+| `memoryWritten` | v0.12：write_memory 成功提交，携带结构化 MemoryEntry |
 | `permissionRequested` | **需要用户确认权限，携带 `approve()`/`deny()` 应答句柄** |
 | `turnComplete` | 一条用户消息处理完成 |
 | `error` | provider 错误 |

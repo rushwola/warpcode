@@ -47,6 +47,9 @@ export interface RuntimeEvents extends Record<string, unknown[]> {
   /** Todo 状态更新（模型调用 update_todo 后触发） */
   todoUpdated: [items: TodoItem[]];
 
+  /** v0.12：write_memory 成功提交后触发，UI 层可展示保存路径。 */
+  memoryWritten: [entry: import("../memory/episodic/types.js").MemoryEntry];
+
   /**
    * 需要用户确认权限。
    * - request 包含提示信息（toolName/message/diff/command 等）

@@ -107,6 +107,30 @@ export class PermissionGate {
    */
   checkPreparedAction(prompt: PermissionPrompt): PermissionDecision {
     /**
+     * v0.12：write_memory 是跨会话持久化写入，任何模式都不能静默放行。
+     *
+     * - dontAsk 无法询问用户，所以直接 deny；
+     * - default / acceptEdits / bypassPermissions 均强制 confirm；
+     * - 在普通 rule/mode 处理之前短路，防止 bypassPermissions 将其降级为 allow。
+     */
+    if (prompt.toolName === "write_memory") {
+      if (this.policy.mode === "dontAsk") {
+        return {
+          behavior: "deny",
+          message:
+            "Memory write requires user confirmation and cannot run in dontAsk mode.",
+          decisionReason: "prepared_action_denied_write_memory_dontask",
+        };
+      }
+
+      return {
+        behavior: "confirm",
+        message: prompt.message,
+        decisionReason: "prepared_action_requires_confirmation_write_memory",
+      };
+    }
+
+    /**
      * bash 命令在 prepared 阶段再做一次风险处置。
      *
      * - dangerous → deny（与 checkToolCall 对齐，双重保险）。

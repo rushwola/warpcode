@@ -16,6 +16,7 @@ import type { LlmMessage } from "../llm/provider.js";
 import type { PromptSection, SystemPromptSources } from "./types.js";
 import type { InstructionScope, LoadedInstruction } from "../memory/instructions/types.js";
 import { MAX_INSTRUCTION_FILE_SIZE } from "../memory/instructions/load.js";
+import { buildMemoryPromptSection } from "./memory-section.js";
 
 /**
  * 核心身份段（priority=10）。
@@ -125,6 +126,29 @@ function buildTodoEducationSection(
 }
 
 /**
+ * 持久记忆写入教育段（priority=40）。
+ *
+ * 仅在 write_memory 实际注册时注入，避免 system prompt 宣称模型拥有并不存在的能力。
+ * 工具 description 负责参数级说明；这里负责更高层的行为时机，提醒模型主动识别真正值得
+ * 跨会话保留的信息，同时避免把可从仓库读取的事实或临时上下文写进长期记忆。
+ */
+function buildMemoryEducationSection(
+  tools: SystemPromptSources["tools"],
+): PromptSection | null {
+  if (tools.get("write_memory") === undefined) return null;
+
+  return {
+    heading: "# Persistent Memory",
+    priority: 40,
+    body: [
+      "Use write_memory when the user explicitly asks you to remember something, or when you identify a stable preference, important project decision, or external reference that will be useful across future sessions.",
+      "Do not save secrets, temporary work, current conversation details, large code snippets, facts that can be rediscovered from the repository, or information already documented in project instruction files.",
+      "Memory writes always require user confirmation. Propose concise entries and let the user review them before they are saved.",
+    ].join("\n"),
+  };
+}
+
+/**
  * scope 到 prompt 段标题标签的映射。
  *
  * 这是 prompt 格式化逻辑，不属于 memory 层——memory 只返回结构化数据，
@@ -207,6 +231,7 @@ function buildProjectInstructionsSection(
  *   10  - 核心身份（"You are LoopForge..."）
  *   20  - 工具使用规则（bash 风险、web 工具、edit_file 规范等）
  *   30  - todo 使用教育（"复杂任务用 update_todo"）
+ *   40  - 持久记忆写入教育（write_memory 注册时）
  *   100 - Project Instructions（v0.11）
  *   200 - Memory sections（v0.12）
  *   300 - Skill content（v0.13，活跃技能内容）
@@ -227,12 +252,23 @@ export function buildStaticSystemPrompt(
   const todoSection = buildTodoEducationSection(sources.tools);
   if (todoSection) sections.push(todoSection);
 
+  // v0.12：持久记忆写入教育（priority=40）
+  // 仅当 write_memory 已注册时注入，确保 prompt 与当前实际工具能力一致。
+  const memoryEducationSection = buildMemoryEducationSection(sources.tools);
+  if (memoryEducationSection) sections.push(memoryEducationSection);
+
   // v0.11：项目指令段（priority=100）
   // 将 memory 层加载的结构化数据格式化为 prompt 文本
   if (sources.projectInstructions) {
     sections.push(
       buildProjectInstructionsSection(sources.projectInstructions.instructions),
     );
+  }
+
+  // v0.12：经验记忆段（priority=200）
+  // 记忆在 bootstrap 启动时加载一次，会话内静态复用，享受 prompt caching。
+  if (sources.memory) {
+    sections.push(buildMemoryPromptSection(sources.memory));
   }
 
   // 按 priority 升序排序（小的在前，大的在后——LLM 对末尾注意力更高）

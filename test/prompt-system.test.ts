@@ -3,13 +3,14 @@ import { describe, expect, it } from "vitest";
 import { ToolRegistry } from "../src/tools/registry.js";
 import { buildStaticSystemPrompt } from "../src/prompt/system-prompt.js";
 import type { LoadedProjectInstructions } from "../src/memory/instructions/types.js";
+import type { LoadedMemory } from "../src/memory/episodic/types.js";
 
 const TEST_WORKSPACE = "/test/workspace";
 
 describe("buildStaticSystemPrompt", () => {
   it("returns a system message", () => {
     const tools = new ToolRegistry();
-    const msg = buildStaticSystemPrompt({ tools, workspaceRoot: TEST_WORKSPACE, projectInstructions: null });
+    const msg = buildStaticSystemPrompt({ tools, workspaceRoot: TEST_WORKSPACE, projectInstructions: null, memory: null });
 
     expect(msg.role).toBe("system");
     expect(msg.content).toHaveLength(1);
@@ -18,7 +19,7 @@ describe("buildStaticSystemPrompt", () => {
 
   it("contains LoopForge identity text", () => {
     const tools = new ToolRegistry();
-    const msg = buildStaticSystemPrompt({ tools, workspaceRoot: TEST_WORKSPACE, projectInstructions: null });
+    const msg = buildStaticSystemPrompt({ tools, workspaceRoot: TEST_WORKSPACE, projectInstructions: null, memory: null });
     const text = msg.content[0].type === "text" ? msg.content[0].text : "";
 
     expect(text).toContain("You are LoopForge");
@@ -26,7 +27,7 @@ describe("buildStaticSystemPrompt", () => {
 
   it("contains workspace root path", () => {
     const tools = new ToolRegistry();
-    const msg = buildStaticSystemPrompt({ tools, workspaceRoot: "/home/user/my-project", projectInstructions: null });
+    const msg = buildStaticSystemPrompt({ tools, workspaceRoot: "/home/user/my-project", projectInstructions: null, memory: null });
     const text = msg.content[0].type === "text" ? msg.content[0].text : "";
 
     expect(text).toContain("Workspace root: /home/user/my-project");
@@ -34,7 +35,7 @@ describe("buildStaticSystemPrompt", () => {
 
   it("does not contain Project Instructions section when no instructions", () => {
     const tools = new ToolRegistry();
-    const msg = buildStaticSystemPrompt({ tools, workspaceRoot: TEST_WORKSPACE, projectInstructions: null });
+    const msg = buildStaticSystemPrompt({ tools, workspaceRoot: TEST_WORKSPACE, projectInstructions: null, memory: null });
     const text = msg.content[0].type === "text" ? msg.content[0].text : "";
 
     expect(text).not.toContain("# Project Instructions");
@@ -54,7 +55,7 @@ describe("buildStaticSystemPrompt", () => {
       conflicts: [],
     };
 
-    const msg = buildStaticSystemPrompt({ tools, workspaceRoot: TEST_WORKSPACE, projectInstructions: instructions });
+    const msg = buildStaticSystemPrompt({ tools, workspaceRoot: TEST_WORKSPACE, projectInstructions: instructions, memory: null });
     const text = msg.content[0].type === "text" ? msg.content[0].text : "";
 
     // 段标题
@@ -84,10 +85,68 @@ describe("buildStaticSystemPrompt", () => {
       conflicts: [],
     };
 
-    const msg = buildStaticSystemPrompt({ tools, workspaceRoot: TEST_WORKSPACE, projectInstructions: instructions });
+    const msg = buildStaticSystemPrompt({ tools, workspaceRoot: TEST_WORKSPACE, projectInstructions: instructions, memory: null });
     const text = msg.content[0].type === "text" ? msg.content[0].text : "";
 
     expect(text).toContain("内容已截断");
+  });
+
+  it("includes memory after project instructions", () => {
+    const tools = new ToolRegistry();
+    const projectInstructions: LoadedProjectInstructions = {
+      instructions: [
+        {
+          path: "/test/AGENTS.md",
+          scope: "project",
+          content: "Project Rule Marker",
+          truncated: false,
+        },
+      ],
+      conflicts: [],
+    };
+    const memory: LoadedMemory = {
+      entries: [
+        {
+          path: "/test/.loopforge/memory/feedback/testing.md",
+          type: "feedback",
+          slug: "testing",
+          createdAt: "2026-07-01T00:00:00Z",
+          updatedAt: "2026-07-01T00:00:00Z",
+          content: "Memory Marker",
+          why: "test",
+          truncated: false,
+        },
+      ],
+      totalBytes: 13,
+      wasTruncated: false,
+      droppedCount: 0,
+    };
+
+    const msg = buildStaticSystemPrompt({
+      tools,
+      workspaceRoot: TEST_WORKSPACE,
+      projectInstructions,
+      memory,
+    });
+    const text = msg.content[0].type === "text" ? msg.content[0].text : "";
+
+    expect(text).toContain("# Memory");
+    expect(text).toContain("Memory Marker");
+    expect(text.indexOf("Project Rule Marker")).toBeLessThan(
+      text.indexOf("Memory Marker"),
+    );
+  });
+
+  it("does not include memory when none was loaded", () => {
+    const tools = new ToolRegistry();
+    const msg = buildStaticSystemPrompt({
+      tools,
+      workspaceRoot: TEST_WORKSPACE,
+      projectInstructions: null,
+      memory: null,
+    });
+    const text = msg.content[0].type === "text" ? msg.content[0].text : "";
+    expect(text).not.toContain("# Memory");
   });
 
   it("includes todo education when update_todo tool is registered", () => {
@@ -104,16 +163,57 @@ describe("buildStaticSystemPrompt", () => {
       },
     });
 
-    const msg = buildStaticSystemPrompt({ tools, workspaceRoot: TEST_WORKSPACE, projectInstructions: null });
+    const msg = buildStaticSystemPrompt({ tools, workspaceRoot: TEST_WORKSPACE, projectInstructions: null, memory: null });
     const text = msg.content[0].type === "text" ? msg.content[0].text : "";
 
     expect(text).toContain("update_todo");
   });
 
+  it("includes persistent memory education when write_memory is registered", () => {
+    const tools = new ToolRegistry();
+    // 这里只需验证 prompt 是否根据注册表暴露能力，不会实际执行工具。
+    tools.register({
+      name: "write_memory",
+      description: "test",
+      inputSchema: { type: "object", properties: {}, required: [] },
+      isReadOnly: false,
+      isConcurrencySafe: false,
+      async run() {
+        return { content: "ok" };
+      },
+    });
+
+    const msg = buildStaticSystemPrompt({
+      tools,
+      workspaceRoot: TEST_WORKSPACE,
+      projectInstructions: null,
+      memory: null,
+    });
+    const text = msg.content[0].type === "text" ? msg.content[0].text : "";
+
+    expect(text).toContain("# Persistent Memory");
+    expect(text).toContain("Use write_memory");
+    expect(text).toContain("require user confirmation");
+  });
+
+  it("does not include persistent memory education when write_memory is unavailable", () => {
+    const tools = new ToolRegistry();
+    const msg = buildStaticSystemPrompt({
+      tools,
+      workspaceRoot: TEST_WORKSPACE,
+      projectInstructions: null,
+      memory: null,
+    });
+    const text = msg.content[0].type === "text" ? msg.content[0].text : "";
+
+    expect(text).not.toContain("# Persistent Memory");
+    expect(text).not.toContain("Use write_memory");
+  });
+
   it("generates consistent output for same inputs (cache-friendly)", () => {
     const tools = new ToolRegistry();
-    const msg1 = buildStaticSystemPrompt({ tools, workspaceRoot: TEST_WORKSPACE, projectInstructions: null });
-    const msg2 = buildStaticSystemPrompt({ tools, workspaceRoot: TEST_WORKSPACE, projectInstructions: null });
+    const msg1 = buildStaticSystemPrompt({ tools, workspaceRoot: TEST_WORKSPACE, projectInstructions: null, memory: null });
+    const msg2 = buildStaticSystemPrompt({ tools, workspaceRoot: TEST_WORKSPACE, projectInstructions: null, memory: null });
 
     const text1 = msg1.content[0].type === "text" ? msg1.content[0].text : "";
     const text2 = msg2.content[0].type === "text" ? msg2.content[0].text : "";

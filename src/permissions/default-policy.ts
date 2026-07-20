@@ -12,6 +12,8 @@ const DEFAULT_RULES: ResolvedPermissionRule[] = [
   { tool: "grep", behavior: "allow", source: "default" },
   { tool: "edit_file", behavior: "confirm", source: "default" },
   { tool: "write_file", behavior: "confirm", source: "default" },
+  /** v0.12：长期记忆写入会影响后续会话，默认必须确认。 */
+  { tool: "write_memory", behavior: "confirm", source: "default" },
   /** v0.5 尚未实现 bash tool，但先预留权限策略位置，供 v0.6 接入。 */
   { tool: "bash", behavior: "confirm", source: "default" },
   /** v0.6.1 网络检索工具：默认需要确认，避免无授权联网和信息外泄。 */

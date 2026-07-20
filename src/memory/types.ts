@@ -10,8 +10,10 @@
  * v0.11 包含：
  * - instructions/：项目指令（AGENTS.md 等用户手写的项目约定）
  *
+ * v0.12 包含：
+ * - episodic/：AI 提议、用户确认后写入的跨会话经验记忆
+ *
  * 预留（后续版本实现）：
- * - episodic/：AI 自主积累的经验记忆（v0.12）
  * - skills/：可按需加载的技能包（v0.13）
  */
 
@@ -21,3 +23,5 @@ export type {
   DetectedConflict,
   LoadedProjectInstructions,
 } from "./instructions/types.js";
+
+export type { MemoryType, MemoryEntry, LoadedMemory } from "./episodic/types.js";

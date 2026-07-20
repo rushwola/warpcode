@@ -15,6 +15,7 @@ import { webFetchTool } from "../tools/web-fetch.js";
 import { createWebSearchTool } from "../tools/web-search.js";
 import { createSearchProvider } from "../web/search-provider-factory.js";
 import { updateTodoTool } from "../working-memory/todo/tool.js";
+import { writeMemoryTool } from "../tools/write-memory.js";
 import type { GhCliCapabilities } from "../tools/gh-detect.js";
 
 /**
@@ -124,6 +125,14 @@ export type AppDependencies = {
   projectInstructions: import("../memory/instructions/types.js").LoadedProjectInstructions | null;
 
   /**
+   * v0.12：启动时加载的项目本地经验记忆。
+   *
+   * 只加载 `<workspace>/.loopforge/memory/`，会话期间不热重载。
+   * null 表示禁用或没有合法记忆文件。
+   */
+  memory: import("../memory/episodic/types.js").LoadedMemory | null;
+
+  /**
    * v0.11：预构建的静态 System Prompt。
    *
    * 由 buildStaticSystemPrompt() 在 bootstrap 阶段一次性构建，包含身份、
@@ -215,9 +224,15 @@ export async function createAppDependencies(
   tools.register(globTool);
   tools.register(grepTool);
 
-  // 文件写入工具：需要权限门控（prepare 阶段生成 diff）
+  // 文件写入工具：需要权限门控（prepare 阶段生成预览）
   tools.register(editFileTool);
   tools.register(writeFileTool);
+
+  // v0.12 Auto-Memory：只有未禁用时才把 write_memory 暴露给模型。
+  // write_memory 是 two-phase 写入工具，权限门会强制用户确认。
+  if (process.env.LOOPFORGE_DISABLE_MEMORY !== "1") {
+    tools.register(writeMemoryTool);
+  }
 
   // 命令执行工具：风险最高，有独立的 bash-risk 分类器做二级拦截。
   // v0.10 改为工厂函数，根据 gh 能力检测结果动态构建 description。
@@ -267,8 +282,21 @@ export async function createAppDependencies(
     );
   }
 
-  // ─── 第十步：构建静态 System Prompt ────────────────────────────────
-  // v0.11：所有静态段输入（tools、workspace.root、projectInstructions）
+  // ─── 第十步：加载经验记忆 ─────────────────────────────────────────
+  // v0.12：只扫描项目本地 `.loopforge/memory/`，启动时加载一次。
+  // 加载失败不阻塞 agent 启动，回退到无记忆模式。
+  let memory: import("../memory/episodic/types.js").LoadedMemory | null = null;
+  if (process.env.LOOPFORGE_DISABLE_MEMORY !== "1") {
+    try {
+      const { loadEpisodicMemory } = await import("../memory/episodic/load.js");
+      memory = await loadEpisodicMemory(workspace.root);
+    } catch (err) {
+      console.warn(`[memory] Failed to load: ${(err as Error).message}`);
+    }
+  }
+
+  // ─── 第十一步：构建静态 System Prompt ────────────────────────────────
+  // v0.11/v0.12：所有静态段输入（tools、workspace.root、projectInstructions、memory）
   // 在 bootstrap 阶段已全部就绪，在这里一次性构建，整段会话复用。
   // CLI/agent 层直接消费 staticSystemMessage，不需要自己调 buildStaticSystemPrompt。
   const { buildStaticSystemPrompt } = await import("../prompt/system-prompt.js");
@@ -276,9 +304,10 @@ export async function createAppDependencies(
     tools,
     workspaceRoot: workspace.root,
     projectInstructions,
+    memory,
   });
 
-  // ─── 第十一步：返回完整的依赖图谱 ────────────────────────────────────
+  // ─── 第十二步：返回完整的依赖图谱 ────────────────────────────────────
   // 所有基础设施组装完成，作为一个整体返回给上层使用。
   return {
     env,
@@ -294,6 +323,7 @@ export async function createAppDependencies(
       ghCli: ghCaps,
     },
     projectInstructions,
+    memory,
     staticSystemMessage,
   };
 }

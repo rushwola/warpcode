@@ -52,8 +52,8 @@ LoopForge 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 | v0.9 | Plan & Todo | ✅ 完成 | 结构化任务状态管理（update_todo + 注入 + CLI 展示 + 恢复） | [stages/v0.9](stages/v0.9-plan-and-todo.md) |
 | v0.10 | Git Workflow | ✅ 完成 | Git 提交推送工作流（只读自动放行 + git 专项护栏 + gh 能力检测） | [stages/v0.10](stages/v0.10-git-workflow.md) |
 | v0.11 | Project Instructions | ✅ 完成 | 项目指令文件（启动时自动加载 AGENTS.md，兼容 CLAUDE.md/.cursorrules）+ 认知架构目录重构 | [stages/v0.11](stages/v0.11-project-instructions.md) |
-| v0.11.5 | Agent Runtime | ✅ 完成 | Harness 对外契约层（AgentRuntime 类 + 9 个 typed 事件），CLI 变纯 IO 适配器，为未来 Web/TUI/IDE 入口打基础 | — |
-| v0.12 | Auto-Memory | 📋 待开始 | AI 自主记忆（跨会话持久化，write_memory 工具 + 安全规则） | — |
+| v0.11.5 | Agent Runtime | ✅ 完成 | Harness 对外契约层（AgentRuntime 类 + 10 个 typed 事件，含 v0.12 memoryWritten），CLI 变纯 IO 适配器，为未来 Web/TUI/IDE 入口打基础 | — |
+| v0.12 | Auto-Memory | ✅ 完成 | AI 自主记忆（项目本地四分类、write_memory 强制确认、静态加载 + 漂移警告） | [stages/v0.12](stages/v0.12-auto-memory.md) |
 | v0.13 | Skills | 📋 待开始 | 任务技能机制（按任务加载指导文档） | — |
 | v0.14 | Hooks | 📋 待开始 | 生命周期扩展点 | — |
 | v0.15 | Read-only Subagent | 📋 待开始 | 最小子 Agent（只读并行探索） | — |
@@ -320,7 +320,7 @@ LoopForge 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 
 ## v0.11 Project Instructions：项目指令文件
 
-**状态**：📋 待开始 | **详细文档**：[stages/v0.11-project-instructions.md](stages/v0.11-project-instructions.md)
+**状态**：✅ 完成 | **详细文档**：[stages/v0.11-project-instructions.md](stages/v0.11-project-instructions.md)
 
 让 LoopForge 启动时自动加载项目根目录下的指令文件，注入 system prompt，让 AI 知道"这个项目的规则是什么"。类比 README.md 给人看、AGENTS.md 给 agent 看——它们是项目说明书的两面。
 
@@ -362,33 +362,29 @@ LoopForge 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 
 ## v0.12 Auto-Memory：AI 自主记忆
 
-**状态**：📋 待开始
+**状态**：✅ 完成 | **详细文档**：[stages/v0.12-auto-memory.md](stages/v0.12-auto-memory.md)
 
-让 LoopForge 可以跨 session 保存 AI 主动提取的有用信息——这是"agent 自己的笔记本"。
+让 LoopForge 可以跨 session 保存 AI 主动提议的有用信息——这是“agent 自己的项目笔记本”。每次写入必须先向用户展示预览并获得确认。
 
-> 与 v0.11 的区别：Project Instructions 是"用户告诉 agent 的规则"（权威、稳定）；Auto-Memory 是"agent 观察到的事实"（可错、可变、需要安全规则）。
+> 与 v0.11 的区别：Project Instructions 是用户手写、提交到 git 的正式规则；Auto-Memory 是 AI 提议、用户确认后保存在本地 `.loopforge/memory/` 的历史观察，可能过时，需要漂移教育和大小控制。
 
 **核心范围**：
-- `.loopforge/memory/MEMORY.md`（索引文件）+ `*.md`（主题文件）
-- `write_memory` / `read_memory` 工具，**写入需用户确认**
-- 记忆四分类（参考 Claude Code）：
-  - `user`：用户角色、偏好、知识水平
-  - `feedback`：工作方式指导（该避免什么、该重复什么）
-  - `project`：项目事实、进行中的工作上下文
-  - `reference`：外部系统指针（dashboard、文档链接）
-- Memory safety rules：
-  - 不记密钥/密码/token 等敏感信息
-  - 不记大段代码（记文件路径和要点即可）
-  - 不记未经用户确认的事实
-  - 不把工具输出的原始数据直接写入 memory
-- 记忆大小限制：索引文件截断到 200 行/25KB
-- 启动时加载 MEMORY.md 注入 system prompt
-- 可通过 `LOOPFORGE_DISABLE_MEMORY=1` 禁用
-- 项目级 memory（`.loopforge/memory/`，不入库，在 `.gitignore` 中）+ 用户全局 memory（`~/.loopforge/memory/`）
+- 项目本地 `.loopforge/memory/`，v0.12 不做全局 `~/.loopforge/memory/`
+- `MEMORY.md` 人类可读索引 + `<type>/<slug>.md` 主题文件
+- 记忆四分类：`user` / `feedback` / `project` / `reference`
+- `write_memory` two-phase 工具：prepare 预览 → PermissionGate 强制 confirm → commit 落盘
+- `bypassPermissions` 仍强制确认；`dontAsk` 下拒绝写入
+- 安全规则：不记密钥/大段代码/可从代码派生的事实/临时上下文；slug 严格 kebab-case 防路径穿越；拒绝 symlink 重定向
+- 单主题正文最大 2KB，why 最大 500B，启动加载总量最大 32KB
+- 启动时静态加载 `<type>/*.md`，priority=200 注入 system prompt；`MEMORY.md` 不重复注入
+- 对超过 30 天的记忆添加漂移警告，要求模型验证后采信
+- `memoryWritten` Runtime 事件 + CLI 保存通知
+- `LOOPFORGE_DISABLE_MEMORY=1` 同时禁用加载和 `write_memory` 工具注册
+- v0.12 不做：`read_memory`、智能相关性检索、子代理自动提取、全局/团队记忆、update/delete 工具
 
-**学习重点**：session context 和 long-term memory 的区别、memory 中不应该保存什么、agent 如何决定何时读写 memory、如何防止 memory 被 prompt injection 污染、记忆衰减和整理（什么该记、什么该忘）、memory 作为文件系统的简单实现。
+**学习重点**：长期记忆与工作记忆的生命周期差异、静态 prompt caching 边界、AI 写入持久状态的确认模型、记忆漂移教育、可派生信息不入记忆、文件系统安全。
 
-**验收**：用户说"以后这个项目默认使用 npm，不要用 pnpm"，LoopForge 调用 write_memory 记录（需用户确认），后续新会话中记住这个偏好并遵守。
+**验收**：用户说“以后这个项目默认使用 npm，不要用 pnpm”，LoopForge 调用 `write_memory`，展示 type/slug/content/why/路径预览；用户确认后写入主题文件和索引。重启新会话后，启动 banner 显示已加载 memory，模型遵守该偏好。
 
 ---
 

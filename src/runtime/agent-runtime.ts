@@ -25,6 +25,7 @@ import { writeSessionMetadata } from "../persistence/session-metadata.js";
 import type { ToolExecutionContext } from "../tools/types.js";
 import type { TodoItem } from "../working-memory/todo/types.js";
 import type { LoadedProjectInstructions } from "../memory/instructions/types.js";
+import type { LoadedMemory, MemoryEntry } from "../memory/episodic/types.js";
 import { TypedEventEmitter } from "./typed-emitter.js";
 import type { RuntimeEvents, SessionPreparationResult } from "./types.js";
 
@@ -92,6 +93,16 @@ export class AgentRuntime {
   /** 获取已加载的项目指令（bootstrap 加载的，整个会话不变） */
   getProjectInstructions(): LoadedProjectInstructions | null {
     return this.deps.projectInstructions;
+  }
+
+  /** 获取启动时加载的经验记忆（会话期间不热重载）。 */
+  getMemory(): LoadedMemory | null {
+    return this.deps.memory;
+  }
+
+  /** 获取当前工作区根目录，供 UI 做本地提示和路径展示。 */
+  getWorkspaceRoot(): string {
+    return this.deps.workspace.root;
   }
 
   /**
@@ -162,7 +173,13 @@ export class AgentRuntime {
       callbacks: {
         onTextDelta: (text) => this.events.emit("textDelta", text),
         onToolCall: (toolCall) => this.events.emit("toolCall", toolCall),
-        onToolResult: (toolResult) => this.events.emit("toolResult", toolResult),
+        onToolResult: (toolResult) => {
+          this.events.emit("toolResult", toolResult);
+          const entry = readMemoryWrittenEntry(toolResult.metadata);
+          if (entry) {
+            this.events.emit("memoryWritten", entry);
+          }
+        },
         onUsage: (usage) => this.events.emit("usage", usage),
         onContextPrepared: (ctxResult) => {
           if (ctxResult.wasTrimmed) {
@@ -210,4 +227,43 @@ export class AgentRuntime {
     this.events.removeAllListeners();
     await this.runningSession.sessionLog.close();
   }
+}
+
+/**
+ * 从通用 tool-result metadata 中安全提取 write_memory 的结果。
+ *
+ * 工具层只写结构化 metadata，不依赖 Runtime；Runtime 在边界上识别 kind，
+ * 再转成 memoryWritten 事件，避免 tools → runtime 的反向依赖。
+ */
+function readMemoryWrittenEntry(
+  metadata: Record<string, unknown> | undefined,
+): MemoryEntry | null {
+  if (!metadata || metadata.kind !== "memory_written") return null;
+  const raw = metadata.entry;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const entry = raw as Record<string, unknown>;
+
+  if (
+    typeof entry.path !== "string" ||
+    typeof entry.type !== "string" ||
+    typeof entry.slug !== "string" ||
+    typeof entry.createdAt !== "string" ||
+    typeof entry.updatedAt !== "string" ||
+    typeof entry.content !== "string" ||
+    typeof entry.why !== "string" ||
+    typeof entry.truncated !== "boolean"
+  ) {
+    return null;
+  }
+
+  if (
+    entry.type !== "user" &&
+    entry.type !== "feedback" &&
+    entry.type !== "project" &&
+    entry.type !== "reference"
+  ) {
+    return null;
+  }
+
+  return entry as MemoryEntry;
 }

@@ -14,11 +14,14 @@
 
 import { createInterface } from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
+import { readFile, stat } from "node:fs/promises";
+import { join, relative } from "node:path";
 
 import type { LlmMessage } from "../llm/provider.js";
 import type { PermissionPrompt } from "../permissions/types.js";
 import type { TodoItem } from "../working-memory/todo/types.js";
 import type { LoadedProjectInstructions } from "../memory/instructions/types.js";
+import type { LoadedMemory } from "../memory/episodic/types.js";
 import type { AgentRuntime } from "../runtime/agent-runtime.js";
 
 // ─── 纯展示辅助函数 ──────────────────────────────────────────────
@@ -101,6 +104,59 @@ function renderInstructionsBanner(
   }
 }
 
+/** v0.12：展示启动时加载的项目本地经验记忆。 */
+function renderMemoryBanner(memory: LoadedMemory | null): void {
+  if (process.env.LOOPFORGE_DISABLE_MEMORY === "1" || !memory) return;
+
+  const sizeKB = (memory.totalBytes / 1000).toFixed(1);
+  console.log(
+    `📋 Loaded memory: ${memory.entries.length} files (${sizeKB} KB) from .loopforge/memory/`,
+  );
+  if (memory.wasTruncated) {
+    console.log(
+      `   ⚠️  ${memory.droppedCount} older memory files were not loaded (32KB limit).`,
+    );
+  }
+  console.log("");
+}
+
+/**
+ * v0.12：首次确认 write_memory 前提示用户把本地记忆目录加入 .gitignore。
+ *
+ * 只做提示，不自动修改 .gitignore；是否修改由用户自己决定，避免在权限确认外
+ * 产生第二个隐式写入副作用。
+ */
+async function warnIfMemoryIsNotIgnored(workspaceRoot: string): Promise<void> {
+  try {
+    await stat(join(workspaceRoot, ".git"));
+  } catch {
+    return; // 非 git 仓库无需提示
+  }
+
+  try {
+    const content = await readFile(join(workspaceRoot, ".gitignore"), "utf8");
+    const ignored = content
+      .split("\n")
+      .map((line) => line.trim())
+      .some(
+        (line) =>
+          line === ".loopforge" ||
+          line === ".loopforge/" ||
+          line === ".loopforge/memory" ||
+          line === ".loopforge/memory/",
+      );
+    if (ignored) return;
+  } catch {
+    // .gitignore 不存在，继续显示提示
+  }
+
+  console.log(
+    "\n⚠️  .loopforge/memory/ is not ignored by git. " +
+      "Memory may contain personal preferences or sensitive context.\n" +
+      "   Consider adding `.loopforge/` to the project .gitignore.\n",
+  );
+}
+
 /**
  * Resume 场景下展示最近历史消息，让用户有上下文感。
  */
@@ -169,6 +225,7 @@ async function askPermission(
  */
 export async function runCliRuntime(runtime: AgentRuntime): Promise<void> {
   const rl = createInterface({ input, output });
+  let memoryGitignoreChecked = false;
 
   // ─── 订阅 runtime 事件，把它们渲染到终端 ─────────────────
   runtime.events.on("textDelta", (text) => {
@@ -217,10 +274,20 @@ export async function runCliRuntime(runtime: AgentRuntime): Promise<void> {
     renderTodoUpdate(items);
   });
 
+  runtime.events.on("memoryWritten", (entry) => {
+    const displayPath = relative(runtime.getWorkspaceRoot(), entry.path) || entry.path;
+    console.log(`\n✅ Memory saved: ${displayPath} (${entry.type})\n`);
+  });
+
   runtime.events.on("permissionRequested", (request, response) => {
     // permissionRequested 处理程序不能是 async（EventEmitter 不 await listener），
     // 用立即执行的 async IIFE 完成读取和应答
     void (async () => {
+      if (request.toolName === "write_memory" && !memoryGitignoreChecked) {
+        memoryGitignoreChecked = true;
+        await warnIfMemoryIsNotIgnored(runtime.getWorkspaceRoot());
+      }
+
       const approved = await askPermission(rl, request);
       if (approved) {
         response.approve();
@@ -251,6 +318,7 @@ export async function runCliRuntime(runtime: AgentRuntime): Promise<void> {
   }
 
   renderInstructionsBanner(runtime.getProjectInstructions());
+  renderMemoryBanner(runtime.getMemory());
 
   console.log("LoopForge");
   console.log("A from-scratch local coding agent harness.");
