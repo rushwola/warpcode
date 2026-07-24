@@ -54,12 +54,13 @@ LoopForge 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 | v0.11 | Project Instructions | ✅ 完成 | 项目指令文件（启动时自动加载 AGENTS.md，兼容 CLAUDE.md/.cursorrules）+ 认知架构目录重构 | [stages/v0.11](stages/v0.11-project-instructions.md) |
 | v0.11.5 | Agent Runtime | ✅ 完成 | Harness 对外契约层（AgentRuntime 类 + 10 个 typed 事件，含 v0.12 memoryWritten），CLI 变纯 IO 适配器，为未来 Web/TUI/IDE 入口打基础 | — |
 | v0.12 | Auto-Memory | ✅ 完成 | AI 自主记忆（项目本地四分类、write_memory 强制确认、静态加载 + 漂移警告） | [stages/v0.12](stages/v0.12-auto-memory.md) |
-| v0.13 | Skills | 📋 待开始 | 任务技能机制（按任务加载指导文档） | — |
+| v0.13 | Skills | ✅ 完成 | 任务技能机制（两层渐进披露、内置/项目技能、CLI 与模型按需加载） | [stages/v0.13](stages/v0.13-skills.md) |
 | v0.14 | Hooks | 📋 待开始 | 生命周期扩展点 | — |
 | v0.15 | Read-only Subagent | 📋 待开始 | 最小子 Agent（只读并行探索） | — |
 | v0.16 | Minimal TUI | 📋 待开始 | 终端交互界面 | — |
 | v0.16.1 | Plan Mode | 📋 待开始 | 只读规划模式（v0.16 之后） | — |
-| v0.17 | 开源可用版本 | 📋 待开始 | 第一个可公开推荐试用的版本 | — |
+| v0.17 | 开源可用版本 | 📋 待开始 | 第一个可公开推荐试用的 MVP 版本 | — |
+| v0.18 | Skill Packages | 📋 待开始 | MVP 后扩展多文件技能包（references/templates/examples/scripts） | — |
 
 ### v1.x 中长期路线
 
@@ -390,16 +391,16 @@ LoopForge 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 
 ## v0.13 Skills：任务技能机制
 
-**状态**：📋 待开始
+**状态**：✅ 完成
 
-让 LoopForge 支持按任务加载专门指导文档。
-
-**核心范围**：
-- `skills/<name>/SKILL.md` 格式
-- skill metadata
-- `/skill <name>` 命令
-- skill 内容注入上下文
-- 初始内置 skills：code-review、test-writer、refactor、bug-fix
+**核心范围（已实现）**：
+- `.loopforge/skills/<name>/SKILL.md` 项目技能格式，扁平 frontmatter + 16KB UTF-8 正文上限
+- 四个 bundled skills：code-review、test-writer、refactor、bug-fix；项目技能可同名覆盖
+- 启动时只注入名称/描述/when-to-use，激活后才注入 priority=300 完整正文
+- `/skill list`、`/skill <name>`、`/skill unload` Runtime/CLI API
+- 模型可调用 `skill` 工具，按非只读动作经过 PermissionGate 确认
+- 加载/卸载重建静态 system prompt；同一 manual tool loop 的下一模型 round 立即生效
+- `skillLoaded` / `skillUnloaded` Runtime 事件；活跃技能不做 session 持久化
 
 **学习重点**：skill 和 system prompt 的区别、progressive disclosure、如何避免基础 prompt 过大、任务特定知识如何加载。
 
@@ -478,6 +479,26 @@ LoopForge 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 **学习重点**：开源项目维护、文档驱动开发、用户反馈闭环、如何把学习项目变成可用工具。
 
 **验收**：新用户通过 README 在 10 分钟内安装并运行 LoopForge，完成一次简单代码阅读或修改任务。
+
+---
+
+## v0.18 Skill Packages：多文件技能包
+
+**状态**：📋 待开始（v0.17 MVP 之后）
+
+在 instruction-only Skills 已经过真实使用验证后，再扩展完整的多文件 Skill Package。这个阶段不阻塞首个 MVP 发布。
+
+**核心范围**：
+- 支持 `SKILL.md` 同目录下的 `references/`、`templates/`、`examples/` 和 `scripts/`
+- 技能资源清单和相对路径解析
+- 递归目录、路径穿越与符号链接安全校验
+- 单资源文件和整个技能包的大小限制
+- 三级渐进披露：元数据目录 → `SKILL.md` 主流程 → 附属资源按需读取
+- 附属资源不自动全部注入 prompt；脚本不自动执行，仍经过现有 `bash` 和 PermissionGate
+
+**学习重点**：多文件技能包的数据模型、按需资源加载、技能资源和普通 workspace 文件的边界，以及为什么 Skill Package 不是 Plugin System。
+
+**验收**：一个项目技能可以在 `SKILL.md` 中引用 `references/security.md` 和 `templates/report.md`，模型激活技能后按需读取这些资源；路径穿越和 symlink 资源会被拒绝，脚本不会绕过现有权限系统。
 
 ---
 

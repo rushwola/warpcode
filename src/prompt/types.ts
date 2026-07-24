@@ -15,6 +15,7 @@ import type { ToolRegistry } from "../tools/registry.js";
 import type { LlmMessage, LlmToolDefinition } from "../llm/provider.js";
 import type { LoadedProjectInstructions } from "../memory/instructions/types.js";
 import type { LoadedMemory } from "../memory/episodic/types.js";
+import type { ActiveSkill, SkillListEntry } from "../memory/skills/types.js";
 
 /**
  * 一段可注入到**静态** system prompt 的内容。
@@ -85,8 +86,11 @@ export interface SystemPromptSources {
    * 会话内保持不变，作为 priority=200 静态段注入 system prompt。
    */
   memory: LoadedMemory | null;
+  /** v0.13：渐进披露第一层使用的可用技能元数据快照。 */
+  skills?: SkillListEntry[];
+  /** v0.13：当前激活技能的完整正文；未激活时为 null。 */
+  activeSkill?: ActiveSkill | null;
   // 未来扩展，加字段即可，不碰核心组装逻辑：
-  // activeSkill: SkillSection | null;              // v0.13
   // mode: AgentMode;                               // v0.15.1
 }
 

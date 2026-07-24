@@ -201,6 +201,64 @@ describe("runAgent", () => {
     ).toBe(true);
   });
 
+  it("refreshes the static system prompt between tool-loop rounds", async () => {
+    const provider = new MockProvider([
+      [
+        {
+          type: "tool_call_done",
+          toolCall: { type: "tool_call", id: "skill_1", name: "activate", input: {} },
+        },
+        {
+          type: "message_done",
+          message: {
+            role: "assistant",
+            content: [{ type: "tool_call", id: "skill_1", name: "activate", input: {} }],
+          },
+        },
+      ],
+      [
+        {
+          type: "message_done",
+          message: { role: "assistant", content: [{ type: "text", text: "done" }] },
+        },
+      ],
+    ]);
+    let promptText = "BASE PROMPT";
+    const registry = new ToolRegistry();
+    registry.register({
+      name: "activate",
+      description: "activate",
+      inputSchema: { type: "object", properties: {}, required: [] },
+      isReadOnly: true,
+      isConcurrencySafe: false,
+      async run() {
+        promptText = "BASE PROMPT\n\nACTIVE SKILL BODY";
+        return { content: "activated" };
+      },
+    });
+
+    await runAgent({
+      provider,
+      model: "test-model",
+      messages: [
+        { role: "system", content: [{ type: "text", text: promptText }] },
+        ...baseMessages,
+      ],
+      tools: registry,
+      toolExecutor: new ToolExecutor(registry, new PermissionGate(DEFAULT_PERMISSION_POLICY)),
+      toolExecutionContext: createToolContext(process.cwd()),
+      getStaticSystemPrompt: () => ({
+        role: "system",
+        content: [{ type: "text", text: promptText }],
+      }),
+    });
+
+    const firstText = provider.requests[0].messages[0].content[0];
+    const secondText = provider.requests[1].messages[0].content[0];
+    expect(firstText).toEqual({ type: "text", text: "BASE PROMPT" });
+    expect(secondText).toEqual({ type: "text", text: "BASE PROMPT\n\nACTIVE SKILL BODY" });
+  });
+
   it("returns provider error details when the model provider fails", async () => {
     const provider = new MockProvider([
       [

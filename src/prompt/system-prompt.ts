@@ -17,6 +17,7 @@ import type { PromptSection, SystemPromptSources } from "./types.js";
 import type { InstructionScope, LoadedInstruction } from "../memory/instructions/types.js";
 import { MAX_INSTRUCTION_FILE_SIZE } from "../memory/instructions/load.js";
 import { buildMemoryPromptSection } from "./memory-section.js";
+import type { ActiveSkill, SkillListEntry } from "../memory/skills/types.js";
 
 /**
  * 核心身份段（priority=10）。
@@ -148,6 +149,54 @@ function buildMemoryEducationSection(
   };
 }
 
+/** Skill 工具教育段（priority=45），只在工具真实可用时注入。 */
+function buildSkillEducationSection(
+  tools: SystemPromptSources["tools"],
+): PromptSection | null {
+  if (tools.get("skill") === undefined) return null;
+
+  return {
+    heading: "# Skill Tool Usage Guide",
+    priority: 45,
+    body: [
+      "Before performing a task that clearly matches an available skill's description or when-to-use guidance, you MUST call the skill tool and load that skill first.",
+      "This requirement applies especially when the user asks for code review, test writing, refactoring, or bug fixing and a matching skill is available. Do not begin the specialized task before the skill tool result succeeds.",
+      "If the request is general explanation, ordinary implementation, or does not clearly match a listed skill, continue without loading one.",
+      "Only one skill can be active at a time. Loading another skill replaces the current one; use name \"unload\" to return to base behavior.",
+      "After a skill loads successfully, its complete guidance becomes active in the next model round. Follow that guidance before continuing the user's task.",
+    ].join("\n"),
+  };
+}
+
+/** 渐进披露第一层（priority=90）：仅列元数据，不展开任何技能正文。 */
+function buildAvailableSkillsSection(skills: SkillListEntry[]): PromptSection | null {
+  if (skills.length === 0) return null;
+
+  const lines = skills.map((skill) => {
+    const when = skill.whenToUse ? ` When to use: ${skill.whenToUse}` : "";
+    const visibility = skill.userInvocable ? "" : " [model-only]";
+    return `- ${skill.name} — ${skill.description}${when} (${skill.source})${visibility}`;
+  });
+
+  return {
+    heading: "# Available Skills",
+    priority: 90,
+    body: lines.join("\n"),
+  };
+}
+
+/** 渐进披露第二层（priority=300）：只展开当前活跃技能的完整正文。 */
+function buildActiveSkillSection(activeSkill: ActiveSkill): PromptSection {
+  const warning = activeSkill.truncated
+    ? "\n\n_[Skill content was truncated at the 16KB limit.]_"
+    : "";
+  return {
+    heading: `# Active Skill: ${activeSkill.name}`,
+    priority: 300,
+    body: `The following skill is active. Follow its guidance for the current task.\n\n${activeSkill.body}${warning}`,
+  };
+}
+
 /**
  * scope 到 prompt 段标题标签的映射。
  *
@@ -257,6 +306,13 @@ export function buildStaticSystemPrompt(
   const memoryEducationSection = buildMemoryEducationSection(sources.tools);
   if (memoryEducationSection) sections.push(memoryEducationSection);
 
+  // v0.13：skill 工具教育（priority=45）和可用技能目录（priority=90）。
+  // 目录只暴露元数据；完整正文必须等激活后才进入 priority=300 段。
+  const skillEducationSection = buildSkillEducationSection(sources.tools);
+  if (skillEducationSection) sections.push(skillEducationSection);
+  const availableSkillsSection = buildAvailableSkillsSection(sources.skills ?? []);
+  if (availableSkillsSection) sections.push(availableSkillsSection);
+
   // v0.11：项目指令段（priority=100）
   // 将 memory 层加载的结构化数据格式化为 prompt 文本
   if (sources.projectInstructions) {
@@ -269,6 +325,12 @@ export function buildStaticSystemPrompt(
   // 记忆在 bootstrap 启动时加载一次，会话内静态复用，享受 prompt caching。
   if (sources.memory) {
     sections.push(buildMemoryPromptSection(sources.memory));
+  }
+
+  // v0.13：活跃技能正文（priority=300）。加载/卸载时 Runtime 重建静态前缀，
+  // 这是按需指导生效所必需且可预期的一次 prompt cache 变化。
+  if (sources.activeSkill) {
+    sections.push(buildActiveSkillSection(sources.activeSkill));
   }
 
   // 按 priority 升序排序（小的在前，大的在后——LLM 对末尾注意力更高）

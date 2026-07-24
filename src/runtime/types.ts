@@ -73,6 +73,12 @@ export interface RuntimeEvents extends Record<string, unknown[]> {
 
   /** provider 错误（模型服务返回错误、网络问题等）。在 turnComplete 之前触发。 */
   error: [message: string];
+
+  /** v0.13：技能加载成功，事件名是加载结果。 */
+  skillLoaded: [name: string];
+
+  /** v0.13：技能卸载（当前活跃技能变为无）。 */
+  skillUnloaded: [];
 }
 
 /**

@@ -56,7 +56,7 @@ LoopForge 的模块组织以类人智能体隐喻为指导。这个隐喻不是�
 | **长期记忆** | `src/memory/` | 跨会话稳定，启动时加载 | 静态 system prompt，按 priority 排序 | ✅ |
 | ├ 配置记忆（项目约定）| `memory/instructions/` | v0.11: AGENTS.md 等 | priority=100 | ✅ |
 | ├ 经验记忆（AI 积累）| `memory/episodic/` | v0.12: 自主记忆 | priority=200 | ✅ |
-| └ 技能记忆 | `memory/skills/` | v0.13: 任务技能包 | priority=300 | ✅ |
+| └ 技能记忆 | `memory/skills/` | v0.13: 任务技能包（注册表 + 内置技能 + 项目技能） | 目录 priority=90；活跃正文 priority=300 | 技能切换时重建 |
 | **工作记忆** | `src/working-memory/` | 每轮变化，有限容量 | 动态注入（最新 user 前） | ❌ |
 | ├ 对话历史裁剪 | `working-memory/context.*` | v0.8 已有（原 `src/context/`）| messages 主体 | 部分 |
 | ├ Todo 状态 | `working-memory/todo/` | v0.9 已有（原 `src/todo/`）| 动态 system 消息 | ❌ |
@@ -74,7 +74,7 @@ LoopForge 的模块组织以类人智能体隐喻为指导。这个隐喻不是�
 3. **念头组装是唯一入口**：`assembleModelInput()` 是把记忆/历史/工具组装成模型输入的唯一地方，`run-agent.ts` 不应自己拼 messages
 4. **新增记忆类型的扩展方式**：在 `src/memory/` 下加子目录，实现 `loadXxx(): PromptSection[]`，在 `system-prompt.ts` 的 sources 里加一个字段即可——不改 agent loop、不改 CLI、不改工具
 
-> **注意**：本文档反映 v0.11.5 完成后的当前架构状态。runtime 契约层、认知架构目录（memory/working-memory/prompt）都已到位。
+> **注意**：本文档反映 v0.13 完成后的当前架构状态。runtime 契约层、认知架构目录以及按需 Skills 都已到位。
 
 ---
 
@@ -145,7 +145,7 @@ LoopForge 是一个从零实现的本地编程 Agent Harness。采用分层架�
 
 ## 目录结构
 
-> **状态说明**：以下目录结构反映当前 v0.12 状态。src/runtime/ 是 harness 对外契约层，其余按认知架构组织。
+> **状态说明**：以下目录结构反映当前 v0.13 状态。src/runtime/ 是 harness 对外契约层，其余按认知架构组织。
 
 ```
 src/
@@ -171,7 +171,19 @@ src/
 │   │   ├── slug-validator.ts # kebab-case + 路径穿越防护
 │   │   ├── size.ts           # UTF-8 字节级安全截断
 │   │   └── types.ts
-│   └── skills/               # 任务技能包（v0.13 预留）
+│   └── skills/               # v0.13 任务技能包（注册表 + 内置技能 + 项目技能加载）
+│       ├── registry.ts       # SkillRegistry：注册、查找、加载、卸载
+│       ├── types.ts          # SkillDefinition、SkillSource 类型
+│       ├── bundled/          # 内置技能（code-review/test-writer/refactor/bug-fix）
+│       │   ├── registry.ts   # registerAllBundledSkills()
+│       │   ├── code-review.ts
+│       │   ├── test-writer.ts
+│       │   ├── refactor.ts
+│       │   └── bug-fix.ts
+│       └── project/          # 项目技能（.loopforge/skills/<name>/SKILL.md）
+│           ├── discover.ts   # 扫描加载
+│           ├── frontmatter.ts # frontmatter 解析
+│           └── validate.ts   # 技能名校验
 │
 ├── working-memory/           # 工作记忆（每轮变化，动态注入，有限容量）
 │   ├── context.ts            # 上下文裁剪主入口（原 src/context/index.ts）
@@ -255,7 +267,9 @@ src/
 │   ├── grep.ts               # 内容搜索
 │   ├── edit-file.ts          # 编辑文件
 │   ├── write-file.ts         # 写入文件
-│   ├── bash.ts               # Shell 命令执行
+│   ├── write-memory.ts        # write_memory two-phase 持久记忆工具
+│   ├── skill-tool.ts          # v0.13：模型按需加载/卸载技能
+│   ├── bash.ts                # Shell 命令执行
 │   ├── web-search.ts         # 网络搜索
 │   └── web-fetch.ts          # 网页抓取
 │
@@ -585,9 +599,12 @@ buildStaticSystemPrompt(sources: SystemPromptSources): LlmMessage
 - priority=10: 核心身份
 - priority=20: 工具使用规则
 - priority=30: Todo 使用教育
+- priority=40: Persistent Memory 写入教育
+- priority=45: Skill tool 使用教育（skill 工具注册时）
+- priority=90: Available Skills 元数据目录（渐进披露第一层）
 - priority=100: Project Instructions（v0.11）
 - priority=200: Episodic Memory（v0.12）
-- priority=300: Active Skill（v0.13）
+- priority=300: Active Skill 完整正文（v0.13，渐进披露第二层）
 - priority=500: Mode 提示（Plan Mode 等，v0.15.1）
 
 ---
@@ -602,9 +619,9 @@ buildStaticSystemPrompt(sources: SystemPromptSources): LlmMessage
 |--------|------|------|
 | `memory/instructions/` | v0.11 | 项目指令文件（AGENTS.md/CLAUDE.md 等），文件发现、冲突检测 |
 | `memory/episodic/` | v0.12 | AI 自主积累的经验事实，write_memory 工具写入 |
-| `memory/skills/` | v0.13 | 任务技能包（code-review、test-writer），按 `/skill` 加载 |
+| `memory/skills/` | v0.13 | 内置/项目任务技能，启动只披露目录，按 `/skill` 或模型工具加载完整正文 |
 
-**关键设计**：长期记忆的共同特征是"启动时加载，会话内不变（或变化频率极低）"，适合放在静态 system prompt 享受 prompt caching。
+**关键设计**：长期记忆通常在启动时加载为稳定结构；Skills 是有意识的例外——技能目录启动时加载且稳定，活跃正文按任务切换。加载/卸载时 Runtime 只重建静态 system prompt，并由 `runAgent` 在每个模型 round 前取得最新前缀，因此模型通过工具加载技能后，同一用户任务的下一 round 即可生效。技能状态不写入 session metadata，resume 时默认回到无活跃技能。
 
 #### `src/working-memory/` - 工作记忆
 
@@ -1149,7 +1166,7 @@ src/context/
 ### v0.9 Skill System
 
 ```
-src/skills/
+src/memory/skills/
 ├── registry.ts           # 技能注册
 ├── loader.ts             # 技能加载
 └── executor.ts           # 技能执行

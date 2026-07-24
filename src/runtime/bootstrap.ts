@@ -16,6 +16,10 @@ import { createWebSearchTool } from "../tools/web-search.js";
 import { createSearchProvider } from "../web/search-provider-factory.js";
 import { updateTodoTool } from "../working-memory/todo/tool.js";
 import { writeMemoryTool } from "../tools/write-memory.js";
+import { createSkillTool } from "../tools/skill-tool.js";
+import { SkillRegistry } from "../memory/skills/registry.js";
+import { registerAllBundledSkills } from "../memory/skills/bundled/registry.js";
+import { discoverProjectSkills } from "../memory/skills/project/discover.js";
 import type { GhCliCapabilities } from "../tools/gh-detect.js";
 
 /**
@@ -133,6 +137,14 @@ export type AppDependencies = {
   memory: import("../memory/episodic/types.js").LoadedMemory | null;
 
   /**
+   * v0.13：可用技能及当前 runtime 的活跃技能状态。
+   *
+   * 注册表由 skill tool 和 AgentRuntime 共享；工具只改变注册表并返回 metadata，
+   * Runtime 在边界上据此重建 system prompt 和发 UI 事件。
+   */
+  skillRegistry: SkillRegistry;
+
+  /**
    * v0.11：预构建的静态 System Prompt。
    *
    * 由 buildStaticSystemPrompt() 在 bootstrap 阶段一次性构建，包含身份、
@@ -213,7 +225,26 @@ export async function createAppDependencies(
   const { detectGhCli } = await import("../tools/gh-detect.js");
   const ghCaps = await detectGhCli(workspace);
 
-  // ─── 第五步：注册工具 ────────────────────────────────────────────────
+  // ─── 第五步：初始化技能注册表 ──────────────────────────────────────
+  // 内置技能始终可用；项目技能只扫描工作区内 `.loopforge/skills/`，同名时覆盖内置。
+  // 项目目录损坏不影响 agent 启动，失败时保留 bundled-only 能力。
+  const skillRegistry = new SkillRegistry();
+  registerAllBundledSkills(skillRegistry);
+  try {
+    const discovered = await discoverProjectSkills(workspace.root);
+    for (const warning of discovered.warnings) console.warn(warning);
+    for (const skill of discovered.skills) {
+      const replacedBuiltIn = skillRegistry.find(skill.name)?.source === "built-in";
+      skillRegistry.register(skill);
+      if (replacedBuiltIn) {
+        console.log(`[skills] Project skill overrides built-in: ${skill.name}`);
+      }
+    }
+  } catch (err) {
+    console.warn(`[skills] Failed to load project skills: ${(err as Error).message}`);
+  }
+
+  // ─── 第六步：注册工具 ────────────────────────────────────────────────
   // 工具注册表是"能力中心"：有哪些工具、每个工具的 schema 是什么、
   // 实际执行逻辑在哪里，全部在这里集中注册。
   const tools = new ToolRegistry();
@@ -232,6 +263,12 @@ export async function createAppDependencies(
   // write_memory 是 two-phase 写入工具，权限门会强制用户确认。
   if (process.env.LOOPFORGE_DISABLE_MEMORY !== "1") {
     tools.register(writeMemoryTool);
+  }
+
+  // v0.13 Skills：只在确实存在可用技能时暴露模型工具。
+  // 模型触发的加载改变后续行为，因此工具按非只读动作走现有权限确认。
+  if (skillRegistry.list().length > 0) {
+    tools.register(createSkillTool(skillRegistry));
   }
 
   // 命令执行工具：风险最高，有独立的 bash-risk 分类器做二级拦截。
@@ -305,6 +342,8 @@ export async function createAppDependencies(
     workspaceRoot: workspace.root,
     projectInstructions,
     memory,
+    skills: skillRegistry.list(),
+    activeSkill: null,
   });
 
   // ─── 第十二步：返回完整的依赖图谱 ────────────────────────────────────
@@ -324,6 +363,7 @@ export async function createAppDependencies(
     },
     projectInstructions,
     memory,
+    skillRegistry,
     staticSystemMessage,
   };
 }

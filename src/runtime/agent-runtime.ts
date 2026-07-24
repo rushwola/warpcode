@@ -26,6 +26,8 @@ import type { ToolExecutionContext } from "../tools/types.js";
 import type { TodoItem } from "../working-memory/todo/types.js";
 import type { LoadedProjectInstructions } from "../memory/instructions/types.js";
 import type { LoadedMemory, MemoryEntry } from "../memory/episodic/types.js";
+import type { ActiveSkill, SkillListEntry } from "../memory/skills/types.js";
+import { buildStaticSystemPrompt } from "../prompt/system-prompt.js";
 import { TypedEventEmitter } from "./typed-emitter.js";
 import type { RuntimeEvents, SessionPreparationResult } from "./types.js";
 
@@ -48,6 +50,11 @@ export class AgentRuntime {
    * system prompt 在调用 runAgent 时拼接：[staticSystemMessage, ...history]
    */
   private history: LlmMessage[];
+  /**
+   * 当前静态 system prompt。大部分会话期间不变；v0.13 只有技能加载/卸载时重建。
+   * 单独持有而非改写 deps，避免组合根构建的依赖对象变成隐式可变状态。
+   */
+  private staticSystemMessage: LlmMessage;
   /** 是否已命名会话（第一条用户消息时自动命名） */
   private hasAutoNamed = false;
   /** runtime 是否已关闭 */
@@ -57,6 +64,7 @@ export class AgentRuntime {
     this.deps = deps;
     this.runningSession = sessionResult.runningSession;
     this.history = [...(sessionResult.initialMessages ?? [])];
+    this.staticSystemMessage = deps.staticSystemMessage;
     this.hasAutoNamed = this.history.length > 0;
   }
 
@@ -110,7 +118,40 @@ export class AgentRuntime {
    * 主要供调试/检查使用，UI 层通常不需要。
    */
   getStaticSystemMessage(): LlmMessage {
-    return this.deps.staticSystemMessage;
+    return this.staticSystemMessage;
+  }
+
+  /** 获取可用于 UI 展示的技能列表快照。 */
+  getSkills(): SkillListEntry[] {
+    return this.deps.skillRegistry.list();
+  }
+
+  /** 当前活跃技能名；技能状态不随 session resume 持久化。 */
+  getActiveSkillName(): string | null {
+    return this.deps.skillRegistry.getActive()?.name ?? null;
+  }
+
+  /**
+   * 用户显式通过交互入口加载技能。
+   * `userInvocable=false` 只允许模型经 skill tool + 权限确认激活。
+   */
+  async loadSkill(name: string): Promise<void> {
+    const skill = this.deps.skillRegistry.find(name);
+    if (!skill) throw new Error(`Skill not found: ${name}`);
+    if (!skill.userInvocable) {
+      throw new Error(`Skill is not user-invocable: ${name}`);
+    }
+
+    const active = await this.deps.skillRegistry.load(name);
+    this.rebuildStaticSystemMessage();
+    this.events.emit("skillLoaded", active.name);
+  }
+
+  /** 用户显式卸载当前技能；无活跃技能时也保持幂等。 */
+  unloadSkill(): void {
+    this.deps.skillRegistry.unload();
+    this.rebuildStaticSystemMessage();
+    this.events.emit("skillUnloaded");
   }
 
   // ─── 操作方法 ─────────────────────────────────────────────
@@ -165,7 +206,8 @@ export class AgentRuntime {
     const result = await runAgent({
       provider: this.deps.provider,
       model: this.deps.env.model,
-      messages: [this.deps.staticSystemMessage, ...this.history],
+      messages: [this.staticSystemMessage, ...this.history],
+      getStaticSystemPrompt: () => this.staticSystemMessage,
       tools: this.deps.tools,
       toolExecutor: this.deps.toolExecutor,
       toolExecutionContext,
@@ -178,6 +220,18 @@ export class AgentRuntime {
           const entry = readMemoryWrittenEntry(toolResult.metadata);
           if (entry) {
             this.events.emit("memoryWritten", entry);
+          }
+
+          const skillChange = readSkillChange(toolResult.metadata);
+          if (skillChange) {
+            // skill tool 的 commit 已先原子更新 registry；Runtime 随即重建 prompt。
+            // runAgent 在下一 model round 通过 getter 取得这里生成的新消息。
+            this.rebuildStaticSystemMessage();
+            if (skillChange.kind === "loaded") {
+              this.events.emit("skillLoaded", skillChange.name);
+            } else {
+              this.events.emit("skillUnloaded");
+            }
           }
         },
         onUsage: (usage) => this.events.emit("usage", usage),
@@ -209,6 +263,18 @@ export class AgentRuntime {
     });
   }
 
+  /** 仅替换 Skills 相关段，复用 bootstrap 已确定的其他静态来源。 */
+  private rebuildStaticSystemMessage(): void {
+    this.staticSystemMessage = buildStaticSystemPrompt({
+      tools: this.deps.tools,
+      workspaceRoot: this.deps.workspace.root,
+      projectInstructions: this.deps.projectInstructions,
+      memory: this.deps.memory,
+      skills: this.deps.skillRegistry.list(),
+      activeSkill: this.deps.skillRegistry.getActive(),
+    });
+  }
+
   /**
    * 清空对话历史（仅内存，不删除 session log 文件）。
    * 对应 /clear 命令。
@@ -227,6 +293,18 @@ export class AgentRuntime {
     this.events.removeAllListeners();
     await this.runningSession.sessionLog.close();
   }
+}
+
+/** 识别 skill tool 的结构化结果；其他工具 metadata 不受影响。 */
+function readSkillChange(
+  metadata: Record<string, unknown> | undefined,
+): { kind: "loaded"; name: string } | { kind: "unloaded" } | null {
+  if (!metadata) return null;
+  if (metadata.kind === "skill_unloaded") return { kind: "unloaded" };
+  if (metadata.kind === "skill_loaded" && typeof metadata.name === "string") {
+    return { kind: "loaded", name: metadata.name };
+  }
+  return null;
 }
 
 /**

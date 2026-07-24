@@ -37,7 +37,7 @@ describe("buildMemoryPromptSection", () => {
     const section = buildMemoryPromptSection(memory([entry()]));
 
     expect(section.priority).toBe(200);
-    expect(section.body).toContain("# Memory");
+    expect(section.heading).toBe("# Memory");
     expect(section.body).toContain("某时刻的观察");
     expect(section.body).toContain("必须验证后再采信");
     vi.useRealTimers();

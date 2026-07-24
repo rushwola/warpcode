@@ -22,7 +22,7 @@ import type { PermissionPrompt } from "../permissions/types.js";
 import type { TodoItem } from "../working-memory/todo/types.js";
 import type { LoadedProjectInstructions } from "../memory/instructions/types.js";
 import type { LoadedMemory } from "../memory/episodic/types.js";
-import type { AgentRuntime } from "../runtime/agent-runtime.js";
+import type { AgentRuntime } from "../runtime/index.js";
 
 // ─── 纯展示辅助函数 ──────────────────────────────────────────────
 
@@ -279,6 +279,14 @@ export async function runCliRuntime(runtime: AgentRuntime): Promise<void> {
     console.log(`\n✅ Memory saved: ${displayPath} (${entry.type})\n`);
   });
 
+  runtime.events.on("skillLoaded", (name) => {
+    console.log(`\n✅ Loaded skill: ${name}\n`);
+  });
+
+  runtime.events.on("skillUnloaded", () => {
+    console.log("\n✅ Skill unloaded\n");
+  });
+
   runtime.events.on("permissionRequested", (request, response) => {
     // permissionRequested 处理程序不能是 async（EventEmitter 不 await listener），
     // 用立即执行的 async IIFE 完成读取和应答
@@ -323,7 +331,7 @@ export async function runCliRuntime(runtime: AgentRuntime): Promise<void> {
   console.log("LoopForge");
   console.log("A from-scratch local coding agent harness.");
   console.log("");
-  console.log("Type your message. Use /exit to quit. Use /clear to reset chat history.");
+  console.log("Type your message. Use /exit to quit, /clear to reset history, or /skill list for skills.");
   console.log("");
 
   // ─── 主循环 ─────────────────────────────────────────────
@@ -340,6 +348,40 @@ export async function runCliRuntime(runtime: AgentRuntime): Promise<void> {
       if (userInput === "/clear") {
         runtime.clearHistory();
         console.log("Chat history cleared.");
+        continue;
+      }
+
+      if (userInput === "/skill" || userInput.startsWith("/skill ")) {
+        const args = userInput.slice("/skill".length).trim().split(/\s+/).filter(Boolean);
+        if (args.length !== 1) {
+          console.log("Usage: /skill list | /skill unload | /skill <name>");
+          continue;
+        }
+
+        const command = args[0];
+        if (command === "list") {
+          const skills = runtime.getSkills();
+          console.log("Available skills:");
+          for (const skill of skills) {
+            const active = skill.active ? " *" : "";
+            const visibility = skill.userInvocable ? "" : ", model-only";
+            console.log(
+              `  /skill ${skill.name}${active} - ${skill.description} (${skill.source}${visibility})`,
+            );
+          }
+          continue;
+        }
+
+        try {
+          if (command === "unload") {
+            runtime.unloadSkill();
+          } else {
+            await runtime.loadSkill(command);
+          }
+        } catch (error) {
+          console.log(`Error: ${error instanceof Error ? error.message : String(error)}`);
+          console.log("Use /skill list to see available skills.");
+        }
         continue;
       }
 

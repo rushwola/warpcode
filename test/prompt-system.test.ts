@@ -210,7 +210,80 @@ describe("buildStaticSystemPrompt", () => {
     expect(text).not.toContain("Use write_memory");
   });
 
-  it("generates consistent output for same inputs (cache-friendly)", () => {
+  it("progressively discloses skill metadata and active body", () => {
+    const tools = new ToolRegistry();
+    tools.register({
+      name: "skill",
+      description: "test",
+      inputSchema: { type: "object", properties: {}, required: [] },
+      isReadOnly: false,
+      isConcurrencySafe: false,
+      async run() { return { content: "ok" }; },
+    });
+    const skills = [{
+      name: "code-review",
+      description: "Review changes",
+      whenToUse: "When reviewing a diff",
+      userInvocable: true,
+      source: "built-in" as const,
+      active: false,
+    }];
+
+    const inactive = buildStaticSystemPrompt({
+      tools,
+      workspaceRoot: TEST_WORKSPACE,
+      projectInstructions: null,
+      memory: null,
+      skills,
+      activeSkill: null,
+    });
+    const inactiveText = inactive.content[0].type === "text" ? inactive.content[0].text : "";
+    expect(inactiveText).toContain("# Skill Tool Usage Guide");
+    expect(inactiveText).toContain("# Available Skills");
+    expect(inactiveText).toContain("MUST call the skill tool");
+    expect(inactiveText).toContain("code-review — Review changes");
+    expect(inactiveText).not.toContain("FULL PRIVATE BODY");
+
+    const active = buildStaticSystemPrompt({
+      tools,
+      workspaceRoot: TEST_WORKSPACE,
+      projectInstructions: null,
+      memory: null,
+      skills: [{ ...skills[0], active: true }],
+      activeSkill: {
+        name: "code-review",
+        description: "Review changes",
+        whenToUse: "When reviewing a diff",
+        userInvocable: true,
+        source: "built-in",
+        body: "FULL PRIVATE BODY",
+        truncated: false,
+      },
+    });
+    const activeText = active.content[0].type === "text" ? active.content[0].text : "";
+    expect(activeText).toContain("# Active Skill: code-review");
+    expect(activeText).toContain("FULL PRIVATE BODY");
+    expect(activeText.indexOf("# Memory")).toBe(-1);
+    expect(activeText.indexOf("# Available Skills")).toBeLessThan(
+      activeText.indexOf("# Active Skill: code-review"),
+    );
+  });
+
+  it("does not include skill education when the skill tool is unavailable", () => {
+    const msg = buildStaticSystemPrompt({
+      tools: new ToolRegistry(),
+      workspaceRoot: TEST_WORKSPACE,
+      projectInstructions: null,
+      memory: null,
+      skills: [],
+      activeSkill: null,
+    });
+    const text = msg.content[0].type === "text" ? msg.content[0].text : "";
+    expect(text).not.toContain("# Skill Tool Usage Guide");
+    expect(text).not.toContain("# Available Skills");
+  });
+
+  it("generates consistent output for same inputs (cache-friendly)",() => {
     const tools = new ToolRegistry();
     const msg1 = buildStaticSystemPrompt({ tools, workspaceRoot: TEST_WORKSPACE, projectInstructions: null, memory: null });
     const msg2 = buildStaticSystemPrompt({ tools, workspaceRoot: TEST_WORKSPACE, projectInstructions: null, memory: null });

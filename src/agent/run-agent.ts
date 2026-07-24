@@ -123,6 +123,12 @@ export type RunAgentInput = {
   tools: ToolRegistry;
   toolExecutor: ToolExecutor;
   toolExecutionContext: ToolExecutionContext;
+  /**
+   * v0.13：在每个模型 round 前取得最新静态 system prompt。
+   * skill tool 会在同一个 agent run 中改变活跃技能，这个窄 getter 让下一 round
+   * 立即看到重建后的 prompt，同时避免 agent loop 依赖 SkillRegistry 或 Runtime。
+   */
+  getStaticSystemPrompt?: () => LlmMessage;
   maxTurns?: number;
   /** 运行中的会话上下文，用于自动记录 token 用量 */
   runningSession?: RunningSession;
@@ -184,6 +190,18 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
   const enhancedExecContext = enhanceContextWithTodoState(input);
 
   for (let turnIndex = 0; turnIndex < maxTurns; turnIndex++) {
+    /**
+     * v0.13：如果提供了 system prompt getter，当前 round 开始前刷新第一条消息。
+     * skill tool 通过 onToolResult 回调执行后已经在 Runtime 端重建了 prompt，
+     * 这里通过 getter 拿到最新版本，保证同一次用户任务中加载技能后下一 round 生效。
+     */
+    if (input.getStaticSystemPrompt) {
+      const latest = input.getStaticSystemPrompt();
+      if (messages.length > 0 && messages[0].role === "system") {
+        messages[0] = latest;
+      }
+    }
+
     /**
      * 执行一轮模型调用。
      *
