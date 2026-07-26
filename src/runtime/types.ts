@@ -16,6 +16,7 @@ import type { TodoItem } from "../working-memory/todo/types.js";
 import type { PermissionPrompt } from "../permissions/types.js";
 import type { LoadedProjectInstructions } from "../memory/instructions/types.js";
 import type { AgentStopReason } from "../agent/run-agent.js";
+import type { HookExecutionResult } from "../hooks/types.js";
 
 /**
  * Runtime 对外公开的事件 map。
@@ -79,6 +80,9 @@ export interface RuntimeEvents extends Record<string, unknown[]> {
 
   /** v0.13：技能卸载（当前活跃技能变为无）。 */
   skillUnloaded: [];
+
+  /** v0.14：单个 Hook 执行完成；用于 CLI/TUI 观察，不参与内核控制流。 */
+  hookExecuted: [result: HookExecutionResult];
 }
 
 /**

@@ -197,6 +197,15 @@ async function askPermission(
   rl: ReturnType<typeof createInterface>,
   request: PermissionPrompt,
 ): Promise<boolean> {
+  if (request.kind === "hook_trust") {
+    console.log("\n[hook trust]");
+    console.log(request.message);
+    const answer = (await rl.question("Enable project Hooks for this Runtime? [y/N] "))
+      .trim()
+      .toLowerCase();
+    return answer === "y" || answer === "yes";
+  }
+
   console.log(`\n[permission] ${request.toolName}`);
   console.log(request.message);
 
@@ -285,6 +294,17 @@ export async function runCliRuntime(runtime: AgentRuntime): Promise<void> {
 
   runtime.events.on("skillUnloaded", () => {
     console.log("\n✅ Skill unloaded\n");
+  });
+
+  runtime.events.on("hookExecuted", (result) => {
+    const shouldShow = process.env.LOOPFORGE_DEBUG === "1" || result.rejected || result.error;
+    if (!shouldShow) return;
+
+    const status = result.rejected ? "rejected" : result.error ? "failed" : "ok";
+    console.log(
+      `[hooks] ${result.event}: ${result.hookName} ${status} (${result.durationMs}ms)` +
+        (result.error ? ` — ${result.error}` : ""),
+    );
   });
 
   runtime.events.on("permissionRequested", (request, response) => {

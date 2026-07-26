@@ -95,6 +95,19 @@ describe("session-reader", () => {
         toolResult: { type: "tool_result", toolCallId: "1", content: "result", isError: false },
       },
       {
+        type: "hook_execution",
+        execution: {
+          hookId: "hook-1",
+          hookEvent: "afterToolCall",
+          hookName: "audit",
+          command: "./audit.sh",
+          startedAt: "2026-07-25T00:00:00.000Z",
+          durationMs: 4,
+          outcome: "success",
+          exitCode: 0,
+        },
+      },
+      {
         type: "message",
         message: { role: "assistant", content: [{ type: "text", text: "完成" }] },
       },

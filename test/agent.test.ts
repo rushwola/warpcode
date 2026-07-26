@@ -380,6 +380,72 @@ describe("runAgent", () => {
     );
     expect(firstResult).toBeDefined();
   });
+
+  it("runs model/tool lifecycle hooks in order", async () => {
+    const events: string[] = [];
+    const provider = new MockProvider([
+      [
+        { type: "tool_call_done", toolCall: { type: "tool_call", id: "call_1", name: "echo", input: { value: "x" } } },
+        { type: "message_done", message: { role: "assistant", content: [{ type: "tool_call", id: "call_1", name: "echo", input: { value: "x" } }] } },
+      ],
+      [
+        { type: "message_done", message: { role: "assistant", content: [{ type: "text", text: "done" }] } },
+      ],
+    ]);
+    const registry = new ToolRegistry();
+    registry.register(echoTool);
+
+    const result = await runAgent({
+      provider,
+      model: "test-model",
+      messages: baseMessages,
+      tools: registry,
+      toolExecutor: new ToolExecutor(registry, new PermissionGate(DEFAULT_PERMISSION_POLICY)),
+      toolExecutionContext: createToolContext(process.cwd()),
+      hooks: {
+        beforeModelRound: async ({ roundIndex }) => {
+          events.push(`before-model-${roundIndex}`);
+          return { rejected: false };
+        },
+        afterModelRound: async ({ roundIndex }) => {
+          events.push(`after-model-${roundIndex}`);
+        },
+        afterToolCall: async ({ toolCall }) => {
+          events.push(`after-tool-${toolCall.name}`);
+        },
+      },
+    });
+
+    expect(result.stopReason).toBe("done");
+    expect(events).toEqual([
+      "before-model-0",
+      "after-model-0",
+      "after-tool-echo",
+      "before-model-1",
+      "after-model-1",
+    ]);
+  });
+
+  it("does not call the provider when beforeModelRound rejects", async () => {
+    const provider = new MockProvider([]);
+    const registry = new ToolRegistry();
+
+    const result = await runAgent({
+      provider,
+      model: "test-model",
+      messages: baseMessages,
+      tools: registry,
+      toolExecutor: new ToolExecutor(registry, new PermissionGate(DEFAULT_PERMISSION_POLICY)),
+      toolExecutionContext: createToolContext(process.cwd()),
+      hooks: {
+        beforeModelRound: async () => ({ rejected: true, reason: "budget exceeded" }),
+      },
+    });
+
+    expect(provider.requests).toHaveLength(0);
+    expect(result.stopReason).toBe("error");
+    expect(result.providerError).toContain("budget exceeded");
+  });
 });
 
 class MockProvider implements LlmProvider {

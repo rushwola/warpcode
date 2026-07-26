@@ -21,6 +21,9 @@ import { SkillRegistry } from "../memory/skills/registry.js";
 import { registerAllBundledSkills } from "../memory/skills/bundled/registry.js";
 import { discoverProjectSkills } from "../memory/skills/project/discover.js";
 import type { GhCliCapabilities } from "../tools/gh-detect.js";
+import { HookRegistry } from "../hooks/registry.js";
+import { HookExecutor } from "../hooks/executor.js";
+import { loadHooksConfig } from "../hooks/config.js";
 
 /**
  * 应用启动依赖。
@@ -143,6 +146,12 @@ export type AppDependencies = {
    * Runtime 在边界上据此重建 system prompt 和发 UI 事件。
    */
   skillRegistry: SkillRegistry;
+
+  /** v0.14：启动时加载的项目 Hook 注册表。 */
+  hookRegistry: HookRegistry;
+
+  /** v0.14：受控执行 Hook 命令的执行器。 */
+  hookExecutor: HookExecutor;
 
   /**
    * v0.11：预构建的静态 System Prompt。
@@ -346,7 +355,15 @@ export async function createAppDependencies(
     activeSkill: null,
   });
 
-  // ─── 第十二步：返回完整的依赖图谱 ────────────────────────────────────
+  // ─── 第十二步：加载并校验项目 Hook ────────────────────────────────────
+  // Hook 配置可以执行任意命令，因此一旦文件存在就严格校验；信任确认由每个 AgentRuntime
+  // 在首次用户 turn 前完成。配置只在启动时加载一次，保证当前 runtime 行为稳定可审计。
+  const hooksConfig = await loadHooksConfig(workspace.root);
+  const hookRegistry = new HookRegistry();
+  hookRegistry.loadFromConfig(hooksConfig);
+  const hookExecutor = new HookExecutor(hookRegistry, workspace.root);
+
+  // ─── 第十三步：返回完整的依赖图谱 ────────────────────────────────────
   // 所有基础设施组装完成，作为一个整体返回给上层使用。
   return {
     env,
@@ -364,6 +381,8 @@ export async function createAppDependencies(
     projectInstructions,
     memory,
     skillRegistry,
+    hookRegistry,
+    hookExecutor,
     staticSystemMessage,
   };
 }

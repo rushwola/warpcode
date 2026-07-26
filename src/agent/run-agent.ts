@@ -104,6 +104,27 @@ export type RunAgentCallbacks = {
   onTodoUpdated?: (items: TodoItem[]) => void | Promise<void>;
 };
 
+export type RunAgentHooks = {
+  /** 模型请求发送前执行；返回 rejected 表示不发起本轮请求。 */
+  beforeModelRound?(input: {
+    roundIndex: number;
+    messageCount: number;
+    estimatedInputTokens: number;
+  }): Promise<{ rejected: boolean; reason?: string }>;
+
+  /** 模型 stream 正常消费完成后执行，只观察、不改变控制流。 */
+  afterModelRound?(input: {
+    roundIndex: number;
+    toolCallCount: number;
+  }): Promise<void>;
+
+  /** 每个工具执行完成后执行；调用方同时提供原始调用和配对结果。 */
+  afterToolCall?(input: {
+    toolCall: LlmToolCallContent;
+    result: LlmToolResultContent;
+  }): Promise<void>;
+};
+
 /**
  * runAgent 的输入依赖。
  *
@@ -133,6 +154,8 @@ export type RunAgentInput = {
   /** 运行中的会话上下文，用于自动记录 token 用量 */
   runningSession?: RunningSession;
   callbacks?: RunAgentCallbacks;
+  /** v0.14：生命周期 Hook 的窄接口；主循环不依赖具体 Hook 实现。 */
+  hooks?: RunAgentHooks;
 };
 
 /**
@@ -213,6 +236,7 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
      */
     const turn = await runOneModelTurn({
       ...input,
+      roundIndex: turnIndex,
       messages,
       toolExecutionContext: enhancedExecContext,
     });
@@ -274,6 +298,7 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
       toolExecutionContext: enhancedExecContext,
       runningSession: input.runningSession,
       callbacks: input.callbacks,
+      hooks: input.hooks,
     });
 
     /**
@@ -328,7 +353,7 @@ type ModelTurnResult = {
  * 其余为对话历史。
  */
 async function runOneModelTurn(
-  input: RunAgentInput & { messages: LlmMessage[] },
+  input: RunAgentInput & { messages: LlmMessage[]; roundIndex: number },
 ): Promise<ModelTurnResult> {
   /**
    * 本轮模型调用最终完成的 assistant message。
@@ -383,6 +408,24 @@ async function runOneModelTurn(
   // assembler 不感知 UI，原始 contextResult 通过 meta 返回，由 run-agent 层分发事件。
   await input.callbacks?.onContextPrepared?.(modelInput.meta.contextResult);
 
+  /**
+   * v0.14：模型请求真正发出前执行 beforeModelRound Hook。
+   * estimatedInputTokens 直接复用 Context Manager 已完成的估算，不重复实现 token 计算。
+   */
+  const beforeRound = await input.hooks?.beforeModelRound?.({
+    roundIndex: input.roundIndex,
+    messageCount: modelInput.messages.length,
+    estimatedInputTokens: modelInput.meta.contextResult.tokenCount,
+  });
+
+  if (beforeRound?.rejected) {
+    return {
+      toolCalls: [],
+      stopReason: AgentStopReasons.Error,
+      providerError: `beforeModelRound hook rejected this model request: ${beforeRound.reason ?? "no reason provided"}`,
+    };
+  }
+
   for await (const event of input.provider.streamChat({
     model: input.model,
     messages: modelInput.messages,
@@ -431,6 +474,12 @@ async function runOneModelTurn(
     : assistantMessage
       ? getToolCalls(assistantMessage)
       : [];
+
+  /** afterModelRound 只覆盖正常完成的模型请求；provider error 由 onError Hook 处理。 */
+  await input.hooks?.afterModelRound?.({
+    roundIndex: input.roundIndex,
+    toolCallCount: toolCalls.length,
+  });
 
   return { assistantMessage, toolCalls };
 }
@@ -494,6 +543,7 @@ async function executeToolCalls(input: {
   toolExecutionContext: ToolExecutionContext;
   runningSession?: RunningSession;
   callbacks?: RunAgentCallbacks;
+  hooks?: RunAgentHooks;
 }): Promise<LlmToolResultContent[]> {
   const results: LlmToolResultContent[] = [];
 
@@ -503,6 +553,13 @@ async function executeToolCalls(input: {
 
   for (const toolCall of input.toolCalls) {
     const result = await input.toolExecutor.execute(toolCall, input.toolExecutionContext);
+
+    /**
+     * v0.14：在工具结果持久化和 UI 通知前运行后置 Hook。
+     * 这里同时持有原始 toolCall 和对应 result，避免 Runtime 从 toolCallId 或 metadata 猜工具名。
+     */
+    await input.hooks?.afterToolCall?.({ toolCall, result });
+
     results.push(result);
     // Agent 层内聚：自动记录工具结果事件到 session log
     await input.runningSession?.recordToolResult(result);

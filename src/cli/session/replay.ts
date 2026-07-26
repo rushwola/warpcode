@@ -45,6 +45,7 @@ export async function runReplaySession(
   // 按顺序回放事件
   let messageCount = 0;
   let toolCallCount = 0;
+  let hookCount = 0;
 
   for (const event of events) {
     switch (event.type) {
@@ -97,9 +98,27 @@ export async function runReplaySession(
         console.log();
         break;
       }
+
+      case "hook_execution": {
+        hookCount++;
+        const execution = event.execution;
+        const status = execution.outcome === "success" ? "✅" : "⚠️";
+        console.log(
+          `${status} Hook ${execution.hookEvent}: ${execution.hookName} ` +
+            `(${execution.outcome}, ${execution.durationMs}ms)`,
+        );
+        const errorPreview = execution.stderrPreview || execution.stdoutPreview;
+        if (execution.outcome !== "success" && errorPreview) {
+          console.log(`  ${errorPreview}`);
+        }
+        console.log();
+        break;
+      }
     }
   }
 
   console.log("══════════════════════════════════════════════════");
-  console.log(`回放完成！共 ${messageCount} 条消息，${toolCallCount} 次工具调用`);
+  console.log(
+    `回放完成！共 ${messageCount} 条消息，${toolCallCount} 次工具调用，${hookCount} 次 Hook 执行`,
+  );
 }

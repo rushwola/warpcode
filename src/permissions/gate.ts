@@ -45,6 +45,11 @@ const EDIT_TOOLS = new Set(["edit_file", "write_file"]);
 export class PermissionGate {
   constructor(private readonly policy: PermissionPolicy) {}
 
+  /** 当前 Runtime 的权限模式，供 Hook 信任门等安全流程判断是否能询问用户。 */
+  getMode(): PermissionMode {
+    return this.policy.mode;
+  }
+
   /**
    * 检查一次工具调用是否允许进入执行流程。
    *

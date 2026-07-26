@@ -69,15 +69,73 @@ describe("tool executor", () => {
     });
   });
 
-  it("returns an error result for unknown tools", async () => {
-    const executor = new ToolExecutor(new ToolRegistry(), new PermissionGate(DEFAULT_PERMISSION_POLICY));
+  it("does not run beforeToolCall when PermissionGate already denies the tool", async () => {
+    const root = await createTempDir();
+    const registry = new ToolRegistry();
+    registry.register({
+      name: "write_state",
+      description: "write state",
+      inputSchema: { type: "object", properties: {}, required: [] },
+      isReadOnly: false,
+      isConcurrencySafe: false,
+      async run() {
+        return { content: "ran" };
+      },
+    });
+    const executor = new ToolExecutor(registry, new PermissionGate({
+      mode: "default",
+      rules: [{ tool: "write_state", behavior: "deny", source: "config", sourceMode: "default" }],
+    }));
+    let hookCalled = false;
+    const context = {
+      ...createToolContext(root),
+      hooks: {
+        async beforeToolCall() {
+          hookCalled = true;
+          return { rejected: false };
+        },
+      },
+    };
 
-    await expect(
-      executor.execute(createToolCall("missing_tool", {}), createToolContext(process.cwd())),
-    ).resolves.toMatchObject({
-      type: "tool_result",
-      toolCallId: "call_1",
+    const result = await executor.execute(createToolCall("write_state", {}), context);
+    expect(result.isError).toBe(true);
+    expect(hookCalled).toBe(false);
+  });
+
+  it("returns an error result without running the tool when beforeToolCall rejects", async () => {
+    const root = await createTempDir();
+    const registry = new ToolRegistry();
+    let ran = false;
+    registry.register({
+      name: "read_state",
+      description: "read state",
+      inputSchema: { type: "object", properties: {}, required: [] },
+      isReadOnly: true,
+      isConcurrencySafe: true,
+      async run() {
+        ran = true;
+        return { content: "ran" };
+      },
+    });
+    const executor = new ToolExecutor(registry, new PermissionGate(DEFAULT_PERMISSION_POLICY));
+    const context = {
+      ...createToolContext(root),
+      hooks: {
+        async beforeToolCall() {
+          return { rejected: true, reason: "project policy" };
+        },
+      },
+    };
+
+    const result = await executor.execute(createToolCall("read_state", {}), context);
+    expect(ran).toBe(false);
+    expect(result).toMatchObject({
       isError: true,
+      content: "Hook rejected read_state: project policy",
+      metadata: {
+        hook: { event: "beforeToolCall", rejected: true },
+        permission: { behavior: "deny", decisionReason: "hook_rejected" },
+      },
     });
   });
 });

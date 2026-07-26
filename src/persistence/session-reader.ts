@@ -67,8 +67,8 @@ export async function readSessionEvents(
 /**
  * 从会话事件流中重建 LLM 上下文。
  *
- * 只保留 type 为 "message" 的事件，跳过生命周期事件（session_start）
- * 和工具过程事件（tool_call/tool_result）。
+ * 只保留 type 为 "message" 的事件，跳过生命周期事件（session_start）、
+ * 工具过程事件（tool_call/tool_result）和 Hook 审计事件（hook_execution）。
  *
  * 注意：tool_result 已经被包装成 message 事件回灌给模型，所以这里直接用 message 即可。
  */

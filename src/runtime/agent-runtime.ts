@@ -19,6 +19,7 @@
 import { generateMessageId } from "../llm/message-id.js";
 import type { LlmMessage, LlmUsage } from "../llm/provider.js";
 import { runAgent } from "../agent/run-agent.js";
+import type { RunAgentHooks } from "../agent/run-agent.js";
 import type { AppDependencies } from "./bootstrap.js";
 import type { RunningSession } from "../session/running-session.js";
 import { writeSessionMetadata } from "../persistence/session-metadata.js";
@@ -27,6 +28,11 @@ import type { TodoItem } from "../working-memory/todo/types.js";
 import type { LoadedProjectInstructions } from "../memory/instructions/types.js";
 import type { LoadedMemory, MemoryEntry } from "../memory/episodic/types.js";
 import type { ActiveSkill, SkillListEntry } from "../memory/skills/types.js";
+import type {
+  HookBatchResult,
+  HookEvent,
+  HookExecutionMode,
+} from "../hooks/types.js";
 import { buildStaticSystemPrompt } from "../prompt/system-prompt.js";
 import { TypedEventEmitter } from "./typed-emitter.js";
 import type { RuntimeEvents, SessionPreparationResult } from "./types.js";
@@ -57,6 +63,10 @@ export class AgentRuntime {
   private staticSystemMessage: LlmMessage;
   /** 是否已命名会话（第一条用户消息时自动命名） */
   private hasAutoNamed = false;
+  /** 项目命令 Hook 的本 Runtime 信任状态；不会随 session resume 持久化。 */
+  private hookTrust: "unasked" | "trusted" | "denied" = "unasked";
+  /** 并发生命周期边界共享同一次询问，避免首批匹配 Hook 重复弹出信任提示。 */
+  private hookTrustRequest: Promise<boolean> | undefined;
   /** runtime 是否已关闭 */
   private closed = false;
 
@@ -188,9 +198,96 @@ export class AgentRuntime {
       this.hasAutoNamed = true;
     }
 
-    // 3. 构造权限应答桥：ToolExecutionContext.requestPermission 实现为事件触发
+    const commonHookContext = () => ({
+      sessionId: this.runningSession.sessionId,
+      cwd: this.deps.workspace.root,
+      timestamp: new Date().toISOString(),
+    });
+
+    const runAgentHooks: RunAgentHooks = {
+      beforeModelRound: async (input) => {
+        const batch = await this.executeHooks(
+          "beforeModelRound",
+          { ...commonHookContext(), ...input },
+          "rejecting",
+        );
+        return { rejected: batch.rejected, reason: batch.reason };
+      },
+      afterModelRound: async (input) => {
+        await this.executeHooks(
+          "afterModelRound",
+          { ...commonHookContext(), ...input },
+          "observing",
+        );
+      },
+      afterToolCall: async ({ toolCall, result }) => {
+
+        await this.executeHooks(
+          "afterToolCall",
+          {
+            ...commonHookContext(),
+            tool: {
+              id: toolCall.id,
+              name: toolCall.name,
+              isError: result.isError === true,
+            },
+          },
+          "observing",
+          toolCall.name,
+        );
+
+        if (isFileWriteTool(toolCall.name) && !result.isError) {
+          const file = readFileWriteMetadata(result.metadata);
+          if (file?.approvalStatus === "approved") {
+            const batch = await this.executeHooks(
+              "afterFileWrite",
+              { ...commonHookContext(), file },
+              "observing",
+              toolCall.name,
+            );
+            if (batch.executedCount > 0) {
+              // 格式化器可能再次改写文件；强制模型重新 read_file 建立真实快照。
+              this.deps.toolBusinessContext.readTracker.forget(file.path);
+            }
+          }
+        }
+
+        if (toolCall.name === "bash") {
+          const command = readBashMetadata(result.metadata);
+          if (command) {
+            await this.executeHooks(
+              "afterCommand",
+              { ...commonHookContext(), command },
+              "observing",
+              toolCall.name,
+            );
+          }
+        }
+      },
+    };
+
+    // 4. 构造权限应答桥：ToolExecutionContext.requestPermission 实现为事件触发
     const toolExecutionContext: ToolExecutionContext = {
       businessContext: this.deps.toolBusinessContext,
+      hooks: {
+        beforeToolCall: async ({ toolCall, isReadOnly }) => {
+          const batch = await this.executeHooks(
+            "beforeToolCall",
+            {
+              ...commonHookContext(),
+              tool: {
+                id: toolCall.id,
+                name: toolCall.name,
+                input: summarizeToolInput(toolCall.input),
+                isReadOnly,
+              },
+            },
+            "rejecting",
+            toolCall.name,
+          );
+          return { rejected: batch.rejected, reason: batch.reason };
+        },
+      },
       requestPermission: async (request) => {
         // 等待 UI 层通过事件应答
         return new Promise<{ status: "approved" | "rejected" }>((resolve) => {
@@ -202,7 +299,7 @@ export class AgentRuntime {
       },
     };
 
-    // 4. 调用 runAgent，callbacks 直接转发为 runtime 事件
+    // 5. 调用 runAgent，callbacks 直接转发为 runtime 事件
     const result = await runAgent({
       provider: this.deps.provider,
       model: this.deps.env.model,
@@ -212,6 +309,7 @@ export class AgentRuntime {
       toolExecutor: this.deps.toolExecutor,
       toolExecutionContext,
       runningSession: this.runningSession,
+      hooks: runAgentHooks,
       callbacks: {
         onTextDelta: (text) => this.events.emit("textDelta", text),
         onToolCall: (toolCall) => this.events.emit("toolCall", toolCall),
@@ -244,23 +342,114 @@ export class AgentRuntime {
       },
     });
 
-    // 5. 更新历史（去掉第一条 system prompt，只保留对话历史）
+    // 6. 更新历史（去掉第一条 system prompt，只保留对话历史）
     this.history = result.messages.slice(1);
 
-    // 6. 记录轮次
+    // 7. 记录轮次
     await this.runningSession.recordTurn();
 
-    // 7. 处理 stop reason，触发对应事件
+    // 8. provider/agent 错误先触发 onError Hook，再通知 UI；Hook 失败不会覆盖原始错误。
     if (result.stopReason === "error" && result.providerError) {
+      await this.executeHooks(
+        "onError",
+        { ...commonHookContext(), source: "agent", error: result.providerError },
+        "observing",
+      );
       this.events.emit("error", result.providerError);
     }
 
-    // 8. 通知 turn 完成
+    // 9. user turn 的同步 Hook 全部结束后，UI 才收到 turnComplete。
+    await this.executeHooks(
+      "afterUserTurn",
+      {
+        ...commonHookContext(),
+        turnCount: result.turnCount,
+        stopReason: result.stopReason,
+        usage: this.runningSession.currentUsage,
+      },
+      "observing",
+    );
+
     this.events.emit("turnComplete", {
       stopReason: result.stopReason,
       turnCount: result.turnCount,
       providerError: result.providerError,
     });
+  }
+
+  /**
+   * 某个生命周期边界确实匹配到项目命令时，才建立本 Runtime 的 Hook 信任。
+   *
+   * 返回 false 只表示跳过 project Hook；进程内 callback 仍由 executeHooks 正常执行。
+   * dontAsk 模式无法弹出交互，按安全默认值直接拒绝。bypassPermissions 也不会自动信任
+   * 仓库命令，因为 Hook 不在普通工具权限策略的授权范围内。
+   */
+  private async ensureHookTrust(event: HookEvent, matcher?: string): Promise<boolean> {
+    const matchingHooks = this.deps.hookRegistry.listMatchingProjectHooks(event, matcher);
+    if (matchingHooks.length === 0) return true;
+    if (this.hookTrust === "trusted") return true;
+    if (this.hookTrust === "denied") return false;
+
+    if (this.deps.toolExecutor.permissionGate.getMode() === "dontAsk") {
+      this.hookTrust = "denied";
+      return false;
+    }
+
+    // 多个并发生命周期边界可能在首次确认完成前同时到达。所有调用共享同一个 Promise，
+    // 保证当前 Runtime 只出现一次信任提示，最终状态也只由这次回答决定。
+    if (!this.hookTrustRequest) {
+      const summary = matchingHooks
+        .map((hook) => {
+          const match = hook.match ? ` (match: ${hook.match})` : "";
+          return `- ${hook.event}${match}: ${hook.command}`;
+        })
+        .join("\n");
+
+      this.hookTrustRequest = new Promise<boolean>((resolve) => {
+        this.events.emit(
+          "permissionRequested",
+          {
+            kind: "hook_trust",
+            toolName: "hooks",
+            message:
+              "A matching project Hook is ready to run at this lifecycle boundary:\n" +
+              `${summary}\n\nEnable project Hooks for this Runtime?`,
+          },
+          {
+            approve: () => resolve(true),
+            deny: () => resolve(false),
+          },
+        );
+      });
+    }
+
+    const trusted = await this.hookTrustRequest;
+    this.hookTrust = trusted ? "trusted" : "denied";
+    this.hookTrustRequest = undefined;
+    return trusted;
+  }
+
+  /** 执行 Hook 后先持久化审计日志，再向交互入口广播观察事件。 */
+  private async executeHooks(
+    event: HookEvent,
+    context: Record<string, unknown>,
+    mode: HookExecutionMode,
+    matcher?: string,
+  ): Promise<HookBatchResult> {
+    const includeProjectHooks = await this.ensureHookTrust(event, matcher);
+    const batch = await this.deps.hookExecutor.execute(event, context, {
+      mode,
+      includeProjectHooks,
+      ...(matcher !== undefined ? { matcher } : {}),
+    });
+
+    for (const log of batch.logs) {
+      await this.runningSession.recordHookExecution(log);
+    }
+    for (const result of batch.results) {
+      this.events.emit("hookExecuted", result);
+    }
+    return batch;
   }
 
   /** 仅替换 Skills 相关段，复用 bootstrap 已确定的其他静态来源。 */
@@ -293,6 +482,75 @@ export class AgentRuntime {
     this.events.removeAllListeners();
     await this.runningSession.sessionLog.close();
   }
+}
+
+/** 严格识别文件写入工具的成功 metadata，避免 write_memory 等含 path 的工具误触。 */
+function readFileWriteMetadata(
+  metadata: Record<string, unknown> | undefined,
+): {
+  path: string;
+  created: boolean;
+  oldSizeBytes?: number;
+  newSizeBytes?: number;
+  approvalStatus: "approved";
+} | null {
+  if (!metadata || metadata.approvalStatus !== "approved" || typeof metadata.path !== "string") {
+    return null;
+  }
+  if (metadata.oldSizeBytes !== undefined && typeof metadata.oldSizeBytes !== "number") return null;
+  if (metadata.newSizeBytes !== undefined && typeof metadata.newSizeBytes !== "number") return null;
+  return {
+    path: metadata.path,
+    created: metadata.created === true,
+    ...(typeof metadata.oldSizeBytes === "number" ? { oldSizeBytes: metadata.oldSizeBytes } : {}),
+    ...(typeof metadata.newSizeBytes === "number" ? { newSizeBytes: metadata.newSizeBytes } : {}),
+    approvalStatus: "approved",
+  };
+}
+
+/** 严格识别 bash 完成 metadata；非零 exitCode 仍是有效命令完成事件。 */
+function readBashMetadata(
+  metadata: Record<string, unknown> | undefined,
+): {
+  text: string;
+  riskLevel: string;
+  exitCode: number | null;
+  timedOut: boolean;
+} | null {
+  if (
+    !metadata ||
+    typeof metadata.command !== "string" ||
+    typeof metadata.riskLevel !== "string" ||
+    (metadata.exitCode !== null && typeof metadata.exitCode !== "number") ||
+    typeof metadata.timedOut !== "boolean"
+  ) {
+    return null;
+  }
+  return {
+    text: metadata.command,
+    riskLevel: metadata.riskLevel,
+    exitCode: metadata.exitCode,
+    timedOut: metadata.timedOut,
+  };
+}
+
+function isFileWriteTool(name: string): boolean {
+  return name === "edit_file" || name === "write_file";
+}
+
+/**
+ * beforeToolCall 只给外部脚本必要摘要。文件内容、替换文本等大字段不直接发送，
+ * 既降低敏感信息暴露，也让 stdin 上下文大小可控。
+ */
+function summarizeToolInput(input: unknown): Record<string, unknown> {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return {};
+  const raw = input as Record<string, unknown>;
+  const summary: Record<string, unknown> = {};
+  for (const key of ["path", "command", "query", "url", "name"]) {
+    const value = raw[key];
+    if (typeof value === "string") summary[key] = value.slice(0, 2_000);
+  }
+  return summary;
 }
 
 /** 识别 skill tool 的结构化结果；其他工具 metadata 不受影响。 */

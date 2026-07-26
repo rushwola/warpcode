@@ -82,6 +82,22 @@ export class ToolExecutor {
       return createToolResult(toolCall.id, createPermissionDeniedResult(decision));
     }
 
+    /**
+     * v0.14：PermissionGate 允许工具进入执行流程后，再运行 beforeToolCall Hook。
+     *
+     * 这个顺序保证 Hook 只能收紧权限：策略已经 deny 的调用不会触发 Hook；Hook 返回允许
+     * 也不能跳过后续 prepared-action 权限检查和用户确认。Hook 拒绝不是暂停等待，而是立即
+     * 返回错误 tool_result，让模型根据理由调整方案。
+     */
+    const hookDecision = await context.hooks?.beforeToolCall({
+      toolCall,
+      isReadOnly: tool.isReadOnly,
+    });
+
+    if (hookDecision?.rejected) {
+      return createToolResult(toolCall.id, createHookRejectedResult(toolCall.name, hookDecision.reason));
+    }
+
     try {
       /**
        * 第二步：执行工具。
@@ -230,6 +246,25 @@ function createUserRejectedResult(toolName: string, decision: PermissionDecision
       permission: {
         behavior: "deny",
         decisionReason: decision.behavior === "confirm" ? "user_rejected" : decision.decisionReason,
+      },
+    },
+  };
+}
+
+/** beforeToolCall Hook 拒绝后生成可回灌模型的标准工具错误。 */
+function createHookRejectedResult(toolName: string, reason?: string): ToolResult {
+  const detail = reason?.trim() || "A configured beforeToolCall hook rejected this action.";
+  return {
+    content: `Hook rejected ${toolName}: ${detail}`,
+    isError: true,
+    metadata: {
+      hook: {
+        event: "beforeToolCall",
+        rejected: true,
+      },
+      permission: {
+        behavior: "deny",
+        decisionReason: "hook_rejected",
       },
     },
   };

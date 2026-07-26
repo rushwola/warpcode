@@ -1,4 +1,5 @@
 import type { LlmMessage, LlmToolCallContent, LlmToolResultContent, LlmUsage } from "../llm/provider.js";
+import type { HookExecutionLog } from "../hooks/types.js";
 import type { TodoItem } from "../working-memory/todo/types.js";
 import { writeSessionMetadata } from "../persistence/session-metadata.js";
 import type { SessionLog } from "../persistence/session-log.js";
@@ -152,6 +153,15 @@ export class RunningSession {
    */
   async recordToolResult(toolResult: LlmToolResultContent): Promise<void> {
     await this.sessionLog.write({ type: "tool_result", toolResult });
+  }
+
+  /**
+   * 记录一次 Hook 执行。
+   *
+   * Hook 日志用于审计和 replay，但不属于对话消息；resume 时 `rebuildMessages()` 会自然跳过。
+   */
+  async recordHookExecution(execution: HookExecutionLog): Promise<void> {
+    await this.sessionLog.write({ type: "hook_execution", execution });
   }
 
   // ========================================================================

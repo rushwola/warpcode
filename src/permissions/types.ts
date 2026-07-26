@@ -131,6 +131,13 @@ export type PermissionCheckInput = {
 };
 
 export type PermissionPrompt = {
+  /**
+   * 权限提示类别。
+   *
+   * `tool` 是普通工具确认；`hook_trust` 表示是否信任当前项目配置的自动命令。
+   * 字段可选以保持既有调用兼容，缺省按 tool 处理。
+   */
+  kind?: "tool" | "hook_trust";
   /** 请求权限的工具名，例如 edit_file、write_file、bash。 */
   toolName: string;
   /** 展示给用户的确认说明，也可作为拒绝类 tool_result.content 的基础文案。 */

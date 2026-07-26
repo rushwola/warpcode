@@ -8,6 +8,7 @@ import type {
   LlmToolCallContent,
   LlmToolResultContent,
 } from "../llm/provider.js";
+import type { HookExecutionLog } from "../hooks/types.js";
 
 /**
  * session log 中的一行事件。
@@ -35,6 +36,11 @@ export type SessionLogEvent =
   | {
       type: "tool_result";
       toolResult: LlmToolResultContent;
+    }
+  | {
+      /** v0.14：Hook 执行审计事件，不进入 LLM 上下文。 */
+      type: "hook_execution";
+      execution: HookExecutionLog;
     };
 
 /**

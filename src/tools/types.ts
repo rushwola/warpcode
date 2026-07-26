@@ -58,6 +58,20 @@ export type ToolExecutionContext = {
    * 不直接询问用户。
    */
   requestPermission(prompt: PermissionPrompt): Promise<PermissionPromptResult>;
+
+  /**
+   * v0.14：工具执行边界的窄 Hook 接口。
+   *
+   * Hook 在 PermissionGate 已允许工具进入执行流程后调用，只能增加限制，不能把 deny
+   * 改成 allow，也不能跳过 prepared-action 的二次权限检查。把接口放在执行控制上下文，
+   * 而不是 ToolBusinessContext，是为了避免具体工具感知 Hook 编排。
+   */
+  hooks?: {
+    beforeToolCall(input: {
+      toolCall: LlmToolCallContent;
+      isReadOnly: boolean;
+    }): Promise<{ rejected: boolean; reason?: string }>;
+  };
 };
 
 /** 兼容既有命名：工具业务逻辑接收的上下文。 */
