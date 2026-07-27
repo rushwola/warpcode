@@ -17,6 +17,7 @@ import { createSearchProvider } from "../web/search-provider-factory.js";
 import { updateTodoTool } from "../working-memory/todo/tool.js";
 import { writeMemoryTool } from "../tools/write-memory.js";
 import { createSkillTool } from "../tools/skill-tool.js";
+import { createSubagentTool } from "../tools/subagent-tool.js";
 import { SkillRegistry } from "../memory/skills/registry.js";
 import { registerAllBundledSkills } from "../memory/skills/bundled/registry.js";
 import { discoverProjectSkills } from "../memory/skills/project/discover.js";
@@ -305,7 +306,20 @@ export async function createAppDependencies(
     tools.register(webFetchTool);
   }
 
-  // ─── 第八步：组装工具执行器 ──────────────────────────────────────────
+  // ─── 第八步：注册只读子 Agent 工具 ─────────────────────────────────────
+  // 必须在其他工具完成注册后、主 ToolExecutor 和静态 system prompt 构建前注册：
+  // - 工具工厂只捕获 provider/model/workspace/父 ToolRegistry 这组窄依赖，
+  //   不引用尚未完成的 AppDependencies，也不依赖主 ToolExecutor；
+  // - 子 Agent 每次运行时从固定白名单复制四个文件工具，因此父 registry 中包含
+  //   run_subagent 本身也不会形成递归能力。
+  tools.register(createSubagentTool({
+    provider,
+    model: env.model,
+    parentTools: tools,
+    workspace,
+  }));
+
+  // ─── 第九步：组装工具执行器 ──────────────────────────────────────────
   // ToolExecutor 是工具系统的"运行时"：它拿到 tool call → 查注册表 →
   // 过权限门 → 执行 prepare → 可能要用户确认 → 执行 commit → 返回结果。
   //

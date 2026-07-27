@@ -283,6 +283,40 @@ describe("buildStaticSystemPrompt", () => {
     expect(text).not.toContain("# Available Skills");
   });
 
+  it("includes subagent education only when run_subagent is available", () => {
+    const withoutTool = buildStaticSystemPrompt({
+      tools: new ToolRegistry(),
+      workspaceRoot: TEST_WORKSPACE,
+      projectInstructions: null,
+      memory: null,
+    });
+    const withoutText = withoutTool.content[0].type === "text"
+      ? withoutTool.content[0].text
+      : "";
+    expect(withoutText).not.toContain("# Parallel Code Exploration with Sub-agents");
+
+    const tools = new ToolRegistry();
+    tools.register({
+      name: "run_subagent",
+      description: "subagent",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      isReadOnly: true,
+      isConcurrencySafe: false,
+      async run() {
+        return { content: "done" };
+      },
+    });
+    const withTool = buildStaticSystemPrompt({
+      tools,
+      workspaceRoot: TEST_WORKSPACE,
+      projectInstructions: null,
+      memory: null,
+    });
+    const withText = withTool.content[0].type === "text" ? withTool.content[0].text : "";
+    expect(withText).toContain("# Parallel Code Exploration with Sub-agents");
+    expect(withText).toContain("Maximum 5 sub-agents");
+  });
+
   it("generates consistent output for same inputs (cache-friendly)",() => {
     const tools = new ToolRegistry();
     const msg1 = buildStaticSystemPrompt({ tools, workspaceRoot: TEST_WORKSPACE, projectInstructions: null, memory: null });

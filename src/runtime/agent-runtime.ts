@@ -18,8 +18,7 @@
 
 import { generateMessageId } from "../llm/message-id.js";
 import type { LlmMessage, LlmUsage } from "../llm/provider.js";
-import { runAgent } from "../agent/run-agent.js";
-import type { RunAgentHooks } from "../agent/run-agent.js";
+import { runAgent, type RunAgentHooks } from "../agent/run-agent.js";
 import type { AppDependencies } from "./bootstrap.js";
 import type { RunningSession } from "../session/running-session.js";
 import { writeSessionMetadata } from "../persistence/session-metadata.js";
@@ -300,47 +299,51 @@ export class AgentRuntime {
     };
 
     // 5. 调用 runAgent，callbacks 直接转发为 runtime 事件
-    const result = await runAgent({
-      provider: this.deps.provider,
-      model: this.deps.env.model,
-      messages: [this.staticSystemMessage, ...this.history],
-      getStaticSystemPrompt: () => this.staticSystemMessage,
-      tools: this.deps.tools,
-      toolExecutor: this.deps.toolExecutor,
-      toolExecutionContext,
-      runningSession: this.runningSession,
-      hooks: runAgentHooks,
-      callbacks: {
-        onTextDelta: (text) => this.events.emit("textDelta", text),
-        onToolCall: (toolCall) => this.events.emit("toolCall", toolCall),
-        onToolResult: (toolResult) => {
-          this.events.emit("toolResult", toolResult);
-          const entry = readMemoryWrittenEntry(toolResult.metadata);
-          if (entry) {
-            this.events.emit("memoryWritten", entry);
-          }
-
-          const skillChange = readSkillChange(toolResult.metadata);
-          if (skillChange) {
-            // skill tool 的 commit 已先原子更新 registry；Runtime 随即重建 prompt。
-            // runAgent 在下一 model round 通过 getter 取得这里生成的新消息。
-            this.rebuildStaticSystemMessage();
-            if (skillChange.kind === "loaded") {
-              this.events.emit("skillLoaded", skillChange.name);
-            } else {
-              this.events.emit("skillUnloaded");
-            }
-          }
-        },
-        onUsage: (usage) => this.events.emit("usage", usage),
-        onContextPrepared: (ctxResult) => {
-          if (ctxResult.wasTrimmed) {
-            this.events.emit("contextTrimmed", ctxResult);
-          }
-        },
-        onTodoUpdated: (items) => this.events.emit("todoUpdated", items),
+    const result = await runAgent(
+      {
+        provider: this.deps.provider,
+        model: this.deps.env.model,
+        getStaticSystemPrompt: () => this.staticSystemMessage,
+        tools: this.deps.tools,
+        toolExecutor: this.deps.toolExecutor,
       },
-    });
+      {
+        messages: [this.staticSystemMessage, ...this.history],
+        toolExecutionContext,
+        runningSession: this.runningSession,
+        hooks: runAgentHooks,
+        callbacks: {
+          onTextDelta: (text) => this.events.emit("textDelta", text),
+          onToolCall: (toolCall) => this.events.emit("toolCall", toolCall),
+          onToolResult: (toolResult) => {
+            this.events.emit("toolResult", toolResult);
+            const entry = readMemoryWrittenEntry(toolResult.metadata);
+            if (entry) {
+              this.events.emit("memoryWritten", entry);
+            }
+
+            const skillChange = readSkillChange(toolResult.metadata);
+            if (skillChange) {
+              // skill tool 的 commit 已先原子更新 registry；Runtime 随即重建 prompt。
+              // runAgent 在下一 model round 通过 getter 取得这里生成的新消息。
+              this.rebuildStaticSystemMessage();
+              if (skillChange.kind === "loaded") {
+                this.events.emit("skillLoaded", skillChange.name);
+              } else {
+                this.events.emit("skillUnloaded");
+              }
+            }
+          },
+          onUsage: (usage) => this.events.emit("usage", usage),
+          onContextPrepared: (ctxResult) => {
+            if (ctxResult.wasTrimmed) {
+              this.events.emit("contextTrimmed", ctxResult);
+            }
+          },
+          onTodoUpdated: (items) => this.events.emit("todoUpdated", items),
+        },
+      },
+    );
 
     // 6. 更新历史（去掉第一条 system prompt，只保留对话历史）
     this.history = result.messages.slice(1);

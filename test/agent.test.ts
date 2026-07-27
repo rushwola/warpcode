@@ -43,14 +43,18 @@ describe("runAgent", () => {
     ]);
     const registry = new ToolRegistry();
 
-    const result = await runAgent({
-      provider,
-      model: "test-model",
-      messages: baseMessages,
-      tools: registry,
-      toolExecutor: new ToolExecutor(registry, new PermissionGate(DEFAULT_PERMISSION_POLICY)),
-      toolExecutionContext: createToolContext(process.cwd()),
-    });
+    const result = await runAgent(
+      {
+        provider,
+        model: "test-model",
+        tools: registry,
+        toolExecutor: new ToolExecutor(registry, new PermissionGate(DEFAULT_PERMISSION_POLICY)),
+      },
+      {
+        messages: baseMessages,
+        toolExecutionContext: createToolContext(process.cwd()),
+      },
+    );
 
     expect(result.stopReason).toBe("done");
     expect(result.turnCount).toBe(1);
@@ -90,14 +94,18 @@ describe("runAgent", () => {
     const registry = new ToolRegistry();
     registry.register(echoTool);
 
-    const result = await runAgent({
-      provider,
-      model: "test-model",
-      messages: baseMessages,
-      tools: registry,
-      toolExecutor: new ToolExecutor(registry, new PermissionGate(DEFAULT_PERMISSION_POLICY)),
-      toolExecutionContext: createToolContext(process.cwd()),
-    });
+    const result = await runAgent(
+      {
+        provider,
+        model: "test-model",
+        tools: registry,
+        toolExecutor: new ToolExecutor(registry, new PermissionGate(DEFAULT_PERMISSION_POLICY)),
+      },
+      {
+        messages: baseMessages,
+        toolExecutionContext: createToolContext(process.cwd()),
+      },
+    );
 
     expect(result.stopReason).toBe("done");
     expect(result.turnCount).toBe(2);
@@ -163,14 +171,18 @@ describe("runAgent", () => {
     registry.register(globTool);
     registry.register(readFileTool);
 
-    const result = await runAgent({
-      provider,
-      model: "test-model",
-      messages: baseMessages,
-      tools: registry,
-      toolExecutor: new ToolExecutor(registry, new PermissionGate(DEFAULT_PERMISSION_POLICY)),
-      toolExecutionContext: createToolContext(root),
-    });
+    const result = await runAgent(
+      {
+        provider,
+        model: "test-model",
+        tools: registry,
+        toolExecutor: new ToolExecutor(registry, new PermissionGate(DEFAULT_PERMISSION_POLICY)),
+      },
+      {
+        messages: baseMessages,
+        toolExecutionContext: createToolContext(root),
+      },
+    );
 
     expect(provider.requests[0]?.tools?.map((tool) => tool.name)).toEqual(["glob", "read_file"]);
     expect(result.stopReason).toBe("done");
@@ -237,21 +249,25 @@ describe("runAgent", () => {
       },
     });
 
-    await runAgent({
-      provider,
-      model: "test-model",
-      messages: [
-        { role: "system", content: [{ type: "text", text: promptText }] },
-        ...baseMessages,
-      ],
-      tools: registry,
-      toolExecutor: new ToolExecutor(registry, new PermissionGate(DEFAULT_PERMISSION_POLICY)),
-      toolExecutionContext: createToolContext(process.cwd()),
-      getStaticSystemPrompt: () => ({
-        role: "system",
-        content: [{ type: "text", text: promptText }],
-      }),
-    });
+    await runAgent(
+      {
+        provider,
+        model: "test-model",
+        tools: registry,
+        toolExecutor: new ToolExecutor(registry, new PermissionGate(DEFAULT_PERMISSION_POLICY)),
+        getStaticSystemPrompt: () => ({
+          role: "system",
+          content: [{ type: "text", text: promptText }],
+        }),
+      },
+      {
+        messages: [
+          { role: "system", content: [{ type: "text", text: promptText }] },
+          ...baseMessages,
+        ],
+        toolExecutionContext: createToolContext(process.cwd()),
+      },
+    );
 
     const firstText = provider.requests[0].messages[0].content[0];
     const secondText = provider.requests[1].messages[0].content[0];
@@ -270,14 +286,18 @@ describe("runAgent", () => {
     ]);
     const registry = new ToolRegistry();
 
-    const result = await runAgent({
-      provider,
-      model: "test-model",
-      messages: baseMessages,
-      tools: registry,
-      toolExecutor: new ToolExecutor(registry, new PermissionGate(DEFAULT_PERMISSION_POLICY)),
-      toolExecutionContext: createToolContext(process.cwd()),
-    });
+    const result = await runAgent(
+      {
+        provider,
+        model: "test-model",
+        tools: registry,
+        toolExecutor: new ToolExecutor(registry, new PermissionGate(DEFAULT_PERMISSION_POLICY)),
+      },
+      {
+        messages: baseMessages,
+        toolExecutionContext: createToolContext(process.cwd()),
+      },
+    );
 
     expect(result.stopReason).toBe("error");
     expect(result.providerError).toBe("upstream model failed");
@@ -306,15 +326,19 @@ describe("runAgent", () => {
     const registry = new ToolRegistry();
     registry.register(echoTool);
 
-    const result = await runAgent({
-      provider,
-      model: "test-model",
-      messages: baseMessages,
-      tools: registry,
-      toolExecutor: new ToolExecutor(registry, new PermissionGate(DEFAULT_PERMISSION_POLICY)),
-      toolExecutionContext: createToolContext(process.cwd()),
-      maxTurns: 2,
-    });
+    const result = await runAgent(
+      {
+        provider,
+        model: "test-model",
+        tools: registry,
+        toolExecutor: new ToolExecutor(registry, new PermissionGate(DEFAULT_PERMISSION_POLICY)),
+        maxTurns: 2,
+      },
+      {
+        messages: baseMessages,
+        toolExecutionContext: createToolContext(process.cwd()),
+      },
+    );
 
     expect(result.stopReason).toBe("max_turns");
     expect(result.turnCount).toBe(2);
@@ -358,14 +382,18 @@ describe("runAgent", () => {
     const registry = new ToolRegistry();
     registry.register(bashTool);
 
-    const result = await runAgent({
-      provider,
-      model: "test-model",
-      messages: baseMessages,
-      tools: registry,
-      toolExecutor: new ToolExecutor(registry, new PermissionGate(DEFAULT_PERMISSION_POLICY)),
-      toolExecutionContext: createToolContext(root),
-    });
+    const result = await runAgent(
+      {
+        provider,
+        model: "test-model",
+        tools: registry,
+        toolExecutor: new ToolExecutor(registry, new PermissionGate(DEFAULT_PERMISSION_POLICY)),
+      },
+      {
+        messages: baseMessages,
+        toolExecutionContext: createToolContext(root),
+      },
+    );
 
     expect(provider.requests[0]?.tools?.map((tool) => tool.name)).toEqual(["bash"]);
     expect(result.stopReason).toBe("done");
@@ -395,26 +423,30 @@ describe("runAgent", () => {
     const registry = new ToolRegistry();
     registry.register(echoTool);
 
-    const result = await runAgent({
-      provider,
-      model: "test-model",
-      messages: baseMessages,
-      tools: registry,
-      toolExecutor: new ToolExecutor(registry, new PermissionGate(DEFAULT_PERMISSION_POLICY)),
-      toolExecutionContext: createToolContext(process.cwd()),
-      hooks: {
-        beforeModelRound: async ({ roundIndex }) => {
-          events.push(`before-model-${roundIndex}`);
-          return { rejected: false };
-        },
-        afterModelRound: async ({ roundIndex }) => {
-          events.push(`after-model-${roundIndex}`);
-        },
-        afterToolCall: async ({ toolCall }) => {
-          events.push(`after-tool-${toolCall.name}`);
+    const result = await runAgent(
+      {
+        provider,
+        model: "test-model",
+        tools: registry,
+        toolExecutor: new ToolExecutor(registry, new PermissionGate(DEFAULT_PERMISSION_POLICY)),
+      },
+      {
+        messages: baseMessages,
+        toolExecutionContext: createToolContext(process.cwd()),
+        hooks: {
+          beforeModelRound: async ({ roundIndex }) => {
+            events.push(`before-model-${roundIndex}`);
+            return { rejected: false };
+          },
+          afterModelRound: async ({ roundIndex }) => {
+            events.push(`after-model-${roundIndex}`);
+          },
+          afterToolCall: async ({ toolCall }) => {
+            events.push(`after-tool-${toolCall.name}`);
+          },
         },
       },
-    });
+    );
 
     expect(result.stopReason).toBe("done");
     expect(events).toEqual([
@@ -430,17 +462,21 @@ describe("runAgent", () => {
     const provider = new MockProvider([]);
     const registry = new ToolRegistry();
 
-    const result = await runAgent({
-      provider,
-      model: "test-model",
-      messages: baseMessages,
-      tools: registry,
-      toolExecutor: new ToolExecutor(registry, new PermissionGate(DEFAULT_PERMISSION_POLICY)),
-      toolExecutionContext: createToolContext(process.cwd()),
-      hooks: {
-        beforeModelRound: async () => ({ rejected: true, reason: "budget exceeded" }),
+    const result = await runAgent(
+      {
+        provider,
+        model: "test-model",
+        tools: registry,
+        toolExecutor: new ToolExecutor(registry, new PermissionGate(DEFAULT_PERMISSION_POLICY)),
       },
-    });
+      {
+        messages: baseMessages,
+        toolExecutionContext: createToolContext(process.cwd()),
+        hooks: {
+          beforeModelRound: async () => ({ rejected: true, reason: "budget exceeded" }),
+        },
+      },
+    );
 
     expect(provider.requests).toHaveLength(0);
     expect(result.stopReason).toBe("error");

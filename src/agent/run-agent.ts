@@ -14,9 +14,20 @@ import { ToolExecutor } from "../tools/executor.js";
 import { ToolRegistry } from "../tools/registry.js";
 import { LoopForgeError } from "../utils/errors.js";
 import type { RunningSession } from "../session/running-session.js";
-import type { TodoItem } from "../working-memory/todo/types.js";
 import { assembleModelInput } from "../prompt/assembler.js";
-import type { PrepareForInferenceResult } from "../working-memory/context.js";
+import type {
+  AgentConfig,
+  AgentRunInput,
+  RunAgentCallbacks,
+  RunAgentHooks,
+} from "./agent-config.js";
+
+export type {
+  AgentConfig,
+  AgentRunInput,
+  RunAgentCallbacks,
+  RunAgentHooks,
+} from "./agent-config.js";
 
 /**
  * v0.2 agent loop 的默认最大模型调用轮数。
@@ -67,96 +78,6 @@ export type AgentStopReason =
  * UI 专用事件，避免 UI 直接依赖 LLM message content block，也避免 UI 展示事件和
  * SessionLogEvent 混用。
  */
-export type RunAgentCallbacks = {
-  /** 模型文本增量，用于终端实时输出。 */
-  onTextDelta?: (text: string) => void | Promise<void>;
-
-  /** provider adapter 已经拼装完成的工具调用请求，用于显示工具即将执行。 */
-  onToolCall?: (toolCall: LlmToolCallContent) => void | Promise<void>;
-
-  /** ToolExecutor 执行后的工具结果，用于显示工具成功或失败。 */
-  onToolResult?: (toolResult: LlmToolResultContent) => void | Promise<void>;
-
-  /**
-   * 模型请求完成后的 token 用量统计，用于会话成本统计。
-   * v0.7 新增：每次模型请求完成后触发，用于累计 session usage。
-   */
-  onUsage?: (usage: LlmUsage) => void | Promise<void>;
-
-  /**
-   * Context Manager 处理完成后的元信息（v0.8 新增）。
-   *
-   * 每次 API round 调用模型前都会触发，用于：
-   * - CLI 层展示裁剪提示给用户（当 result.wasTrimmed = true）
-   * - 调试时观察 token 数变化和阈值判断
-   * - 未来写入 session log 记录裁剪事件
-   *
-   * 设计原则：agent 层只负责触发事件，展示决策由 CLI / UI 层做。
-   */
-  onContextPrepared?: (result: PrepareForInferenceResult) => void | Promise<void>;
-
-  /**
-   * Todo 状态更新（v0.9 新增）。
-   *
-   * 模型调用 update_todo 工具、完成一次 todo 覆盖后触发。
-   * CLI/UI 层据此重绘 todo 列表，展示最新进度。
-   */
-  onTodoUpdated?: (items: TodoItem[]) => void | Promise<void>;
-};
-
-export type RunAgentHooks = {
-  /** 模型请求发送前执行；返回 rejected 表示不发起本轮请求。 */
-  beforeModelRound?(input: {
-    roundIndex: number;
-    messageCount: number;
-    estimatedInputTokens: number;
-  }): Promise<{ rejected: boolean; reason?: string }>;
-
-  /** 模型 stream 正常消费完成后执行，只观察、不改变控制流。 */
-  afterModelRound?(input: {
-    roundIndex: number;
-    toolCallCount: number;
-  }): Promise<void>;
-
-  /** 每个工具执行完成后执行；调用方同时提供原始调用和配对结果。 */
-  afterToolCall?(input: {
-    toolCall: LlmToolCallContent;
-    result: LlmToolResultContent;
-  }): Promise<void>;
-};
-
-/**
- * runAgent 的输入依赖。
- *
- * 这里显式传入所有依赖，而不是在 runAgent 内部自行创建：
- *
- * - provider：模型调用抽象。
- * - tools：工具注册表，用于导出 LLM 可见的工具 schema。
- * - toolExecutor：工具执行入口。
- * - toolExecutionContext：工具运行时上下文，例如 workspace。
- *
- * 这种依赖注入方式可以保持 main loop 极简，也让测试可以注入 mock provider / mock tool。
- */
-export type RunAgentInput = {
-  provider: LlmProvider;
-  model: string;
-  messages: LlmMessage[];
-  tools: ToolRegistry;
-  toolExecutor: ToolExecutor;
-  toolExecutionContext: ToolExecutionContext;
-  /**
-   * v0.13：在每个模型 round 前取得最新静态 system prompt。
-   * skill tool 会在同一个 agent run 中改变活跃技能，这个窄 getter 让下一 round
-   * 立即看到重建后的 prompt，同时避免 agent loop 依赖 SkillRegistry 或 Runtime。
-   */
-  getStaticSystemPrompt?: () => LlmMessage;
-  maxTurns?: number;
-  /** 运行中的会话上下文，用于自动记录 token 用量 */
-  runningSession?: RunningSession;
-  callbacks?: RunAgentCallbacks;
-  /** v0.14：生命周期 Hook 的窄接口；主循环不依赖具体 Hook 实现。 */
-  hooks?: RunAgentHooks;
-};
 
 /**
  * runAgent 执行完成后的结果。
@@ -193,8 +114,11 @@ export type RunAgentResult = {
  * 这个函数不直接依赖 OpenAI SDK，不直接读文件，也不直接知道 read_file 怎么实现。
  * 它只协调 LoopForge 内部抽象：LlmProvider、LlmMessage、LlmStreamEvent、ToolExecutor。
  */
-export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
-  const maxTurns = normalizeMaxTurns(input.maxTurns);
+export async function runAgent(
+  config: AgentConfig,
+  input: AgentRunInput,
+): Promise<RunAgentResult> {
+  const maxTurns = normalizeMaxTurns(config.maxTurns);
 
   /**
    * 复制一份 messages，避免直接修改调用方传入的数组。
@@ -210,7 +134,10 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
    *
    * 不直接把整个 RunningSession 传给工具，而是通过窄接口只暴露 todo 需要的能力。
    */
-  const enhancedExecContext = enhanceContextWithTodoState(input);
+  const enhancedExecContext = enhanceContextWithTodoState(
+    input.toolExecutionContext,
+    input.runningSession,
+  );
 
   for (let turnIndex = 0; turnIndex < maxTurns; turnIndex++) {
     /**
@@ -218,8 +145,8 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
      * skill tool 通过 onToolResult 回调执行后已经在 Runtime 端重建了 prompt，
      * 这里通过 getter 拿到最新版本，保证同一次用户任务中加载技能后下一 round 生效。
      */
-    if (input.getStaticSystemPrompt) {
-      const latest = input.getStaticSystemPrompt();
+    if (config.getStaticSystemPrompt) {
+      const latest = config.getStaticSystemPrompt();
       if (messages.length > 0 && messages[0].role === "system") {
         messages[0] = latest;
       }
@@ -228,14 +155,12 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
     /**
      * 执行一轮模型调用。
      *
-     * 这里把当前最新的 messages 显式传给 runOneModelTurn，而不是让它读取外部状态。
-     * 这样单轮模型调用是一个清晰的”输入 messages → 输出 assistant/tool calls”的过程，
-     * 更容易测试，也更符合 main loop 依赖内部数据结构的原则。
-     *
-     * v0.9：传入增强后的 toolExecutionContext（包含 todo sessionState）。
+     * AgentConfig 描述稳定能力，AgentRunInput 描述本次运行状态；单轮函数继续只接收
+     * 它真正需要的字段，避免重新合并成一个宽参数对象。
      */
     const turn = await runOneModelTurn({
-      ...input,
+      config,
+      runInput: input,
       roundIndex: turnIndex,
       messages,
       toolExecutionContext: enhancedExecContext,
@@ -288,13 +213,10 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
      * 有工具调用时，交给 ToolExecutor 统一执行。
      *
      * runAgent 不自己查工具、不自己读文件、不自己包装错误结果；这些职责属于工具层。
-     *
-     * v0.9：传入增强后的 toolExecutionContext（包含 todo sessionState），
-     * 这样 update_todo 工具才能访问会话状态。
      */
     const toolResults = await executeToolCalls({
       toolCalls: turn.toolCalls,
-      toolExecutor: input.toolExecutor,
+      toolExecutor: config.toolExecutor,
       toolExecutionContext: enhancedExecContext,
       runningSession: input.runningSession,
       callbacks: input.callbacks,
@@ -305,10 +227,6 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
      * OpenAI-compatible 协议中，tool result 需要作为后续 user/tool 侧消息回灌给模型。
      * 在 LoopForge 内部，我们统一表达为一条 role=user、content=tool_result[] 的 LlmMessage。
      * provider adapter 再负责把它转换为外部模型服务需要的具体 message 格式。
-     *
-     * Agent 层内聚：自动记录 tool result message 到 session log。
-     *
-     * v0.8：给 tool result message 加 id，用于 API round 分组。
      */
     const toolResultMessage: LlmMessage = {
       id: generateMessageId(),
@@ -352,9 +270,14 @@ type ModelTurnResult = {
  * input.messages 的第一条必须是静态 system prompt（由 buildStaticSystemPrompt 生成），
  * 其余为对话历史。
  */
-async function runOneModelTurn(
-  input: RunAgentInput & { messages: LlmMessage[]; roundIndex: number },
-): Promise<ModelTurnResult> {
+async function runOneModelTurn(input: {
+  config: AgentConfig;
+  runInput: AgentRunInput;
+  messages: LlmMessage[];
+  roundIndex: number;
+  toolExecutionContext: ToolExecutionContext;
+}): Promise<ModelTurnResult> {
+  const { config, runInput } = input;
   /**
    * 本轮模型调用最终完成的 assistant message。
    *
@@ -394,25 +317,25 @@ async function runOneModelTurn(
    *   （contextWindowSize 数字），保持最小依赖原则。
    *   contextWindowSize 由 run-agent 层提前从 provider 查询后传入。
    */
-  const currentTodos = input.runningSession?.getTodos() ?? [];
-  const contextWindowSize = input.provider.getContextWindowSize(input.model);
+  const currentTodos = runInput.runningSession?.getTodos() ?? [];
+  const contextWindowSize = config.provider.getContextWindowSize(config.model);
   const modelInput = assembleModelInput({
     staticSystemPrompt,
     history,
     contextWindowSize,
-    tools: input.tools,
+    tools: config.tools,
     todos: currentTodos,
   });
 
   // 触发裁剪回调，让 CLI/UI 层决定是否给用户展示提示。
   // assembler 不感知 UI，原始 contextResult 通过 meta 返回，由 run-agent 层分发事件。
-  await input.callbacks?.onContextPrepared?.(modelInput.meta.contextResult);
+  await runInput.callbacks?.onContextPrepared?.(modelInput.meta.contextResult);
 
   /**
    * v0.14：模型请求真正发出前执行 beforeModelRound Hook。
    * estimatedInputTokens 直接复用 Context Manager 已完成的估算，不重复实现 token 计算。
    */
-  const beforeRound = await input.hooks?.beforeModelRound?.({
+  const beforeRound = await runInput.hooks?.beforeModelRound?.({
     roundIndex: input.roundIndex,
     messageCount: modelInput.messages.length,
     estimatedInputTokens: modelInput.meta.contextResult.tokenCount,
@@ -426,8 +349,8 @@ async function runOneModelTurn(
     };
   }
 
-  for await (const event of input.provider.streamChat({
-    model: input.model,
+  for await (const event of config.provider.streamChat({
+    model: config.model,
     messages: modelInput.messages,
     tools: modelInput.tools,
   })) {
@@ -439,9 +362,9 @@ async function runOneModelTurn(
      * assistantMessage 暂存变量。
      */
     await handleStreamEvent(event, {
-      callbacks: input.callbacks,
+      callbacks: runInput.callbacks,
       toolCalls: toolCallsFromEvents,
-      runningSession: input.runningSession,
+      runningSession: runInput.runningSession,
       setAssistantMessage(message) {
         assistantMessage = message;
       },
@@ -476,7 +399,7 @@ async function runOneModelTurn(
       : [];
 
   /** afterModelRound 只覆盖正常完成的模型请求；provider error 由 onError Hook 处理。 */
-  await input.hooks?.afterModelRound?.({
+  await runInput.hooks?.afterModelRound?.({
     roundIndex: input.roundIndex,
     toolCallCount: toolCalls.length,
   });
@@ -618,23 +541,22 @@ function normalizeMaxTurns(maxTurns: number | undefined): number {
  * update_todo 工具会在 run() 中返回错误提示。
  */
 function enhanceContextWithTodoState(
-  input: RunAgentInput,
+  toolExecutionContext: ToolExecutionContext,
+  runningSession: RunningSession | undefined,
 ): ToolExecutionContext {
-  // 没有 runningSession 的场景（如单轮测试调用），直接返回原 context
-  if (!input.runningSession) {
-    return input.toolExecutionContext;
+  // 没有 runningSession 的场景（如只读子 Agent），直接返回原 context
+  if (!runningSession) {
+    return toolExecutionContext;
   }
 
-  const session = input.runningSession;
-
   return {
-    ...input.toolExecutionContext,
+    ...toolExecutionContext,
     businessContext: {
-      ...input.toolExecutionContext.businessContext,
+      ...toolExecutionContext.businessContext,
       sessionState: {
         todos: {
-          getTodos: () => session.getTodos(),
-          setTodos: (items) => session.setTodos(items),
+          getTodos: () => runningSession.getTodos(),
+          setTodos: (items) => runningSession.setTodos(items),
         },
       },
     },

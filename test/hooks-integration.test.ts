@@ -61,29 +61,33 @@ describe("Hooks lifecycle integration", () => {
     let fileHookExecutions = 0;
     const sessionState = { todos: { getTodos: () => [], setTodos: () => {} } };
 
-    const result = await runAgent({
-      provider,
-      model: "test",
-      messages: [{ role: "user", content: [{ type: "text", text: "clear todos" }] }],
-      tools,
-      toolExecutor: new ToolExecutor(tools, new PermissionGate(DEFAULT_PERMISSION_POLICY)),
-      toolExecutionContext: {
-        businessContext: {
-          workspace: createWorkspace(process.cwd()),
-          readTracker: new ReadTracker(),
-          sessionState,
-        },
-        requestPermission: async () => ({ status: "approved" }),
+    const result = await runAgent(
+      {
+        provider,
+        model: "test",
+        tools,
+        toolExecutor: new ToolExecutor(tools, new PermissionGate(DEFAULT_PERMISSION_POLICY)),
       },
-      hooks: {
-        afterToolCall: async ({ toolCall }) => {
-          if (toolCall.name === "edit_file" || toolCall.name === "write_file") {
-            const batch = await hookExecutor.execute("afterFileWrite", {}, { mode: "observing", matcher: toolCall.name });
-            fileHookExecutions += batch.executedCount;
-          }
+      {
+        messages: [{ role: "user", content: [{ type: "text", text: "clear todos" }] }],
+        toolExecutionContext: {
+          businessContext: {
+            workspace: createWorkspace(process.cwd()),
+            readTracker: new ReadTracker(),
+            sessionState,
+          },
+          requestPermission: async () => ({ status: "approved" }),
+        },
+        hooks: {
+          afterToolCall: async ({ toolCall }) => {
+            if (toolCall.name === "edit_file" || toolCall.name === "write_file") {
+              const batch = await hookExecutor.execute("afterFileWrite", {}, { mode: "observing", matcher: toolCall.name });
+              fileHookExecutions += batch.executedCount;
+            }
+          },
         },
       },
-    });
+    );
 
     expect(result.stopReason).toBe("done");
     expect(fileHookExecutions).toBe(0);

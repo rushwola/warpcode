@@ -168,6 +168,26 @@ function buildSkillEducationSection(
   };
 }
 
+/** 只读子 Agent 教育段（priority=50），只在 run_subagent 工具注册时注入。 */
+function buildSubagentEducationSection(
+  tools: SystemPromptSources["tools"],
+): PromptSection | null {
+  if (tools.get("run_subagent") === undefined) return null;
+
+  return {
+    heading: "# Parallel Code Exploration with Sub-agents",
+    priority: 50,
+    body: [
+      "When the user asks you to explore multiple independent dimensions of the codebase (e.g. \"research auth, routing, and database layers in parallel\"), use run_subagent to spawn one read-only sub-agent per dimension.",
+      "Each sub-agent operates in an isolated context with its own file read tracking and message history. It can only read files, list directories, glob, and grep — it cannot modify files, run commands, or access the network.",
+      "After all sub-agents complete, you will receive a batch of structured results containing summaries and lists of accessed files. You are responsible for cross-referencing, synthesizing, and reporting the combined findings back to the user.",
+      "Do not use run_subagent for simple single-point lookups — use the local file tools directly. Reserve sub-agents for tasks that genuinely benefit from parallel isolation, such as multi-dimensional searches or large-scale code surveys.",
+      "Tasks within the same run_subagent call MUST be mutually independent. Each sub-agent runs in isolation and cannot see the results of other sub-agents. If one task depends on another task's result, split them into separate sequential run_subagent calls instead.",
+      "Maximum 5 sub-agents can be spawned per call. Each sub-agent runs at most 10 model rounds.",
+    ].join("\n"),
+  };
+}
+
 /** 渐进披露第一层（priority=90）：仅列元数据，不展开任何技能正文。 */
 function buildAvailableSkillsSection(skills: SkillListEntry[]): PromptSection | null {
   if (skills.length === 0) return null;
@@ -310,6 +330,11 @@ export function buildStaticSystemPrompt(
   // 目录只暴露元数据；完整正文必须等激活后才进入 priority=300 段。
   const skillEducationSection = buildSkillEducationSection(sources.tools);
   if (skillEducationSection) sections.push(skillEducationSection);
+
+  // v0.15：只读子 Agent 教育（priority=50）
+  const subagentEducationSection = buildSubagentEducationSection(sources.tools);
+  if (subagentEducationSection) sections.push(subagentEducationSection);
+
   const availableSkillsSection = buildAvailableSkillsSection(sources.skills ?? []);
   if (availableSkillsSection) sections.push(availableSkillsSection);
 
