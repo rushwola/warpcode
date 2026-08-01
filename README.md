@@ -85,10 +85,38 @@ npm run typecheck
 命令说明：
 
 - `npm install`：安装项目依赖。
-- `npm run dev`：启动 CLI 入口。v0.7 阶段进入完整会话管理模式：`npm run dev -- session list` 列出历史会话、`npm run dev -- session resume <id>` 恢复会话、`npm run dev -- session replay <id>` 回放会话。启动时自动检测最近会话并提示是否继续。保留统一权限门控、命令风险分类、只读探索、受控文件编辑、受控命令执行和可选网络检索能力。
+- `npm run dev`：默认启动 **TUI 模式**（终端图形界面），单流式布局，参考 Claude Code 交互体验。支持多行输入、鼠标滚轮滚动、工具调用内联展示、流式回复。需要在真实终端中运行（不支持管道 stdin）。
+- `npm run dev -- --cli`：切换到传统 **CLI 模式**（线性流式输出）。`npm run dev -- cli` 等价。
+- `npm run dev -- --name <name>`：启动时指定会话名称（跳过"继续上次会话"提示）。
+- `npm run dev -- --cwd <path>`：指定工作目录。
+- `npm run dev -- session list`：列出历史会话（始终使用 CLI 模式输出）。
+- `npm run dev -- session resume <id>`：恢复指定会话（默认 TUI 模式，加 `--cli` 使用 CLI）。
+- `npm run dev -- session replay <id>`：回放指定会话（始终使用 CLI 模式）。
 - `npm test`：以 watch 模式运行测试。
 - `npm test -- --run`：单次运行全部测试，适合提交前验证。
 - `npm run typecheck`：执行 TypeScript 类型检查。
+- `npm run dev -- tui -- --cwd /Users/rushwola/code_space/test01` : 指定tui并且指定工作目录
+
+### TUI 快捷键
+
+TUI 模式下支持以下快捷键：
+
+| 按键 | 功能 |
+|------|------|
+| `Enter` | 发送消息 |
+| `Shift+Enter` | 换行（多行输入） |
+| `↑` / `↓` | 浏览输入历史（在输入框中） |
+| `←` / `→` | 光标移动 |
+| `Home` / `End` | 光标跳到行首/行尾 |
+| `Backspace` | 删除光标前字符 |
+| `Ctrl+U` | 清空输入 |
+| `PageUp` / `PageDown` | 滚动消息历史 |
+| `End` | 滚回到底部（跟随新消息） |
+| `A` / `D` | 权限确认时批准/拒绝 |
+| `Ctrl+C` | 退出 |
+| 鼠标滚轮 | 滚动消息 |
+
+斜杠命令：`/exit`（退出）、`/clear`（清空对话）、`/skill list`（列出技能）、`/skill <name>`（加载技能）、`/skill unload`（卸载技能）。
 
 ## 本地配置
 

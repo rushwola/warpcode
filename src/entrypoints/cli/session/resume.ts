@@ -10,21 +10,25 @@
  */
 
 import { runCliRuntime } from "../repl.js";
-import { createRuntime } from "../../runtime/index.js";
+import { createRuntime } from "../../../runtime/index.js";
+import { runTuiRuntime } from "../../tui/index.js";
 
 /**
- * 恢复指定会话并启动 REPL。
+ * 恢复指定会话并启动 REPL/TUI。
  *
  * @param sessionId - 要恢复的会话 ID
  * @param cwd - 工作区根目录（session log 存储位置）
+ * @param tui - 是否使用 TUI 模式
  */
 export async function runResumeSession(
   sessionId: string,
   cwd?: string,
+  tui = false,
 ): Promise<void> {
   const runtime = await createRuntime({
     cwd,
     resumeSessionId: sessionId,
   });
-  await runCliRuntime(runtime);
+  const runRuntime = tui ? runTuiRuntime : runCliRuntime;
+  await runRuntime(runtime);
 }

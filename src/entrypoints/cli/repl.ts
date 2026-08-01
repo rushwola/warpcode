@@ -17,12 +17,14 @@ import { stdin as input, stdout as output } from "node:process";
 import { readFile, stat } from "node:fs/promises";
 import { join, relative } from "node:path";
 
-import type { LlmMessage } from "../llm/provider.js";
-import type { PermissionPrompt } from "../permissions/types.js";
-import type { TodoItem } from "../working-memory/todo/types.js";
-import type { LoadedProjectInstructions } from "../memory/instructions/types.js";
-import type { LoadedMemory } from "../memory/episodic/types.js";
-import type { AgentRuntime } from "../runtime/index.js";
+import type {
+  LlmMessage,
+  PermissionPrompt,
+  TodoItem,
+  LoadedProjectInstructions,
+  LoadedMemory,
+} from "../../runtime/types.js";
+import type { AgentRuntime } from "../../runtime/index.js";
 
 // ─── 纯展示辅助函数 ──────────────────────────────────────────────
 

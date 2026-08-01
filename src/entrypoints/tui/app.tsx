@@ -1,0 +1,267 @@
+/**
+ * TUI 根组件。
+ *
+ * 单流式布局（参考 Claude Code）：
+ * ┌─────────────────────────────────────────┐
+ * │ MessageList (flexGrow=1, sticky scroll) │
+ * │  ❯ 用户消息                              │
+ * │  ⠋ Thinking… · 0.8s · 120 tok           │
+ * │  助手回复（流式文本）                     │
+ * │  ✓ read_file src/foo.ts (150ms)          │
+ * ├─────────────────────────────────────────┤
+ * │ ❯ 多行输入框                              │
+ * │   Shift+Enter 换行，Enter 发送            │
+ * └─────────────────────────────────────────┘
+ */
+
+import React, { useCallback, useEffect, useState } from "react";
+import { Box, Text, useInput } from "ink";
+import type { AgentRuntime } from "../../runtime/agent-runtime.js";
+import type { TuiInteractionPort } from "./index.js";
+import { useUiEvents } from "./hooks/use-ui-events.js";
+import { useTerminalSize } from "./hooks/use-terminal-size.js";
+import {
+  applyEvent,
+  createInitialState,
+  clearMessages,
+  scrollChat,
+  scrollToBottom,
+} from "./state.js";
+import type { UiEvent } from "../shared/interaction-port.js";
+import { convertHistoryToMessages } from "./history-loader.js";
+import { MessageList } from "./components/message-list.js";
+import { Spinner } from "./components/spinner.js";
+import { PromptInput } from "./components/prompt-input.js";
+import { TodoPanel } from "./components/todo-panel.js";
+import { parseMouseEvents, containsMouseEvents, ENABLE_MOUSE, DISABLE_MOUSE } from "../shared/mouse-events.js";
+import { useStdin } from "ink";
+
+type AppProps = {
+  readonly runtime: AgentRuntime;
+  readonly port: TuiInteractionPort;
+  readonly onExit: () => void;
+};
+
+export function App({ runtime, port, onExit }: AppProps) {
+  const { columns, rows } = useTerminalSize();
+  const { stdin } = useStdin();
+
+  // 启用鼠标追踪（滚轮支持）
+  useEffect(() => {
+    if (!stdin || !stdin.isTTY) return;
+    stdin.write(ENABLE_MOUSE);
+    return () => {
+      stdin.write(DISABLE_MOUSE);
+    };
+  }, [stdin]);
+
+  const [state, dispatch] = React.useReducer(
+    (
+      prev: ReturnType<typeof createInitialState>,
+      event: UiEvent | { type: "__clear" } | { type: "__scroll"; delta: number } | { type: "__scroll_bottom" },
+    ) => {
+      if (event.type === "__clear") return clearMessages(prev);
+      if (event.type === "__scroll") return scrollChat(prev, event.delta);
+      if (event.type === "__scroll_bottom") return scrollToBottom(prev);
+      return applyEvent(prev, event);
+    },
+    undefined,
+    () => {
+      // resume session 时把历史 LlmMessage[] 转为 TUI Message[]
+      const history = runtime.getMessages();
+      const initialMessages = convertHistoryToMessages(history);
+      return createInitialState({
+        turnCount: runtime.getTurnCount(),
+        usage: runtime.getUsage(),
+        todos: runtime.getTodos(),
+        activeSkill: runtime.getActiveSkillName(),
+        initialMessages,
+      });
+    },
+  );
+
+  // Spinner 帧动画
+  const [spinnerFrame, setSpinnerFrame] = useState(0);
+  useEffect(() => {
+    if (!state.spinner.active) return;
+    const timer = setInterval(() => {
+      setSpinnerFrame((f) => f + 1);
+    }, 80);
+    return () => clearInterval(timer);
+  }, [state.spinner.active]);
+
+  // 订阅 UiEvent
+  const handleUiEvent = useCallback((event: UiEvent) => {
+    dispatch(event);
+  }, []);
+  useUiEvents(port, handleUiEvent);
+
+  // 鼠标滚轮
+  const scrollStep = Math.max(2, Math.floor(rows / 4));
+
+  useInput((input, key) => {
+    // ── 鼠标滚轮 ──
+    if (containsMouseEvents(input)) {
+      const events = parseMouseEvents(input);
+      for (const ev of events) {
+        if (ev.type === "wheel_up") {
+          dispatch({ type: "__scroll", delta: scrollStep });
+        } else if (ev.type === "wheel_down") {
+          dispatch({ type: "__scroll", delta: -scrollStep });
+        }
+      }
+      return;
+    }
+
+    // ── 权限响应 A/D ──
+    const activePerm = state.messages.find(
+      (m) => m.kind === "permission" && !m.permissionResolved,
+    );
+    if (activePerm) {
+      if (input === "a" || input === "A") {
+        if (activePerm.permissionId) {
+          port.sendInput({
+            type: "permission_response",
+            requestId: activePerm.permissionId,
+            approved: true,
+          });
+        }
+        return;
+      }
+      if (input === "d" || input === "D") {
+        if (activePerm.permissionId) {
+          port.sendInput({
+            type: "permission_response",
+            requestId: activePerm.permissionId,
+            approved: false,
+          });
+        }
+        return;
+      }
+      return;
+    }
+
+    // ── Ctrl+C 退出 ──
+    if (key.ctrl && input === "c") {
+      onExit();
+      return;
+    }
+
+    // ── 全局滚动快捷键 ──
+    const pageSize = Math.max(3, Math.floor(rows / 2));
+    if (key.pageUp || (key.ctrl && input === "v")) {
+      dispatch({ type: "__scroll", delta: pageSize });
+      return;
+    }
+    if (key.pageDown) {
+      dispatch({ type: "__scroll", delta: -pageSize });
+      return;
+    }
+    // End key (ESC[F) — scroll to bottom
+    if (input === "\x1b[F") {
+      dispatch({ type: "__scroll_bottom" });
+      return;
+    }
+  });
+
+  // ── 用户提交消息 ──
+  const handleSubmit = useCallback(
+    (text: string) => {
+      if (text.startsWith("/")) {
+        if (text === "/exit") {
+          onExit();
+          return;
+        }
+        if (text === "/clear") {
+          dispatch({ type: "__clear" });
+          port.sendInput({ type: "command", command: "clear" });
+          return;
+        }
+        if (text === "/skill list") {
+          port.sendInput({ type: "command", command: "skill_list" });
+          return;
+        }
+        if (text === "/skill unload") {
+          port.sendInput({ type: "command", command: "skill_unload" });
+          return;
+        }
+        if (text.startsWith("/skill ")) {
+          const name = text.slice("/skill ".length).trim();
+          if (name && name !== "list" && name !== "unload") {
+            port.sendInput({ type: "load_skill", name });
+            return;
+          }
+        }
+      }
+      port.sendInput({ type: "user_message", text });
+    },
+    [port, onExit],
+  );
+
+  // ── 终端尺寸检查 ──
+  if (columns < 40 || rows < 10) {
+    return (
+      <Box flexDirection="column" padding={1}>
+        <Text color="red" bold>Terminal too small</Text>
+        <Text>Please resize to at least 40×10.</Text>
+        <Text> </Text>
+        <Text dimColor>Press Ctrl+C to exit.</Text>
+      </Box>
+    );
+  }
+
+  // 计算高度
+  const hasRunningTool = state.messages.some((m) => m.kind === "tool" && m.toolStatus === "running");
+  const spinnerHeight = state.spinner.active || hasRunningTool ? 1 : 0;
+  // TodoPanel: header + each todo item
+  const todoHeight = state.todos.length > 0 ? state.todos.length + 1 : 0;
+  // PromptInput: 3 lines minimum + 2 borders
+  const promptHeight = 5;
+  const messageListHeight = Math.max(3, rows - spinnerHeight - todoHeight - promptHeight - 1);
+
+  const permissionActive = state.messages.some(
+    (m) => m.kind === "permission" && !m.permissionResolved,
+  );
+
+  return (
+    <Box flexDirection="column" height={rows} width={columns}>
+      {/* 消息区：flexGrow 占据剩余空间，flexShrink 允许压缩 */}
+      <Box flexGrow={1} flexShrink={1} overflow="hidden">
+        <MessageList
+          messages={state.messages}
+          width={columns}
+          height={messageListHeight}
+          scrollOffset={state.scrollOffset}
+          pendingNewMessages={state.pendingNewMessages}
+          spinnerFrame={spinnerFrame}
+          onJumpToBottom={() => dispatch({ type: "__scroll_bottom" })}
+        />
+      </Box>
+
+      {/* Spinner 状态行：固定高度，不被压缩 */}
+      <Box paddingX={1} flexShrink={0}>
+        <Spinner
+          spinner={state.spinner}
+          usage={state.usage}
+          todos={state.todos}
+          activeSkill={state.activeSkill}
+          width={columns - 2}
+        />
+      </Box>
+
+      {/* Todo 列表：有 todo 时显示，固定高度不被压缩 */}
+      <TodoPanel todos={state.todos} width={columns - 2} />
+
+      {/* 输入框：固定高度，绝不被压缩 */}
+      <Box paddingX={1} flexShrink={0}>
+        <PromptInput
+          disabled={state.status === "waiting_permission" || state.spinner.active}
+          permissionActive={permissionActive}
+          history={state.inputHistory}
+          width={columns - 2}
+          onSubmit={handleSubmit}
+        />
+      </Box>
+    </Box>
+  );
+}

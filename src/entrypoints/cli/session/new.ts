@@ -12,9 +12,10 @@
 
 import { createInterface } from "node:readline";
 import { runCliRuntime } from "../repl.js";
-import { createRuntime } from "../../runtime/index.js";
-import { getLastSession } from "../../session/manager.js";
-import type { SessionMetadata } from "../../persistence/session-metadata.js";
+import { createRuntime } from "../../../runtime/index.js";
+import { getLastSession } from "../../../session/manager.js";
+import type { SessionMetadata } from "../../../persistence/session-metadata.js";
+import { runTuiRuntime } from "../../tui/index.js";
 
 /**
  * 交互式询问用户是否继续上次会话。
@@ -59,8 +60,10 @@ async function promptContinueLastSession(
 export async function runNewSessionFlow(
   name: string | undefined,
   cwd?: string,
+  tui = false,
 ): Promise<void> {
   const effectiveCwd = cwd ?? process.cwd();
+  const runRuntime = tui ? runTuiRuntime : runCliRuntime;
 
   // 如果用户没有指定名字，检测最近会话并询问是否继续
   const lastSession = await getLastSession(effectiveCwd);
@@ -72,7 +75,7 @@ export async function runNewSessionFlow(
         cwd: effectiveCwd,
         resumeSessionId: lastSession.id,
       });
-      await runCliRuntime(runtime);
+      await runRuntime(runtime);
       return;
     }
   }
@@ -82,5 +85,5 @@ export async function runNewSessionFlow(
     cwd: effectiveCwd,
     sessionName: name,
   });
-  await runCliRuntime(runtime);
+  await runRuntime(runtime);
 }

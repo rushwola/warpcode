@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { parseSessionSubcommand } from "../src/cli/session/parser.js";
-import { SESSION_COMMAND } from "../src/cli/session/commands.js";
+import { parseSessionSubcommand } from "../src/entrypoints/cli/session/parser.js";
+import { SESSION_COMMAND } from "../src/entrypoints/cli/session/commands.js";
 
 describe("cli session 子命令解析器", () => {
   describe("新建会话", () => {
