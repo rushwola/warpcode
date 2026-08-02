@@ -37,11 +37,8 @@ function createEmptyMessages(): ChatMessage[] {
   return [];
 }
 
-declare function acquireVsCodeApi(): {
-  postMessage(msg: WebviewToHostMessage): void;
-};
-
-const vscode = acquireVsCodeApi();
+import { vscode } from "./lib/vscode.js";
+const api = vscode();
 
 export function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -179,12 +176,12 @@ export function App() {
 
   const send = useCallback((text: string) => {
     if (!text.trim()) return;
-    vscode.postMessage({ type: "send_message", text });
+    api.postMessage({ type: "send_message", text });
   }, []);
 
   const respondPermission = useCallback((approved: boolean) => {
     if (!permission) return;
-    vscode.postMessage({
+    api.postMessage({
       type: "permission_response",
       requestId: permission.requestId,
       approved,
@@ -192,12 +189,12 @@ export function App() {
   }, [permission]);
 
   const setPermissionMode = useCallback((m: PermissionMode) => {
-    vscode.postMessage({ type: "set_mode", mode: m });
+    api.postMessage({ type: "set_mode", mode: m });
   }, []);
 
   const clearChat = useCallback(() => {
     setMessages([]);
-    vscode.postMessage({ type: "clear" });
+    api.postMessage({ type: "clear" });
   }, []);
 
   if (!configured) {

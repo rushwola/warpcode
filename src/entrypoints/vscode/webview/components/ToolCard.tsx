@@ -9,10 +9,8 @@ import { h, Fragment } from "preact";
 import { useState } from "preact/hooks";
 import type { ToolInvocation } from "./types.js";
 
-declare function acquireVsCodeApi(): {
-  postMessage(msg: unknown): void;
-};
-const vscode = acquireVsCodeApi();
+import { vscode as getApi } from "../lib/vscode.js";
+const api = getApi();
 
 const FILE_TOOLS = new Set([
   "read_file",
@@ -47,13 +45,13 @@ export function ToolCard({ tool }: { tool: ToolInvocation }) {
 
   const showTerminal = (e: Event) => {
     e.stopPropagation();
-    vscode.postMessage({ type: "show_terminal" });
+    api.postMessage({ type: "show_terminal" });
   };
 
   const openFile = (e: Event) => {
     e.stopPropagation();
     if (filePath) {
-      vscode.postMessage({ type: "open_file", path: filePath });
+      api.postMessage({ type: "open_file", path: filePath });
     }
   };
 

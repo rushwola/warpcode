@@ -10,10 +10,8 @@ import type { ChatMessage, ToolInvocation } from "./types.js";
 import { ToolCard } from "./ToolCard.js";
 import { renderMarkdown } from "../lib/markdown.js";
 
-declare function acquireVsCodeApi(): {
-  postMessage(msg: unknown): void;
-};
-const vscode = acquireVsCodeApi();
+import { vscode as getApi } from "../lib/vscode.js";
+const api = getApi();
 
 type Props = {
   messages: ChatMessage[];

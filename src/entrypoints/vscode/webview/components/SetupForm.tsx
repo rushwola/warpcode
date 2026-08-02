@@ -4,13 +4,8 @@
 
 import { h } from "preact";
 import { useState } from "preact/hooks";
-import type { WebviewToHostMessage } from "../runtime-host.js";
-
-declare function acquireVsCodeApi(): {
-  postMessage(msg: WebviewToHostMessage): void;
-};
-
-const vscode = acquireVsCodeApi();
+import { vscode as getApi } from "../lib/vscode.js";
+const api = getApi();
 
 export function SetupForm({ initialError }: { initialError?: string | null }) {
   const [model, setModel] = useState("");
@@ -23,7 +18,7 @@ export function SetupForm({ initialError }: { initialError?: string | null }) {
       setError("All fields are required.");
       return;
     }
-    vscode.postMessage({
+    api.postMessage({
       type: "save_config",
       model: model.trim(),
       baseUrl: baseUrl.trim(),
