@@ -12,3 +12,4 @@ coverage/
 .claude/
 .vscode/
 dist-vscode/
+*.vsix
