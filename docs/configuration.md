@@ -1,6 +1,6 @@
 # 配置参考
 
-> 最后更新：agent-loom v0.17.0-beta.0
+> 最后更新：warpcode v0.17.0-beta.1
 
 ## 配置加载顺序
 

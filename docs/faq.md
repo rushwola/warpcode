@@ -1,6 +1,6 @@
 # FAQ
 
-> 最后更新：agent-loom v0.17.0-beta.0
+> 最后更新：warpcode v0.17.0-beta.1
 
 ## 它和 Claude Code / Cursor / Aider / opencode 的区别？
 

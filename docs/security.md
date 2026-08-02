@@ -1,6 +1,6 @@
 # 安全说明
 
-> 最后更新：agent-loom v0.17.0-beta.0
+> 最后更新：warpcode v0.17.0-beta.1
 
 Warpcode 会执行 shell 命令、读写文件、访问网络。理解它的安全模型能帮你决定在什么场景下使用它。
 

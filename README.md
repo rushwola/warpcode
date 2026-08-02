@@ -21,32 +21,42 @@
 
 ### 1. 安装
 
+**npm 全局安装（推荐）：**
+
+```bash
+npm install -g warpcode@beta
+```
+
+**或从源码运行（开发者）：**
+
 ```bash
 git clone https://github.com/rushwola/agent-loom.git
 cd agent-loom
 npm install
 ```
 
-### 2. 配置
+### 2. 配置 API Key
+
+把 key 放在 `~/.warpcode/.env`（全局安装后任何目录都能用）：
 
 ```bash
-cp .env.example .env
-```
-
-编辑 `.env`，至少填三项：
-
-```env
+mkdir -p ~/.warpcode
+cat > ~/.warpcode/.env <<'EOF'
 WARPCODE_API_KEY=sk-...
 WARPCODE_MODEL=your-model-name
 WARPCODE_BASE_URL=https://your-openai-compatible-endpoint/v1
+EOF
 ```
 
-Warpcode 使用 **OpenAI-compatible** 协议，可对接任何兼容该协议的模型服务（OpenAI、DeepSeek、Moonshot、本地 vLLM/Ollama 等）。
+Warpcode 使用 **OpenAI-compatible** 协议，可对接任何兼容该协议的模型服务（OpenAI、DeepSeek、Moonshot、本地 vLLM/Ollama 等）。完整配置见 [.env.example](.env.example)。
+
+> 从源码运行的用户：也可以在项目根目录 `cp .env.example .env` 编辑项目级配置。
 
 ### 3. 启动
 
 ```bash
-npm run dev
+warpcode            # 全局安装
+# 或：npm run dev   # 源码方式
 ```
 
 首次启动会显示欢迎信息。试试输入：
@@ -55,9 +65,19 @@ npm run dev
 请阅读 src/main.ts，并用一句话告诉我它做了什么。
 ```
 
-Agent 会请求 `read_file` 权限——按 `y` 批准，它会读取并分析文件。
+Agent 会请求 `read_file` 权限——TUI 底部按提示批准，它会读取并分析文件。
 
 输入 `/help` 查看所有斜杠命令，`/exit` 退出。
+
+### 4. 诊断问题
+
+如果启动失败：
+
+```bash
+warpcode doctor
+```
+
+它会检查 Node 版本、API key、shell、目录权限、网络，并给出具体修复建议。
 
 ### 诊断问题
 

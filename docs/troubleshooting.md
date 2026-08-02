@@ -1,6 +1,6 @@
 # 故障排查
 
-> 最后更新：agent-loom v0.17.0-beta.0
+> 最后更新：warpcode v0.17.0-beta.1
 
 第一步永远是跑自检：
 

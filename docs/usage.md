@@ -1,24 +1,37 @@
 # 使用手册
 
-> 最后更新：agent-loom v0.17.0-beta.0
+> 最后更新：warpcode v0.17.0-beta.1
 
-## 启动
+## 安装与启动
+
+### 全局安装（推荐普通用户）
 
 ```bash
-# 默认 TUI 模式（Ink 终端界面）
-npm run dev
-
-# 传统 CLI 行模式
-npm run dev -- cli
-
-# 指定工作目录
-npm run dev -- --cwd /path/to/project
-
-# 给会话命名
-npm run dev -- --name "重构 auth"
+npm install -g warpcode@beta
 ```
 
-全局安装（npm beta）后可用 `warpcode` 命令代替 `npm run dev --`。
+安装后任何目录下都能直接用 `warpcode` 命令：
+
+```bash
+warpcode                          # 默认 TUI 模式，在当前目录工作
+warpcode --cwd /path/to/project   # 指定工作目录
+warpcode --name "重构 auth"        # 给会话命名
+warpcode cli                      # 传统 CLI 行模式（非 TUI）
+```
+
+第一次使用前需要配置 API key，见 [quickstart.md](quickstart.md)。配置好后跑 `warpcode doctor` 自检。
+
+### 从源码运行（开发者）
+
+```bash
+git clone https://github.com/rushwola/agent-loom.git
+cd agent-loom
+npm install
+npm run dev                       # 默认 TUI 模式
+npm run dev -- cli                # CLI 模式
+npm run dev -- --cwd /path/to    # 指定目录
+npm run dev -- --name "重构 auth" # 给会话命名
+```
 
 ## TUI 快捷键
 
