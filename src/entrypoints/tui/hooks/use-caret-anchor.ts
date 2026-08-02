@@ -52,8 +52,10 @@ export function useCaretAnchor(input: CaretAnchorInput, stdout: NodeJS.WriteStre
         }
         return;
       }
-      const promptTop = rows - promptHeight + 1;
-      const row = Math.max(1, promptTop + caretLine);
+      // promptHeight includes 2 borders (top+bottom). Top border is at row
+      // (rows - promptHeight + 1); first content line is one row below that.
+      const promptContentTop = rows - promptHeight + 2;
+      const row = Math.max(1, promptContentTop + caretLine);
       const col = Math.max(1, leftPadding + caretCol + 1);
       const seq = cursorPosition(row, col) + SHOW_CURSOR;
       if (seq !== lastWritten.current) {

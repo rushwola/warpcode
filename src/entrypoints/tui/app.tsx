@@ -303,7 +303,8 @@ export function App({ runtime, port, onExit }: AppProps) {
       promptHeight,
       caretLine: caret?.line ?? 0,
       caretCol: caret?.col ?? 0,
-      leftPadding: 4,
+      // Layout: outer Box paddingX=1 (1) + border (1) + inner paddingX=1 (1) + "❯ " prefix (2) = 5
+      leftPadding: 5,
       hidden: permissionActive || state.spinner.active || !caret,
     },
     stdout,
