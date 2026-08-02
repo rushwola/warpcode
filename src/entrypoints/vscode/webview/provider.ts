@@ -1,16 +1,17 @@
 /**
  * WebviewViewProvider for the Warpcode sidebar.
  *
- * Manages the webview lifecycle, serves HTML (Vite dev server in development,
- * bundled assets in production), and routes messages between the webview and
- * the runtime host.
+ * Serves the chat UI HTML, relays messages between the webview and the
+ * runtime host, and opens files in the editor on request.
  */
 
 import * as vscode from "vscode";
 import { ensureEnv, isConfigured } from "../config.js";
-import { VscodeRuntimeHost } from "./runtime-host.js";
-
-const DEV_SERVER_URL = "http://localhost:5173";
+import {
+  VscodeRuntimeHost,
+  type HostToWebviewMessage,
+  type WebviewToHostMessage,
+} from "./runtime-host.js";
 
 export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
   private view: vscode.WebviewView | undefined;
@@ -34,7 +35,7 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
 
     webviewView.webview.html = this.getHtml(webviewView.webview);
 
-    webviewView.webview.onDidReceiveMessage((msg) => {
+    webviewView.webview.onDidReceiveMessage((msg: WebviewToHostMessage) => {
       void this.handleMessage(msg);
     });
 
@@ -42,87 +43,65 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
       this.host?.dispose();
       this.host = undefined;
     });
+
+    // If already configured, spin up the runtime immediately. Otherwise
+    // the webview shows the setup form.
+    if (await isConfigured(this.secrets)) {
+      await this.startRuntime();
+    }
   }
 
-  private getHtml(webview: vscode.Webview): string {
-    const nonce = getNonce();
-    // In dev, load from Vite. In prod, load bundled assets from dist-vscode/webview.
-    const isDev = process.env.VSCODE_DEBUG === "1";
-    if (isDev) {
-      return `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy"
-    content="default-src 'none'; img-src ${webview.cspSource} https: data:; style-src 'unsafe-inline' ${webview.cspSource}; script-src 'unsafe-eval' ${DEV_SERVER_URL} http://localhost:*; connect-src ws://localhost:* http://localhost:*;">
-  <title>Warpcode</title>
-</head>
-<body>
-  <div id="app"></div>
-  <script type="module" src="${DEV_SERVER_URL}/src/entrypoints/vscode/webview/main.tsx"></script>
-</body>
-</html>`;
+  /**
+   * Lazily create and start the runtime host. Can be called after the user
+   * saves the setup form.
+   */
+  async startRuntime(): Promise<void> {
+    if (this.host) return;
+    const ok = await ensureEnv(this.secrets);
+    if (!ok) {
+      this.view?.webview.postMessage({ type: "runtime_failed", error: "Missing configuration." } satisfies HostToWebviewMessage);
+      return;
     }
+    const cwd =
+      vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? process.cwd();
+    this.host = new VscodeRuntimeHost(cwd, (msg) => {
+      this.view?.webview.postMessage(msg);
+    });
+    this.host.ensureStarted().catch((err) => {
+      // runtime_failed is already posted inside ensureStarted; log for debug
+      console.error("[warpcode] runtime start failed", err);
+    });
+  }
 
-    // Production: bundle must be built separately (Vite build in a later phase).
-    // For Phase 1 we keep it simple and render a placeholder so F5 works.
-    return `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy"
-    content="default-src 'none'; style-src 'unsafe-inline';">
-  <title>Warpcode</title>
-  <style>
-    body { font-family: var(--vscode-font-family); color: var(--vscode-foreground); background: var(--vscode-sideBar-background); padding: 12px; margin: 0; }
-    h1 { font-size: 14px; margin: 0 0 8px; }
-    p { font-size: 12px; opacity: 0.8; margin: 0 0 12px; }
-    button { background: var(--vscode-button-background); color: var(--vscode-button-foreground); border: 0; padding: 6px 12px; cursor: pointer; }
-    button:hover { background: var(--vscode-button-hoverBackground); }
-    input { width: 100%; box-sizing: border-box; background: var(--vscode-input-background); color: var(--vscode-input-foreground); border: 1px solid var(--vscode-input-border); padding: 4px 6px; margin-bottom: 8px; }
-  </style>
-</head>
-<body>
-  <h1>Warpcode</h1>
-  <div id="setup">
-    <p>Configure your OpenAI-compatible LLM access to get started.</p>
-    <input id="model" placeholder="Model (e.g. deepseek-chat)" />
-    <input id="baseUrl" placeholder="Base URL (e.g. https://api.deepseek.com/v1)" />
-    <input id="apiKey" type="password" placeholder="API key" />
-    <button id="save">Save</button>
-    <p id="status" style="margin-top:8px;color:var(--vscode-errorForeground)"></p>
-  </div>
-  <script>
-    const vscode = acquireVsCodeApi();
-    document.getElementById('save').addEventListener('click', () => {
-      const model = document.getElementById('model').value.trim();
-      const baseUrl = document.getElementById('baseUrl').value.trim();
-      const apiKey = document.getElementById('apiKey').value.trim();
-      const status = document.getElementById('status');
-      if (!model || !baseUrl || !apiKey) {
-        status.textContent = 'All three fields are required.';
+  private async handleMessage(msg: WebviewToHostMessage): Promise<void> {
+    switch (msg.type) {
+      case "save_config": {
+        await vscode.workspace.getConfiguration("warpcode").update("model", msg.model, vscode.ConfigurationTarget.Global);
+        await vscode.workspace.getConfiguration("warpcode").update("baseUrl", msg.baseUrl, vscode.ConfigurationTarget.Global);
+        await this.secrets.store("warpcode.apiKey", msg.apiKey);
+        await this.view?.webview.postMessage({ type: "config_saved" } satisfies HostToWebviewMessage);
+        await this.startRuntime();
         return;
       }
-      vscode.postMessage({ type: 'save_config', model, baseUrl, apiKey });
-    });
-    window.addEventListener('message', (e) => {
-      const msg = e.data;
-      if (msg.type === 'config_saved') {
-        document.getElementById('setup').innerHTML = '<p>✅ Configuration saved. The chat UI will appear in the next build.</p>';
+      case "open_file": {
+        const uri = vscode.Uri.file(msg.path);
+        const opts: vscode.TextDocumentShowOptions = {};
+        if (typeof msg.line === "number") {
+          opts.selection = new vscode.Range(msg.line, 0, msg.line, 0);
+        }
+        await vscode.window.showTextDocument(uri, opts);
+        return;
       }
-    });
-  </script>
-</body>
-</html>`;
-  }
-
-  private async handleMessage(msg: { type: string; [key: string]: unknown }): Promise<void> {
-    if (msg.type === "save_config") {
-      const { model, baseUrl, apiKey } = msg as unknown as { model: string; baseUrl: string; apiKey: string };
-      await vscode.workspace.getConfiguration("warpcode").update("model", model, vscode.ConfigurationTarget.Global);
-      await vscode.workspace.getConfiguration("warpcode").update("baseUrl", baseUrl, vscode.ConfigurationTarget.Global);
-      await this.secrets.store("warpcode.apiKey", apiKey);
-      await this.view?.webview.postMessage({ type: "config_saved" });
+      case "send_message":
+      case "permission_response":
+      case "cancel":
+      case "clear":
+      case "set_mode": {
+        if (this.host) {
+          await this.host.send(msg);
+        }
+        return;
+      }
     }
   }
 
@@ -136,13 +115,76 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
     this.host?.dispose();
     this.host = undefined;
   }
-}
 
-function getNonce(): string {
-  let text = "";
-  const possible = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-  for (let i = 0; i < 32; i++) {
-    text += possible.charAt(Math.floor(Math.random() * possible.length));
+  private getHtml(webview: vscode.Webview): string {
+    // Phase 2: serve a self-contained Preact app via an inline ESM import.
+    // For now we bundle the UI inline (no Vite yet — Vite is added if we need
+    // HMR). esbuild could bundle this separately, but a small inline app is
+    // enough to validate the runtime bridge.
+    const scriptUri = webview.asWebviewUri(
+      vscode.Uri.joinPath(this.extensionUri, "dist-vscode", "webview.js"),
+    );
+    const isProd = true; // Vite dev mode added later when building UI
+
+    const csp = isProd
+      ? `default-src 'none'; img-src ${webview.cspSource} https: data:; style-src ${webview.cspSource} 'unsafe-inline'; script-src ${webview.cspSource};`
+      : `default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-eval' http://localhost:*; connect-src ws://localhost:* http://localhost:*;`;
+
+    return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="${csp}" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Warpcode</title>
+  <style>
+    :root {
+      --bg: var(--vscode-sideBar-background);
+      --fg: var(--vscode-sideBar-foreground);
+      --border: var(--vscode-panel-border, rgba(255,255,255,0.1));
+      --input-bg: var(--vscode-input-background);
+      --input-fg: var(--vscode-input-foreground);
+      --input-border: var(--vscode-input-border, transparent);
+      --btn-bg: var(--vscode-button-background);
+      --btn-fg: var(--vscode-button-foreground);
+      --btn-hover: var(--vscode-button-hoverBackground);
+      --tool-bg: var(--vscode-textCodeBlock-background, rgba(255,255,255,0.05));
+      --error: var(--vscode-errorForeground);
+      --info: var(--vscode-descriptionForeground);
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; height: 100%; font-family: var(--vscode-font-family); font-size: var(--vscode-font-size, 13px); color: var(--fg); background: var(--bg); }
+    #app { display: flex; flex-direction: column; height: 100vh; }
+    #messages { flex: 1; overflow-y: auto; padding: 8px 12px; }
+    .msg { margin-bottom: 10px; line-height: 1.45; word-wrap: break-word; }
+    .msg.user { color: var(--vscode-foreground); }
+    .msg.assistant { color: var(--vscode-foreground); }
+    .msg .role { font-weight: 600; margin-bottom: 2px; opacity: 0.8; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
+    .msg pre { background: var(--tool-bg); padding: 8px; border-radius: 4px; overflow-x: auto; margin: 4px 0; font-family: var(--vscode-editor-font-family); font-size: 12px; }
+    .msg code { font-family: var(--vscode-editor-font-family); font-size: 12px; }
+    .tool-card { background: var(--tool-bg); border-left: 2px solid var(--vscode-charts-blue); padding: 6px 8px; border-radius: 3px; margin: 4px 0; font-size: 12px; }
+    .tool-card.failed { border-left-color: var(--error); }
+    .tool-name { font-weight: 600; }
+    .tool-duration { opacity: 0.6; margin-left: 6px; }
+    .perm { background: var(--tool-bg); border: 1px solid var(--vscode-inputValidation-warningBorder, orange); padding: 8px; border-radius: 4px; margin: 6px 0; }
+    .perm button { margin-right: 6px; }
+    .status { font-size: 11px; opacity: 0.7; padding: 4px 12px; border-top: 1px solid var(--border); }
+    #input-area { border-top: 1px solid var(--border); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+    textarea { width: 100%; min-height: 44px; max-height: 160px; resize: vertical; background: var(--input-bg); color: var(--input-fg); border: 1px solid var(--input-border); padding: 6px 8px; border-radius: 3px; font-family: inherit; font-size: inherit; }
+    textarea:focus { outline: 1px solid var(--vscode-focusBorder); }
+    button { background: var(--btn-bg); color: var(--btn-fg); border: 0; padding: 4px 10px; border-radius: 2px; cursor: pointer; font-size: 12px; }
+    button:hover { background: var(--btn-hover); }
+    button.secondary { background: transparent; color: var(--fg); border: 1px solid var(--border); }
+    .setup { padding: 12px; }
+    .setup input { width: 100%; margin-bottom: 8px; background: var(--input-bg); color: var(--input-fg); border: 1px solid var(--input-border); padding: 5px 8px; border-radius: 3px; }
+    .error-banner { color: var(--error); padding: 6px 12px; font-size: 12px; }
+    .delta { white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module" src="${scriptUri}"></script>
+</body>
+</html>`;
   }
-  return text;
 }

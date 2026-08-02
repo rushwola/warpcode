@@ -1,15 +1,14 @@
 #!/usr/bin/env node
 /**
- * Build script for the VSCode extension host.
- *
- * Bundles src/entrypoints/vscode/extension.ts → dist-vscode/extension.js
- * in CJS format (VSCode expects CommonJS), marking vscode as external.
+ * Build scripts for the VSCode extension:
+ *   1. esbuild bundles extension host (CJS) -> dist-vscode/extension.js
+ *   2. esbuild bundles webview Preact app (IIFE) -> dist-vscode/webview.js
  *
  * Usage:
- *   node scripts/build-vscode.mjs production   # one-shot build
- *   node scripts/build-vscode.mjs watch        # watch mode
+ *   node scripts/build-vscode.mjs production
+ *   node scripts/build-vscode.mjs watch
  */
-import { build } from "esbuild";
+import esbuild from "esbuild";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
@@ -18,7 +17,7 @@ const root = path.resolve(__dirname, "..");
 
 const isWatch = process.argv[2] === "watch";
 
-const options = {
+const hostOptions = {
   entryPoints: [path.join(root, "src/entrypoints/vscode/extension.ts")],
   bundle: true,
   format: "cjs",
@@ -28,18 +27,30 @@ const options = {
   external: ["vscode"],
   sourcemap: true,
   logLevel: "info",
-  // ink/react are not used by extension host; mark them external too so we
-  // don't pull them into the bundle.
+};
+
+const webviewOptions = {
+  entryPoints: [path.join(root, "src/entrypoints/vscode/webview/main.tsx")],
+  bundle: true,
+  format: "iife",
+  platform: "browser",
+  target: "es2020",
+  outfile: path.join(root, "dist-vscode/webview.js"),
+  sourcemap: true,
+  logLevel: "info",
   define: {
-    "process.env.NODE_ENV": '"production"',
+    "process.env.NODE_ENV": isWatch ? '"development"' : '"production"',
   },
 };
 
 if (isWatch) {
-  const ctx = await build({ ...options, write: false });
-  await ctx.watch();
-  console.log("[build-vscode] watching...");
+  const [hostCtx, webviewCtx] = await Promise.all([
+    esbuild.context(hostOptions),
+    esbuild.context(webviewOptions),
+  ]);
+  await Promise.all([hostCtx.watch(), webviewCtx.watch()]);
+  console.log("[build-vscode] watching host + webview...");
 } else {
-  await build(options);
+  await Promise.all([esbuild.build(hostOptions), esbuild.build(webviewOptions)]);
   console.log("[build-vscode] build complete");
 }
