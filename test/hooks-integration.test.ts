@@ -94,7 +94,7 @@ describe("Hooks lifecycle integration", () => {
   });
 
   it("asks for afterFileWrite trust only after the file has been written", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "agentloom-hook-runtime-"));
+    const root = await mkdtemp(path.join(os.tmpdir(), "warpcode-hook-runtime-"));
     tempDirs.push(root);
     await mkdir(path.join(root, "src"));
     const provider = new Provider([

@@ -21,8 +21,8 @@ This is the first publicly testable release of Warpcode. Earlier v0.1~v0.16.1 we
 - Context manager: token estimation, API-round grouping, early-history trimming, tool-result compression
 - Structured todo state with per-turn injection and resume recovery
 - Project instructions (`AGENTS.md` discovery, parent-directory cascade, global fallback)
-- Auto-memory: AI-proposed, user-confirmed memories written to `.agentloom/memory/`
-- Skills system with bundled skills and project-level `.agentloom/skills/<name>/SKILL.md`, progressive disclosure
+- Auto-memory: AI-proposed, user-confirmed memories written to `.warpcode/memory/`
+- Skills system with bundled skills and project-level `.warpcode/skills/<name>/SKILL.md`, progressive disclosure
 - Lifecycle hooks (`before/after_user_turn`, `before/after_tool_call`, `before/after_file_write`, `on_error`)
 - Read-only subagents for parallel code exploration with isolated context
 - Ink-based TUI with streaming output, tool-call display, diff preview, permission prompts
@@ -34,24 +34,24 @@ This is the first publicly testable release of Warpcode. Earlier v0.1~v0.16.1 we
 - **Preflight checks** before interactive startup: fast-fail with actionable hints instead of crashing mid-run
 - **First-run welcome banner** (shown once per machine)
 - **`/help`** and **`/mode <name>`** slash commands in both TUI and CLI
-- **Multi-level `.env` loading**: `<cwd>/.env` overrides `~/.agentloom/.env`, both under real shell env
-- **`AgentLoomError.hint`**: user-facing errors now carry a "what to do next" line rendered by CLI/TUI
-- **Windows shell support**: new `GitBashShellProvider`, `WslShellProvider`, and experimental `PowerShellProvider`; pure-function path conversion (`C:\...` ↔ `/c/...` ↔ `/mnt/c/...`); `AGENT_LOOM_SHELL` override
-- **`AGENT_LOOM_SHELL`** environment variable for forcing a shell provider
+- **Multi-level `.env` loading**: `<cwd>/.env` overrides `~/.warpcode/.env`, both under real shell env
+- **`WarpcodeError.hint`**: user-facing errors now carry a "what to do next" line rendered by CLI/TUI
+- **Windows shell support**: new `GitBashShellProvider`, `WslShellProvider`, and experimental `PowerShellProvider`; pure-function path conversion (`C:\...` ↔ `/c/...` ↔ `/mnt/c/...`); `WARPCODE_SHELL` override
+- **`WARPCODE_SHELL`** environment variable for forcing a shell provider
 - **Shell type injected into system prompt**, so the model generates paths/commands native to the active shell
 - **Version exposed** from package.json (`src/version.ts`), used in doctor output and the web_fetch user-agent
 - **Cross-platform CI** on GitHub Actions (Ubuntu, macOS, Windows) running typecheck, tests, build, and doctor smoke
 - **Documentation**: new README quickstart, plus `docs/quickstart.md`, `docs/configuration.md`, `docs/usage.md`, `docs/security.md`, `docs/faq.md`, `docs/troubleshooting.md`
-- **Example project**: `examples/hello-agentloom/` with three guided tasks
+- **Example project**: `examples/hello-warpcode/` with three guided tasks
 - **OSS scaffolding**: CONTRIBUTING.md, CHANGELOG.md, issue/PR templates, CODEOWNERS
 - npm package published as **`warpcode`** with the **`warpcode`** binary, tagged `beta`
 
 ### Changed in v0.17.0-beta.0
 
 - Project renamed from LoopForge to **Warpcode** (npm name `loopforge` was already taken by an unrelated project)
-- All environment variables renamed: `LOOPFORGE_*` → `AGENT_LOOM_*`
-- Config directory renamed: `.loopforge/` → `.agentloom/` (project-level) and `~/.loopforge/` → `~/.agentloom/` (global)
-- Code identifiers renamed: `LoopForgeError` → `AgentLoomError`, `LoopForgeEnv` → `AgentLoomEnv`, `productName = "Warpcode"`
+- All environment variables renamed: `LOOPFORGE_*` → `WARPCODE_*`
+- Config directory renamed: `.loopforge/` → `.warpcode/` (project-level) and `~/.loopforge/` → `~/.warpcode/` (global)
+- Code identifiers renamed: `LoopForgeError` → `WarpcodeError`, `LoopForgeEnv` → `WarpcodeEnv`, `productName = "Warpcode"`
 - The `ShellProvider` interface gained `toShellPath()` / `toHostPath()` for host↔shell path translation; the existing POSIX provider implements them as identity
 - Several high-frequency errors (missing env vars, unsupported provider, shell not found, web search misconfig) now include a `hint` field
 
@@ -61,11 +61,11 @@ If you ran a pre-v0.17 build locally:
 
 ```bash
 # 1. Update environment variable names in your .env
-#    LOOPFORGE_API_KEY  → AGENT_LOOM_API_KEY  (etc.)
+#    LOOPFORGE_API_KEY  → WARPCODE_API_KEY  (etc.)
 
 # 2. Rename project config directory to keep history/sessions
-mv .loopforge .agentloom
-mv ~/.loopforge ~/.agentloom   # if you had a global one
+mv .loopforge .warpcode
+mv ~/.loopforge ~/.warpcode   # if you had a global one
 ```
 
 Sessions, memories, and skills are not otherwise changed; the directory rename is all that's needed.

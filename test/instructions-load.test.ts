@@ -8,7 +8,7 @@ import { loadProjectInstructions } from "../src/memory/instructions/load.js";
 const tempDirs: string[] = [];
 
 async function makeTempDir(): Promise<string> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "agentloom-test-"));
+  const dir = await mkdtemp(path.join(os.tmpdir(), "warpcode-test-"));
   tempDirs.push(dir);
   return dir;
 }
@@ -76,21 +76,21 @@ describe("loadProjectInstructions", () => {
     expect(result).toBeNull();
   });
 
-  it("returns instructions in correct order: project before agentloom", async () => {
+  it("returns instructions in correct order: project before warpcode", async () => {
     const dir = await makeTempDir();
     await writeFile(path.join(dir, "AGENTS.md"), "Project");
-    await mkdir(path.join(dir, ".agentloom"), { recursive: true });
-    await writeFile(path.join(dir, ".agentloom", "AGENTS.md"), "Override");
+    await mkdir(path.join(dir, ".warpcode"), { recursive: true });
+    await writeFile(path.join(dir, ".warpcode", "AGENTS.md"), "Override");
 
     const result = await loadProjectInstructions(dir);
 
     const scopes = result!.instructions.map((i) => i.scope);
-    expect(scopes).toEqual(["project", "agentloom"]);
+    expect(scopes).toEqual(["project", "warpcode"]);
   });
 
   it("detects conflicts and includes them in result", async () => {
     // 创建临时目录并在全局和项目级写冲突指令
-    // 注意：全局文件 ~/.agentloom/AGENTS.md 我们不能在测试中真写用户目录，
+    // 注意：全局文件 ~/.warpcode/AGENTS.md 我们不能在测试中真写用户目录，
     // 这里只验证 load 调用了 detectConflicts 并返回结果——具体冲突逻辑
     // 在 instructions-conflict.test.ts 中测试。
     const dir = await makeTempDir();

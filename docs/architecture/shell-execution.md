@@ -1,10 +1,10 @@
 # 跨平台命令执行设计原则
 
-本文档记录 AgentLoom 在实现 `bash` / 命令执行能力时，关于跨平台差异的长期设计原则。
+本文档记录 Warpcode 在实现 `bash` / 命令执行能力时，关于跨平台差异的长期设计原则。
 
-命令执行是 AgentLoom 第一个需要直接面对操作系统差异的能力。文件读写可以通过 Workspace 抽象屏蔽大部分差异，但一旦执行 shell 命令，就会暴露在 macOS / Linux / Windows 的 shell 语法、可执行文件解析、路径格式和编码差异之下。
+命令执行是 Warpcode 第一个需要直接面对操作系统差异的能力。文件读写可以通过 Workspace 抽象屏蔽大部分差异，但一旦执行 shell 命令，就会暴露在 macOS / Linux / Windows 的 shell 语法、可执行文件解析、路径格式和编码差异之下。
 
-本文目标不是一次性实现完整跨平台执行，而是提炼一套分阶段、可演进的设计原则，并明确每个阶段的边界。部分要点来自对成熟 agent harness 源码的学习，但 AgentLoom 不复制其完整复杂度。
+本文目标不是一次性实现完整跨平台执行，而是提炼一套分阶段、可演进的设计原则，并明确每个阶段的边界。部分要点来自对成熟 agent harness 源码的学习，但 Warpcode 不复制其完整复杂度。
 
 ## 为什么命令执行天然不跨平台
 
@@ -50,7 +50,7 @@ Windows:         command → cmd.exe | PowerShell | Git Bash | WSL → 程序
 
 ## 分阶段策略
 
-AgentLoom 对命令执行采用渐进式策略，每个阶段都保持可运行、可验证。
+Warpcode 对命令执行采用渐进式策略，每个阶段都保持可运行、可验证。
 
 ### v0.6：最小本地 shell command runner
 
@@ -107,7 +107,7 @@ spawn(provider.shellPath, provider.getSpawnArgs(commandString), { cwd, env });
 v0.6.2 已落地的：ShellProvider 抽象（`src/shell/`）、bash provider、shell 路径探测、环境变量白名单、进程树终止。但 Windows 支持目前是**有意的部分实现**，存在以下已知局限：
 
 - **shell 探测偏 POSIX**：`detectShellPath()` 只在 `/bin`、`/usr/bin`、`/usr/local/bin`、`/opt/homebrew/bin` 找 bash / zsh，并参考 `$SHELL`。它**不探测** Windows Git Bash 的常见安装位置（如 `C:\Program Files\Git\bin`）。
-  - 在普通 CMD / PowerShell 里启动 AgentLoom：即使装了 Git Bash 也探测不到 → 抛"未找到 shell"错误。
+  - 在普通 CMD / PowerShell 里启动 Warpcode：即使装了 Git Bash 也探测不到 → 抛"未找到 shell"错误。
   - 在 Git Bash 终端里启动：`$SHELL` 可能指向 bash，从而探测成功。
 - **不支持 WSL 调用**：没有处理 `wsl.exe` / `wsl bash` 这种调用方式。
 - **未做 Windows 深层适配**：路径转换（`C:\foo` ↔ `/c/foo`）、`npm` → `npm.cmd`、`2>nul` 误用重写、Windows 进程树语义等都未实现（`terminateProcessTree` 在 Windows 走 `taskkill /T`，但 detached 进程组语义与 POSIX 不同）。

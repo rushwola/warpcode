@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { createLlmProvider } from "../src/llm/factory.js";
 import { OpenAICompatibleProvider } from "../src/llm/openai-compatible.js";
 import type { LlmProviderId } from "../src/llm/provider.js";
-import { AgentLoomError } from "../src/utils/errors.js";
+import { WarpcodeError } from "../src/utils/errors.js";
 
 describe("createLlmProvider", () => {
   it("creates an OpenAI-compatible provider", () => {
@@ -24,7 +24,7 @@ describe("createLlmProvider", () => {
         apiKey: "test-key",
         baseUrl: "https://example.com/v1",
       }),
-    ).toThrow(AgentLoomError);
+    ).toThrow(WarpcodeError);
     expect(() =>
       createLlmProvider({
         provider: "custom",
@@ -41,6 +41,6 @@ describe("createLlmProvider", () => {
         apiKey: "test-key",
         baseUrl: "https://example.com/v1",
       }),
-    ).toThrow("Unsupported AGENT_LOOM_PROVIDER: unknown.");
+    ).toThrow("Unsupported WARPCODE_PROVIDER: unknown.");
   });
 });

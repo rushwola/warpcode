@@ -2,7 +2,7 @@
 
 > 最后更新：agent-loom v0.17.0-beta.0
 
-本文带你从零跑起 AgentLoom，完成第一次代码阅读任务。预计 5~10 分钟。
+本文带你从零跑起 Warpcode，完成第一次代码阅读任务。预计 5~10 分钟。
 
 ## 1. 环境准备
 
@@ -38,12 +38,12 @@ cp .env.example .env
 编辑 `.env`，填入三项必填配置：
 
 ```env
-AGENT_LOOM_API_KEY=sk-your-key
-AGENT_LOOM_MODEL=your-model-name
-AGENT_LOOM_BASE_URL=https://your-provider/v1
+WARPCODE_API_KEY=sk-your-key
+WARPCODE_MODEL=your-model-name
+WARPCODE_BASE_URL=https://your-provider/v1
 ```
 
-AgentLoom 使用 **OpenAI-compatible** 协议，可对接：
+Warpcode 使用 **OpenAI-compatible** 协议，可对接：
 
 - OpenAI 官方：`https://api.openai.com/v1`
 - DeepSeek：`https://api.deepseek.com/v1`
@@ -77,10 +77,10 @@ Agent 会请求 `read_file` 权限——TUI 底部会显示批准/拒绝提示�
 在自己的项目里跑之前，可以先用内置示例练手：
 
 ```bash
-cd examples/hello-agentloom
+cd examples/hello-warpcode
 # 回到 agent-loom 根目录启动，让 agent 在示例项目里工作
 cd ../..
-npm run dev -- --cwd examples/hello-agentloom
+npm run dev -- --cwd examples/hello-warpcode
 ```
 
 示例项目的 README 里列了三个递进任务。
@@ -96,6 +96,6 @@ npm run dev -- --cwd examples/hello-agentloom
 ## 6. 下一步
 
 - [使用手册](usage.md) — TUI 操作、权限模式、斜杠命令完整列表
-- [配置参考](configuration.md) — 所有环境变量和 `.agentloom/` 目录说明
+- [配置参考](configuration.md) — 所有环境变量和 `.warpcode/` 目录说明
 - [安全说明](security.md) — 权限模型、secret 脱敏、信任边界
 - [FAQ](faq.md)

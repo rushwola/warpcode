@@ -50,7 +50,7 @@ export interface PromptSection {
    * 值越大越靠后（LLM 注意力越高）。
    *
    * 约定值：
-   * - 10  核心身份（"You are AgentLoom..."）
+   * - 10  核心身份（"You are Warpcode..."）
    * - 20  工具使用规则（bash 风险、web 安全、edit 规范）
    * - 30  Todo 使用教育
    * - 40  持久记忆写入教育

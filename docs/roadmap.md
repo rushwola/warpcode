@@ -1,8 +1,8 @@
 > 对应版本：v0.17
 
-# AgentLoom 产品迭代规划
+# Warpcode 产品迭代规划
 
-AgentLoom 采用渐近式迭代路线：每一阶段只解决一个核心问题，每一阶段都能运行、验证，并帮助实现者学习一个 agent harness 的关键概念。
+Warpcode 采用渐近式迭代路线：每一阶段只解决一个核心问题，每一阶段都能运行、验证，并帮助实现者学习一个 agent harness 的关键概念。
 
 本路线图的目标不是尽快堆功能，而是按照 coding agent harness 的认知路径，逐步把一个从零实现的本地编程 Agent 产品搭建出来。
 
@@ -83,7 +83,7 @@ AgentLoom 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 
 **状态**：✅ 完成 | **详细文档**：[stages/v0.0-project-bootstrap.md](stages/v0.0-project-bootstrap.md)
 
-建立 AgentLoom 的开源项目基础，让项目有清晰定位和最小工程骨架。
+建立 Warpcode 的开源项目基础，让项目有清晰定位和最小工程骨架。
 
 **核心范围**：README 产品说明、MIT License、技术栈说明、项目原则、TypeScript/Node.js 项目初始化（npm、tsconfig、vitest）、基础目录结构。
 
@@ -101,7 +101,7 @@ AgentLoom 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 
 **学习重点**：LLM Messages API、streaming response、system prompt、conversation history、API error handling、session log 基本结构。
 
-**验收**：运行 `agentloom`，输入"你好，介绍一下你自己"，能流式输出回答并保存日志。
+**验收**：运行 `warpcode`，输入"你好，介绍一下你自己"，能流式输出回答并保存日志。
 
 ---
 
@@ -125,7 +125,7 @@ AgentLoom 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 
 **状态**：✅ 完成 | **详细文档**：[stages/v0.3-workspace-read-agent.md](stages/v0.3-workspace-read-agent.md)
 
-让 AgentLoom 可以作为只读代码分析 agent 使用。
+让 Warpcode 可以作为只读代码分析 agent 使用。
 
 **核心范围**：`read_file` / `list_files` / `glob` / `grep` 四个只读工具，workspace root 管理，path safety，文件大小限制，工具结果截断。暂不做修改文件、执行命令、自动修复。
 
@@ -141,7 +141,7 @@ AgentLoom 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 
 在不引入多 provider 复杂度的前提下，把 CLI 中直接创建具体模型 adapter 的逻辑收敛到 LLM 层。
 
-**核心范围**：新增 `createLlmProvider` 工厂函数，CLI 不再直接 `new OpenAICompatibleProvider`，根据 `AGENT_LOOM_PROVIDER` 创建 provider，当前仍只支持 `openai-compatible`。不新增第二个 provider、不引入 registry。
+**核心范围**：新增 `createLlmProvider` 工厂函数，CLI 不再直接 `new OpenAICompatibleProvider`，根据 `WARPCODE_PROVIDER` 创建 provider，当前仍只支持 `openai-compatible`。不新增第二个 provider、不引入 registry。
 
 **学习重点**：为什么 CLI 不应直接依赖具体 adapter、工厂函数和完整多 provider 架构的边界、如何避免单 provider 阶段过度设计。
 
@@ -153,7 +153,7 @@ AgentLoom 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 
 **状态**：✅ 完成 | **详细文档**：[stages/v0.4-file-edit-agent.md](stages/v0.4-file-edit-agent.md)
 
-让 AgentLoom 能够修改文件，但必须经过用户确认。
+让 Warpcode 能够修改文件，但必须经过用户确认。
 
 **核心范围**：`edit_file` / `write_file`，diff preview，edit 前必须 read，staleness check（编辑前检查文件是否已变化），用户确认后写入，修改后展示结果。暂不做 bash、自动测试、自动提交。
 
@@ -167,9 +167,9 @@ AgentLoom 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 
 **状态**：✅ 完成 | **详细文档**：[stages/v0.5-permission-harness.md](stages/v0.5-permission-harness.md)
 
-建立 AgentLoom 的安全边界，让所有有副作用的操作都经过策略控制。
+建立 Warpcode 的安全边界，让所有有副作用的操作都经过策略控制。
 
-**核心范围**：PermissionPolicy、PermissionDecision（allow/confirm/deny + decisionReason）、PermissionGate（工具调用前统一决策）、two-phase tool API（prepare → confirm → commit）、PermissionMode（default/dontAsk/acceptEdits/bypassPermissions）、抽象 AskUser 交互边界（权限逻辑不绑定 CLI prompt）、`.agentloom/config.json` 配置文件。暂不做 plan mode、AI 权限分类器、完整 bash sandbox、MCP permission。
+**核心范围**：PermissionPolicy、PermissionDecision（allow/confirm/deny + decisionReason）、PermissionGate（工具调用前统一决策）、two-phase tool API（prepare → confirm → commit）、PermissionMode（default/dontAsk/acceptEdits/bypassPermissions）、抽象 AskUser 交互边界（权限逻辑不绑定 CLI prompt）、`.warpcode/config.json` 配置文件。暂不做 plan mode、AI 权限分类器、完整 bash sandbox、MCP permission。
 
 **初版策略**：read_file/grep/glob → allow；edit_file/write_file → confirm；bash → confirm；危险 bash → deny。
 
@@ -183,7 +183,7 @@ AgentLoom 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 
 **状态**：✅ 完成 | **详细文档**：[stages/v0.6-bash-test-runner.md](stages/v0.6-bash-test-runner.md)
 
-让 AgentLoom 能运行测试、lint、构建等命令，完成真实编程任务的 verify loop。
+让 Warpcode 能运行测试、lint、构建等命令，完成真实编程任务的 verify loop。
 
 **核心范围**：`bash` tool、timeout、stdout/stderr capture、exit code 处理（非零退出码不视为错误）、长输出截断、command permission、失败后继续修复。暂不做完整 shell sandbox、自动 git push、外部网络自动放行（这些拆到后续阶段）。
 
@@ -197,7 +197,7 @@ AgentLoom 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 
 **状态**：✅ 完成 | **详细文档**：[stages/v0.6.1-web-search-fetch.md](stages/v0.6.1-web-search-fetch.md)
 
-让 AgentLoom 在用户授权下查询公开网络信息，获取外部文档、错误信息和 API 用法。可选能力，不配置则不注册。
+让 Warpcode 在用户授权下查询公开网络信息，获取外部文档、错误信息和 API 用法。可选能力，不配置则不注册。
 
 **核心范围**：`web_search` / `web_fetch` 工具，搜索 provider 抽象（首发 Tavily），网络请求 timeout，结果数量/长度限制和截断，tool result metadata（query/url/source count/truncated），permission gate 集成（网络操作需确认），防止模型自动发送本地代码/secret 到外部服务，外部内容视为不可信数据（防 prompt injection）。暂不做登录态抓取、JS 渲染、大规模爬取、深度研究 agent。
 
@@ -225,15 +225,15 @@ AgentLoom 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 
 **状态**：✅ 完成 | **详细文档**：[stages/v0.7-session-persistence.md](stages/v0.7-session-persistence.md)
 
-让 AgentLoom 不只是一次性工具，而是一个可恢复、可调试的 agent runtime。
+让 Warpcode 不只是一次性工具，而是一个可恢复、可调试的 agent runtime。
 
-**核心范围**：JSONL transcript（`.agentloom/sessions/*.jsonl`，每行一个事件），独立 session metadata（`.meta.json`，记录 model/provider/时间/轮数/token 用量），`session list` / `session resume <id>` / `session replay <id>` 子命令，启动时"继续上次会话"提示，crash recovery（通过全局 `currentSessionId` 指针统一正常退出和崩溃场景，不用 session_end 事件）。
+**核心范围**：JSONL transcript（`.warpcode/sessions/*.jsonl`，每行一个事件），独立 session metadata（`.meta.json`，记录 model/provider/时间/轮数/token 用量），`session list` / `session resume <id>` / `session replay <id>` 子命令，启动时"继续上次会话"提示，crash recovery（通过全局 `currentSessionId` 指针统一正常退出和崩溃场景，不用 session_end 事件）。
 
 **设计决策**：不引入 session_end 事件或 active/ended 状态——resume 对所有会话一视同仁，不论怎么停的；通过全局指针而非扫描目录定位"当前会话"。
 
 **学习重点**：agent 会话如何持久化、为什么 transcript 对调试重要、如何设计 replayable event log、session 与 messages 的区别。
 
-**验收**：`agentloom resume <session-id>` 能继续上次任务；`agentloom replay <session-id>` 能只读回放。
+**验收**：`warpcode resume <session-id>` 能继续上次任务；`warpcode replay <session-id>` 能只读回放。
 
 ---
 
@@ -261,7 +261,7 @@ AgentLoom 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 
 **状态**：✅ 完成 | **详细文档**：[stages/v0.9-plan-and-todo.md](stages/v0.9-plan-and-todo.md)
 
-让 AgentLoom 在长任务中显式维护计划和进度，解决 philosophy.md "目标准确性"中的**目标记忆 + 进度追踪**。
+让 Warpcode 在长任务中显式维护计划和进度，解决 philosophy.md "目标准确性"中的**目标记忆 + 进度追踪**。
 
 **术语澄清**：v0.9 只做**结构化 Todo**（类似 Claude Code 的 TodoWrite 工具），**不做 Plan Mode**（Shift+Tab 只读规划模式）。Plan Mode 涉及工具集运行时切换和模式 UI，改动量约等于再做一个 v0.9，放到 v0.15.1。
 
@@ -272,7 +272,7 @@ AgentLoom 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 - **CLI 实时展示**：复选框进度（`[x]`/`[🔄]`/`[ ]`）
 - **Resume 恢复**：从 messages 反向扫描最后一次 `update_todo` 调用提取 state，复用 v0.7 现有机制，不新增 session log 事件
 - **全部完成自动清空**，避免污染后续对话
-- 可通过 `AGENT_LOOM_DISABLE_TODO=1` 禁用
+- 可通过 `WARPCODE_DISABLE_TODO=1` 禁用
 
 **关键设计决策**：
 - 完全覆盖语义 vs CRUD：面向 LLM 的工具应该幂等、粗粒度、无状态
@@ -290,7 +290,7 @@ AgentLoom 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 
 **状态**：✅ 完成 | **详细文档**：[stages/v0.10-git-workflow.md](stages/v0.10-git-workflow.md)
 
-让 AgentLoom 在用户明确授权下完成本地变更整理、提交、推送 feature branch，走完"本地修复验证"到"远端推送"的最后一公里。
+让 Warpcode 在用户明确授权下完成本地变更整理、提交、推送 feature branch，走完"本地修复验证"到"远端推送"的最后一公里。
 
 **为什么做**：v0.1-v0.9 解决了"agent 能不能在本地完成代码任务"，但真实编程工作流的终点不是"代码改完了"——要 commit、要 push。让用户每次手动 git add/commit/push 大幅削弱 agent 价值。但 git 是高风险区域，必须加专项护栏。
 
@@ -325,29 +325,29 @@ AgentLoom 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 
 **状态**：✅ 完成 | **详细文档**：[stages/v0.11-project-instructions.md](stages/v0.11-project-instructions.md)
 
-让 AgentLoom 启动时自动加载项目根目录下的指令文件，注入 system prompt，让 AI 知道"这个项目的规则是什么"。类比 README.md 给人看、AGENTS.md 给 agent 看——它们是项目说明书的两面。
+让 Warpcode 启动时自动加载项目根目录下的指令文件，注入 system prompt，让 AI 知道"这个项目的规则是什么"。类比 README.md 给人看、AGENTS.md 给 agent 看——它们是项目说明书的两面。
 
-> 背景：当前 AgentLoom 仓库根目录已有 `CLAUDE.md`，它正在被 Claude Code 读取指导我怎么写代码。但 AgentLoom 自己运行时反而不读项目指令文件，这是一个明显的缺失。
+> 背景：当前 Warpcode 仓库根目录已有 `CLAUDE.md`，它正在被 Claude Code 读取指导我怎么写代码。但 Warpcode 自己运行时反而不读项目指令文件，这是一个明显的缺失。
 
 **文件命名策略**：以 `AGENTS.md` 为主文件名（厂商中立、社区 emerging standard），同时支持多厂商回退链。
 
 ```
 文件发现优先级（从高到低）：
-1. .agentloom/AGENTS.md   ← AgentLoom 专属覆盖（当需要 AgentLoom 专属指令时）
+1. .warpcode/AGENTS.md   ← Warpcode 专属覆盖（当需要 Warpcode 专属指令时）
 2. AGENTS.md              ← 主文件名，厂商中立（推荐）
 3. CLAUDE.md              ← 兼容已有 Claude Code 项目
 4. .cursorrules           ← 兼容 Cursor 项目
 5. .github/copilot-instructions.md ← 兼容 Copilot 项目
-6. ~/.agentloom/AGENTS.md ← 用户全局指令（跨项目偏好）
+6. ~/.warpcode/AGENTS.md ← 用户全局指令（跨项目偏好）
 ```
 
-> 为什么主文件名选 AGENTS.md 而非 LOOPFORGE.md：agent 生态正在碎片化（Claude Code/Cursor/Copilot/Codex/AgentLoom…），用户不可能为每个工具维护一份指令文件。AGENTS.md 是面向"agent"这个角色而非特定产品的命名，类似 `.gitignore` 不叫 `.githubignore`。最好的标准就是所有工具都认的那个。
+> 为什么主文件名选 AGENTS.md 而非 LOOPFORGE.md：agent 生态正在碎片化（Claude Code/Cursor/Copilot/Codex/Warpcode…），用户不可能为每个工具维护一份指令文件。AGENTS.md 是面向"agent"这个角色而非特定产品的命名，类似 `.gitignore` 不叫 `.githubignore`。最好的标准就是所有工具都认的那个。
 
 **核心范围**：
 - 启动时从 workspace 根目录按上述优先级链发现并加载指令文件
 - 支持向上遍历目录链（父目录的 AGENTS.md 也加载，类似 .gitignore 级联）
 - 多文件合并：按优先级顺序拼接，高优先级文件覆盖低优先级的同名规则（或全部追加，具体设计留到实现时决定）
-- `.agentloom/rules/*.md` 分文件细粒度规则（按 glob 条件加载，后续版本考虑）
+- `.warpcode/rules/*.md` 分文件细粒度规则（按 glob 条件加载，后续版本考虑）
 - 注入 system prompt 时放在静态 prefix 之后、动态内容之前（保护 prompt caching，避免每次注入都让缓存失效）
 - 内容截断到合理长度（如单文件 40KB）
 - **不提供 AI 写指令文件的工具**——用户用 edit_file/write_file 自己编辑即可，这是"用户配置"而非"AI 记忆"
@@ -357,8 +357,8 @@ AgentLoom 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 **为什么不与 Auto-Memory 合并**：Project Instructions 是用户手写、随代码提交、零安全风险；Auto-Memory 是 AI 自主写入、跨会话积累、有安全风险（密钥泄漏/prompt injection/错误记忆）。两者是本质不同的东西，分开做更干净。
 
 **验收**：
-- 在项目根目录创建 `AGENTS.md` 写入"这个项目用 npm，不要用 pnpm；注释用中文"，AgentLoom 启动后自动加载指令，回答和行为遵守这些规则
-- 在已有 `CLAUDE.md` 的项目里运行 AgentLoom（如当前 AgentLoom 仓库自身），能自动识别并加载
+- 在项目根目录创建 `AGENTS.md` 写入"这个项目用 npm，不要用 pnpm；注释用中文"，Warpcode 启动后自动加载指令，回答和行为遵守这些规则
+- 在已有 `CLAUDE.md` 的项目里运行 Warpcode（如当前 Warpcode 仓库自身），能自动识别并加载
 - 指令内容注入在静态 system prompt 之后，不破坏 prompt caching
 
 ---
@@ -367,12 +367,12 @@ AgentLoom 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 
 **状态**：✅ 完成 | **详细文档**：[stages/v0.12-auto-memory.md](stages/v0.12-auto-memory.md)
 
-让 AgentLoom 可以跨 session 保存 AI 主动提议的有用信息——这是“agent 自己的项目笔记本”。每次写入必须先向用户展示预览并获得确认。
+让 Warpcode 可以跨 session 保存 AI 主动提议的有用信息——这是“agent 自己的项目笔记本”。每次写入必须先向用户展示预览并获得确认。
 
-> 与 v0.11 的区别：Project Instructions 是用户手写、提交到 git 的正式规则；Auto-Memory 是 AI 提议、用户确认后保存在本地 `.agentloom/memory/` 的历史观察，可能过时，需要漂移教育和大小控制。
+> 与 v0.11 的区别：Project Instructions 是用户手写、提交到 git 的正式规则；Auto-Memory 是 AI 提议、用户确认后保存在本地 `.warpcode/memory/` 的历史观察，可能过时，需要漂移教育和大小控制。
 
 **核心范围**：
-- 项目本地 `.agentloom/memory/`，v0.12 不做全局 `~/.agentloom/memory/`
+- 项目本地 `.warpcode/memory/`，v0.12 不做全局 `~/.warpcode/memory/`
 - `MEMORY.md` 人类可读索引 + `<type>/<slug>.md` 主题文件
 - 记忆四分类：`user` / `feedback` / `project` / `reference`
 - `write_memory` two-phase 工具：prepare 预览 → PermissionGate 强制 confirm → commit 落盘
@@ -382,12 +382,12 @@ AgentLoom 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 - 启动时静态加载 `<type>/*.md`，priority=200 注入 system prompt；`MEMORY.md` 不重复注入
 - 对超过 30 天的记忆添加漂移警告，要求模型验证后采信
 - `memoryWritten` Runtime 事件 + CLI 保存通知
-- `AGENT_LOOM_DISABLE_MEMORY=1` 同时禁用加载和 `write_memory` 工具注册
+- `WARPCODE_DISABLE_MEMORY=1` 同时禁用加载和 `write_memory` 工具注册
 - v0.12 不做：`read_memory`、智能相关性检索、子代理自动提取、全局/团队记忆、update/delete 工具
 
 **学习重点**：长期记忆与工作记忆的生命周期差异、静态 prompt caching 边界、AI 写入持久状态的确认模型、记忆漂移教育、可派生信息不入记忆、文件系统安全。
 
-**验收**：用户说“以后这个项目默认使用 npm，不要用 pnpm”，AgentLoom 调用 `write_memory`，展示 type/slug/content/why/路径预览；用户确认后写入主题文件和索引。重启新会话后，启动 banner 显示已加载 memory，模型遵守该偏好。
+**验收**：用户说“以后这个项目默认使用 npm，不要用 pnpm”，Warpcode 调用 `write_memory`，展示 type/slug/content/why/路径预览；用户确认后写入主题文件和索引。重启新会话后，启动 banner 显示已加载 memory，模型遵守该偏好。
 
 ---
 
@@ -396,7 +396,7 @@ AgentLoom 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 **状态**：✅ 完成
 
 **核心范围（已实现）**：
-- `.agentloom/skills/<name>/SKILL.md` 项目技能格式，扁平 frontmatter + 16KB UTF-8 正文上限
+- `.warpcode/skills/<name>/SKILL.md` 项目技能格式，扁平 frontmatter + 16KB UTF-8 正文上限
 - 四个 bundled skills：code-review、test-writer、refactor、bug-fix；项目技能可同名覆盖
 - 启动时只注入名称/描述/when-to-use，激活后才注入 priority=300 完整正文
 - `/skill list`、`/skill <name>`、`/skill unload` Runtime/CLI API
@@ -406,7 +406,7 @@ AgentLoom 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 
 **学习重点**：skill 和 system prompt 的区别、progressive disclosure、如何避免基础 prompt 过大、任务特定知识如何加载。
 
-**验收**：输入 `/skill code-review` + "请审查当前 diff"，AgentLoom 加载 code-review skill 并按其规则工作。
+**验收**：输入 `/skill code-review` + "请审查当前 diff"，Warpcode 加载 code-review skill 并按其规则工作。
 
 ---
 
@@ -414,7 +414,7 @@ AgentLoom 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 
 **状态**：📋 待开始
 
-让 AgentLoom 具备可扩展的 harness 生命周期事件。
+让 Warpcode 具备可扩展的 harness 生命周期事件。
 
 **核心范围**：before_agent_turn / after_agent_turn / before_tool_call / after_tool_call / before_file_write / after_file_write 等钩子点、hook config、hook log。
 
@@ -434,7 +434,7 @@ AgentLoom 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 
 **学习重点**：为什么需要 subagent、上下文隔离、并行探索、主 agent 与子 agent 的职责边界、subagent 不是"多个模型聊天"而是 harness orchestration。
 
-**验收**：输入"请分别搜索认证、路由、数据库相关代码"，AgentLoom 启动多个只读 subagent 并行搜索，主 agent 汇总结果。
+**验收**：输入"请分别搜索认证、路由、数据库相关代码"，Warpcode 启动多个只读 subagent 并行搜索，主 agent 汇总结果。
 
 ---
 
@@ -480,7 +480,7 @@ AgentLoom 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 
 **学习重点**：开源项目维护、文档驱动开发、用户反馈闭环、如何把学习项目变成可用工具。
 
-**验收**：新用户通过 README 在 10 分钟内安装并运行 AgentLoom，完成一次简单代码阅读或修改任务。
+**验收**：新用户通过 README 在 10 分钟内安装并运行 Warpcode，完成一次简单代码阅读或修改任务。
 
 ---
 
@@ -526,7 +526,7 @@ AgentLoom 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 
 ## v1.4 Plugin System
 
-让社区扩展 AgentLoom：local plugin、custom tool/skill/hook、plugin manifest。
+让社区扩展 Warpcode：local plugin、custom tool/skill/hook、plugin manifest。
 
 ## v1.5 Project Index
 
@@ -602,9 +602,9 @@ docs/notes/
 
 # 最重要的建议
 
-不要把 AgentLoom 的第一目标设为"做一个很好用的 Claude Code 替代品"。
+不要把 Warpcode 的第一目标设为"做一个很好用的 Claude Code 替代品"。
 
-AgentLoom 的第一目标应该是：
+Warpcode 的第一目标应该是：
 
 > 用渐进式方式，把 coding agent harness 的核心机制全部亲手实现一遍。
 

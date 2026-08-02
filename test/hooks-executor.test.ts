@@ -14,7 +14,7 @@ afterEach(async () => {
 });
 
 async function createTempDir(): Promise<string> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "agentloom-hook-executor-"));
+  const dir = await mkdtemp(path.join(os.tmpdir(), "warpcode-hook-executor-"));
   tempDirs.push(dir);
   return dir;
 }
@@ -97,18 +97,18 @@ describe("HookExecutor", () => {
     expect(result.logs.map((log) => log.outcome)).toEqual(["failed", "success"]);
   });
 
-  it("passes context through stdin and hides AgentLoom secrets from child env", async () => {
+  it("passes context through stdin and hides Warpcode secrets from child env", async () => {
     const root = await createTempDir();
     const registry = new HookRegistry();
     registry.loadFromConfig({
       hooks: {
         beforeModelRound: [{ hooks: [{
           type: "command",
-          command: "node -e \"let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const x=JSON.parse(s);process.stdout.write(x.roundIndex+':'+String(Boolean(process.env.AGENT_LOOM_API_KEY)))})\"",
+          command: "node -e \"let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const x=JSON.parse(s);process.stdout.write(x.roundIndex+':'+String(Boolean(process.env.WARPCODE_API_KEY)))})\"",
         }] }],
       },
     });
-    process.env.AGENT_LOOM_API_KEY = "sk-test-secret";
+    process.env.WARPCODE_API_KEY = "sk-test-secret";
 
     const result = await new HookExecutor(registry, root).execute(
       "beforeModelRound",

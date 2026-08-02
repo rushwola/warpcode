@@ -120,7 +120,7 @@ class RoutingProvider implements LlmProvider {
 
 describe("read-only subagent integration", () => {
   it("isolates child tool loops and returns only the batch summary to the parent", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "agentloom-subagent-integration-"));
+    const root = await mkdtemp(path.join(os.tmpdir(), "warpcode-subagent-integration-"));
     tempDirs.push(root);
     await writeFile(path.join(root, "auth.ts"), "export const auth = true;", "utf8");
     await writeFile(path.join(root, "routes.ts"), "export const routes = [];", "utf8");

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * AgentLoom 程序入口点。
+ * Warpcode 程序入口点。
  *
  * 顶部 shebang 让编译后的 dist/main.js 可直接作为可执行文件运行；
  * npm install -g 时 npm 会读取 package.json 的 bin 字段建全局命令，
@@ -25,7 +25,7 @@ import { runResumeSession } from "./entrypoints/cli/session/resume.js";
 import { runNewSessionFlow } from "./entrypoints/cli/session/new.js";
 import { runDoctorCli } from "./entrypoints/cli/doctor.js";
 import { preflightOrExit } from "./entrypoints/cli/preflight.js";
-import { AgentLoomError } from "./utils/errors.js";
+import { WarpcodeError } from "./utils/errors.js";
 
 async function main(): Promise<void> {
   // ─── 第一步：解析命令 ───────────────────────────────────────────
@@ -102,7 +102,7 @@ main().catch((error: unknown) => {
   // main 层只处理启动/分发阶段的错误；runtime 内部的错误由 runtime 的 error 事件处理。
   const message = error instanceof Error ? error.message : String(error);
   console.error(message);
-  if (error instanceof AgentLoomError && error.hint) {
+  if (error instanceof WarpcodeError && error.hint) {
     console.error(`  hint: ${error.hint}`);
   }
   process.exitCode = 1;

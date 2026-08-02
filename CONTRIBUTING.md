@@ -54,7 +54,7 @@ src/               内核：agent/prompt/memory/working-memory/tools/llm/...
 - 不引入不必要的依赖；能用 Node 内置模块就用
 - 每个新阶段先写 `docs/stages/v<version>-<name>.md` 设计文档
 - 新功能要有测试；bug fix 要加回归测试
-- 错误消息对用户友好；用户面错误优先用 `AgentLoomError` 并带 `hint`
+- 错误消息对用户友好；用户面错误优先用 `WarpcodeError` 并带 `hint`
 - 保持模块边界清晰，entrypoint 不绕过 runtime
 
 ## 提交与 PR

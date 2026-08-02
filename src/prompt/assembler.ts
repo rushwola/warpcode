@@ -91,8 +91,8 @@ export function assembleModelInput(
     contextWindowSize: options.contextWindowSize,
   });
 
-  // 详细 debug 日志（AGENT_LOOM_CONTEXT_DEBUG=1 时打印）
-  if (process.env.AGENT_LOOM_CONTEXT_DEBUG === "1") {
+  // 详细 debug 日志（WARPCODE_CONTEXT_DEBUG=1 时打印）
+  if (process.env.WARPCODE_CONTEXT_DEBUG === "1") {
     console.log(
       `[context:debug] tokens=${contextResult.tokenCount}/${options.contextWindowSize} ` +
         `(before=${contextResult.tokenCountBeforeTrim}) ` +

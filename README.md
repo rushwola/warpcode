@@ -36,9 +36,9 @@ cp .env.example .env
 编辑 `.env`，至少填三项：
 
 ```env
-AGENT_LOOM_API_KEY=sk-...
-AGENT_LOOM_MODEL=your-model-name
-AGENT_LOOM_BASE_URL=https://your-openai-compatible-endpoint/v1
+WARPCODE_API_KEY=sk-...
+WARPCODE_MODEL=your-model-name
+WARPCODE_BASE_URL=https://your-openai-compatible-endpoint/v1
 ```
 
 Warpcode 使用 **OpenAI-compatible** 协议，可对接任何兼容该协议的模型服务（OpenAI、DeepSeek、Moonshot、本地 vLLM/Ollama 等）。
@@ -83,7 +83,7 @@ npm run dev -- doctor
 - **Todo 任务追踪**：结构化任务列表，模型可规划和更新进度
 - **Project Instructions**：自动发现并加载 `AGENTS.md`，支持父目录级联和全局配置
 - **Auto-Memory**：模型提议、用户确认，写入项目本地记忆
-- **Skills**：内置四个技能 + 项目级 `.agentloom/skills/`，按任务激活
+- **Skills**：内置四个技能 + 项目级 `.warpcode/skills/`，按任务激活
 - **Hooks**：生命周期扩展点（before/after tool call、file write、user turn）
 - **Read-only Subagent**：并行只读子 agent，隔离上下文，只回传摘要
 - **TUI**：基于 Ink 的终端界面（流式输出、tool call 展示、diff 预览、权限审批）
@@ -149,18 +149,18 @@ npm run dev -- session replay <session-id>
 
 | 变量 | 必填 | 作用 |
 |------|------|------|
-| `AGENT_LOOM_API_KEY` | ✅ | 模型服务 API Key |
-| `AGENT_LOOM_MODEL` | ✅ | 模型名 |
-| `AGENT_LOOM_BASE_URL` | ✅ | OpenAI-compatible endpoint |
-| `AGENT_LOOM_PROVIDER` | 选填 | `openai-compatible`（默认）或 `custom` |
-| `AGENT_LOOM_CONTEXT_WINDOW` | 选填 | 覆盖 context window 大小 |
-| `AGENT_LOOM_WEB_SEARCH_PROVIDER` | 选填 | 启用网络检索（`tavily`） |
-| `AGENT_LOOM_WEB_SEARCH_API_KEY` | 选填 | 搜索服务 API Key |
-| `AGENT_LOOM_DISABLE_MEMORY` | 选填 | 设 `1` 禁用记忆 |
-| `AGENT_LOOM_DISABLE_HOOKS` | 选填 | 设 `1` 禁用 hooks |
-| `AGENT_LOOM_SHELL` | 选填 | `auto`（默认）/ `bash` / `git-bash` / `wsl` / `powershell` |
+| `WARPCODE_API_KEY` | ✅ | 模型服务 API Key |
+| `WARPCODE_MODEL` | ✅ | 模型名 |
+| `WARPCODE_BASE_URL` | ✅ | OpenAI-compatible endpoint |
+| `WARPCODE_PROVIDER` | 选填 | `openai-compatible`（默认）或 `custom` |
+| `WARPCODE_CONTEXT_WINDOW` | 选填 | 覆盖 context window 大小 |
+| `WARPCODE_WEB_SEARCH_PROVIDER` | 选填 | 启用网络检索（`tavily`） |
+| `WARPCODE_WEB_SEARCH_API_KEY` | 选填 | 搜索服务 API Key |
+| `WARPCODE_DISABLE_MEMORY` | 选填 | 设 `1` 禁用记忆 |
+| `WARPCODE_DISABLE_HOOKS` | 选填 | 设 `1` 禁用 hooks |
+| `WARPCODE_SHELL` | 选填 | `auto`（默认）/ `bash` / `git-bash` / `wsl` / `powershell` |
 
-`.env` 文件会从两个位置加载：当前工作目录的 `.env`（项目级）和 `~/.agentloom/.env`（全局兜底）。全局安装后把 API Key 放在 `~/.agentloom/.env` 即可在任何项目下使用。
+`.env` 文件会从两个位置加载：当前工作目录的 `.env`（项目级）和 `~/.warpcode/.env`（全局兜底）。全局安装后把 API Key 放在 `~/.warpcode/.env` 即可在任何项目下使用。
 
 ## 平台支持
 
@@ -173,7 +173,7 @@ npm run dev -- session replay <session-id>
 | Windows | PowerShell | ⚠️ 实验性 | 能跑简单命令，bash 语法不保证 |
 | Windows | CMD | ❌ 不支持 | 请用 Git Bash 或 WSL |
 
-可通过 `AGENT_LOOM_SHELL` 环境变量强制指定 shell。
+可通过 `WARPCODE_SHELL` 环境变量强制指定 shell。
 
 ## 项目架构
 
@@ -204,7 +204,7 @@ Warpcode 采用三层架构：
 | 文档 | 内容 |
 |------|------|
 | [快速开始](docs/quickstart.md) | 安装、配置、第一个任务的详细步骤 |
-| [配置参考](docs/configuration.md) | 所有环境变量、`.agentloom/` 目录结构 |
+| [配置参考](docs/configuration.md) | 所有环境变量、`.warpcode/` 目录结构 |
 | [使用手册](docs/usage.md) | TUI/CLI 操作、斜杠命令、权限模式 |
 | [安全说明](docs/security.md) | 权限模型、secret 脱敏、信任边界 |
 | [FAQ](docs/faq.md) | 常见问题 |

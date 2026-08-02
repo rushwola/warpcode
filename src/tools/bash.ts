@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 
-import { AgentLoomError } from "../utils/errors.js";
+import { WarpcodeError } from "../utils/errors.js";
 import { getShellProvider } from "../shell/shell-provider-factory.js";
 import { classifyBashCommand, isGitDestructiveCommand, type BashRiskLevel } from "./bash-risk.js";
 import { buildBashDescription } from "./bash-prompt.js";
@@ -167,7 +167,7 @@ export const bashTool = createBashTool();
 /** 校验 bash 的模型输入，并把错误统一转换为清晰的工具错误。 */
 function parseBashInput(input: BashToolInput): ParsedBashInput {
   if (typeof input.command !== "string" || input.command.trim() === "") {
-    throw new AgentLoomError("bash requires a non-empty string command.");
+    throw new WarpcodeError("bash requires a non-empty string command.");
   }
 
   return {
@@ -226,7 +226,7 @@ function normalizeTimeout(timeoutMs: number | undefined): number {
   }
 
   if (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-    throw new AgentLoomError("bash timeoutMs must be a positive finite number.");
+    throw new WarpcodeError("bash timeoutMs must be a positive finite number.");
   }
 
   return Math.min(timeoutMs, MAX_BASH_TIMEOUT_MS);
@@ -245,7 +245,7 @@ function runBashCommand(parsed: ParsedBashInput, riskLevel: BashRiskLevel, conte
      *
      * - 用显式 shellPath + ["-c", command] 确定地走探测到的 shell。
      * - detached: true 让子进程独立成进程组，便于超时时终止整棵进程树。
-     * - env 只透传白名单，剔除 AGENT_LOOM_* 等 secret。
+     * - env 只透传白名单，剔除 WARPCODE_* 等 secret。
      * - cwd 固定为 workspace root；stdin 忽略，不支持交互式命令。
      */
     const shell = getShellProvider();

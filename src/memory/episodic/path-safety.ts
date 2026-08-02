@@ -2,7 +2,7 @@
 
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
-import { AgentLoomError } from "../../utils/errors.js";
+import { WarpcodeError } from "../../utils/errors.js";
 
 /**
  * 断言已存在的 memory 路径组件不是符号链接。
@@ -13,7 +13,7 @@ export async function assertSafeMemoryDirectories(
   workspaceRoot: string,
   type?: string,
 ): Promise<void> {
-  const components = [".agentloom", "memory", ...(type ? [type] : [])];
+  const components = [".warpcode", "memory", ...(type ? [type] : [])];
   let current = workspaceRoot;
 
   for (const component of components) {
@@ -21,12 +21,12 @@ export async function assertSafeMemoryDirectories(
     try {
       const info = await lstat(current);
       if (info.isSymbolicLink()) {
-        throw new AgentLoomError(
+        throw new WarpcodeError(
           `Memory path must not contain symbolic links: ${current}`,
         );
       }
       if (!info.isDirectory()) {
-        throw new AgentLoomError(`Memory path is not a directory: ${current}`);
+        throw new WarpcodeError(`Memory path is not a directory: ${current}`);
       }
     } catch (err) {
       if (isNotFoundError(err)) return;
@@ -40,10 +40,10 @@ export async function assertSafeMemoryFile(path: string): Promise<void> {
   try {
     const info = await lstat(path);
     if (info.isSymbolicLink()) {
-      throw new AgentLoomError(`Memory file must not be a symbolic link: ${path}`);
+      throw new WarpcodeError(`Memory file must not be a symbolic link: ${path}`);
     }
     if (!info.isFile()) {
-      throw new AgentLoomError(`Memory target is not a regular file: ${path}`);
+      throw new WarpcodeError(`Memory target is not a regular file: ${path}`);
     }
   } catch (err) {
     if (isNotFoundError(err)) return;

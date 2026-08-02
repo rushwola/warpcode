@@ -1,8 +1,8 @@
 # 入口交互层设计原则
 
-本文档记录 AgentLoom 关于入口交互层的长期设计原则。
+本文档记录 Warpcode 关于入口交互层的长期设计原则。
 
-入口交互层指用户或外部系统进入 AgentLoom 的方式。当前最早的入口是本地 CLI，但未来可能扩展到 TUI、Web 页面、SDK、IDE、微信、飞书、远程 runner 等。无论入口如何变化，AgentLoom 的 harness runtime 都应保持稳定，不应直接依赖具体输入输出 IO。
+入口交互层指用户或外部系统进入 Warpcode 的方式。当前最早的入口是本地 CLI，但未来可能扩展到 TUI、Web 页面、SDK、IDE、微信、飞书、远程 runner 等。无论入口如何变化，Warpcode 的 harness runtime 都应保持稳定，不应直接依赖具体输入输出 IO。
 
 ## 为什么需要入口交互层
 
@@ -298,7 +298,7 @@ CLI 决定如何展示这些信息
 
 ## 从成熟 harness 学到的设计点
 
-从 `temp/claude` 的学习中，可以总结出几个值得 AgentLoom 借鉴的方向：
+从 `temp/claude` 的学习中，可以总结出几个值得 Warpcode 借鉴的方向：
 
 1. **入口分发要薄**：入口层负责选择运行模式，不承载核心 runtime。
 2. **runtime 输出事件，而不是直接操作 UI**：核心运行时应该通过事件或 generator 向外发出状态。
@@ -309,7 +309,7 @@ CLI 决定如何展示这些信息
 
 ## 不要过早实现的内容
 
-AgentLoom 当前不应过早实现：
+Warpcode 当前不应过早实现：
 
 - 微信 / 飞书入口
 - WebSocket 入口
@@ -334,4 +334,4 @@ Harness runtime 只依赖抽象输入输出接口。
 具体入口负责把用户输入转换为内部事件，并把 runtime 事件展示给用户。
 ```
 
-这样 AgentLoom 才能从一个本地 CLI 工具，逐步演进成支持多入口的 agent harness。
+这样 Warpcode 才能从一个本地 CLI 工具，逐步演进成支持多入口的 agent harness。

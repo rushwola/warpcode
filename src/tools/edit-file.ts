@@ -1,4 +1,4 @@
-import { AgentLoomError } from "../utils/errors.js";
+import { WarpcodeError } from "../utils/errors.js";
 import { renderUnifiedDiff } from "./diff.js";
 import { hashContent } from "./read-tracker.js";
 import type { ApprovalStatus, JsonSchema, PreparedToolAction, ToolContext, ToolDefinition, ToolResult } from "./types.js";
@@ -130,19 +130,19 @@ export const editFileTool: ToolDefinition<EditFileInput> = {
 /** 校验 edit_file 的模型输入，并把错误统一转换为清晰的工具错误。 */
 function parseEditFileInput(input: EditFileInput): EditFileInput {
   if (typeof input.path !== "string" || input.path.trim() === "") {
-    throw new AgentLoomError("edit_file requires a non-empty string path.");
+    throw new WarpcodeError("edit_file requires a non-empty string path.");
   }
 
   if (typeof input.oldString !== "string" || input.oldString === "") {
-    throw new AgentLoomError("edit_file requires a non-empty oldString.");
+    throw new WarpcodeError("edit_file requires a non-empty oldString.");
   }
 
   if (typeof input.newString !== "string") {
-    throw new AgentLoomError("edit_file requires a string newString.");
+    throw new WarpcodeError("edit_file requires a string newString.");
   }
 
   if (input.oldString === input.newString) {
-    throw new AgentLoomError("edit_file oldString and newString must be different.");
+    throw new WarpcodeError("edit_file oldString and newString must be different.");
   }
 
   return input;
@@ -163,7 +163,7 @@ async function prepareEditTarget(input: EditFileInput, context: ToolContext): Pr
   const snapshot = context.readTracker.getSnapshot(input.path);
 
   if (!snapshot) {
-    throw new AgentLoomError("File must be read with read_file before edit_file can modify it.");
+    throw new WarpcodeError("File must be read with read_file before edit_file can modify it.");
   }
 
   /**
@@ -180,7 +180,7 @@ async function prepareEditTarget(input: EditFileInput, context: ToolContext): Pr
    * 完整的编辑效果。
    */
   if (currentFile.truncated) {
-    throw new AgentLoomError("File is too large to edit safely because read_file would be truncated.");
+    throw new WarpcodeError("File is too large to edit safely because read_file would be truncated.");
   }
 
   const preparedHash = hashContent(currentFile.content);
@@ -191,7 +191,7 @@ async function prepareEditTarget(input: EditFileInput, context: ToolContext): Pr
    * 如果文件已经变化，模型基于过期内容生成的 oldString 可能已经无效或位置错误。
    */
   if (preparedHash !== snapshot.contentHash) {
-    throw new AgentLoomError("File changed since it was last read. Please read the file again before editing.");
+    throw new WarpcodeError("File changed since it was last read. Please read the file again before editing.");
   }
 
   /**
@@ -203,11 +203,11 @@ async function prepareEditTarget(input: EditFileInput, context: ToolContext): Pr
   const occurrenceCount = countOccurrences(currentFile.content, input.oldString);
 
   if (occurrenceCount === 0) {
-    throw new AgentLoomError("oldString was not found in the file.");
+    throw new WarpcodeError("oldString was not found in the file.");
   }
 
   if (occurrenceCount > 1) {
-    throw new AgentLoomError("oldString appears multiple times. Provide a more specific string.");
+    throw new WarpcodeError("oldString appears multiple times. Provide a more specific string.");
   }
 
   return {

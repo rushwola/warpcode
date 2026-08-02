@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
-import { AgentLoomError } from "../utils/errors.js";
+import { WarpcodeError } from "../utils/errors.js";
 import { HOOK_EVENTS } from "./types.js";
 import type {
   CommandHookConfig,
@@ -11,7 +11,7 @@ import type {
 } from "./types.js";
 
 // Hook 配置固定放在工作区内部，不读取用户主目录或工作区外的同名文件。
-const HOOKS_CONFIG_PATH = path.join(".agentloom", "hooks.json");
+const HOOKS_CONFIG_PATH = path.join(".warpcode", "hooks.json");
 // 单个 Hook 最长执行一分钟；配置加载阶段就限制上界，避免异常值进入执行器。
 const MAX_HOOK_TIMEOUT_MS = 60_000;
 
@@ -29,7 +29,7 @@ const COMMAND_FIELDS = new Set(["type", "command", "timeout"]);
  */
 export async function loadHooksConfig(workspaceRoot: string): Promise<HooksConfig> {
   // 关闭开关优先于文件读取，确保禁用 Hooks 时损坏的配置也不会阻止启动。
-  if (process.env.AGENT_LOOM_DISABLE_HOOKS === "1") {
+  if (process.env.WARPCODE_DISABLE_HOOKS === "1") {
     return { hooks: {} };
   }
 
@@ -216,9 +216,9 @@ function isHookEvent(value: string): value is HookEvent {
   return (HOOK_EVENTS as readonly string[]).includes(value);
 }
 
-function invalidConfig(configPath: string, message: string): AgentLoomError {
+function invalidConfig(configPath: string, message: string): WarpcodeError {
   // 集中统一错误前缀，让 CLI 能直接指出具体配置文件和失败字段。
-  return new AgentLoomError(`Invalid hooks config at ${configPath}: ${message}.`);
+  return new WarpcodeError(`Invalid hooks config at ${configPath}: ${message}.`);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

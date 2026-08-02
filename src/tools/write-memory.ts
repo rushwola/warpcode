@@ -11,7 +11,7 @@
  * - 通过 metadata 传递写入结果，不直接引用 runtime 或 UI
  */
 
-import { AgentLoomError } from "../utils/errors.js";
+import { WarpcodeError } from "../utils/errors.js";
 import { validateSlug, validateMemoryType } from "../memory/episodic/slug-validator.js";
 import {
   MAX_MEMORY_FILE_SIZE,
@@ -83,7 +83,7 @@ export const writeMemoryTool: ToolDefinition<WriteMemoryInput> = {
     const parsed = parseWriteMemoryInput(input);
     const { type, slug, content, why } = parsed;
 
-    const relativePath = `.agentloom/memory/${type}/${slug}.md`;
+    const relativePath = `.warpcode/memory/${type}/${slug}.md`;
     const preview = createPreview(type, slug, content, why, relativePath);
 
     return {
@@ -125,7 +125,7 @@ function parseWriteMemoryInput(input: unknown): {
   why: string;
 } {
   if (typeof input !== "object" || input === null || Array.isArray(input)) {
-    throw new AgentLoomError("write_memory input must be an object.");
+    throw new WarpcodeError("write_memory input must be an object.");
   }
   const raw = input as Record<string, unknown>;
   const type = validateMemoryType(raw.type);
@@ -134,18 +134,18 @@ function parseWriteMemoryInput(input: unknown): {
   const why = typeof raw.why === "string" ? raw.why.trim() : "";
 
   if (!content) {
-    throw new AgentLoomError("Memory content must not be empty.");
+    throw new WarpcodeError("Memory content must not be empty.");
   }
   if (!why) {
-    throw new AgentLoomError("Memory why must not be empty.");
+    throw new WarpcodeError("Memory why must not be empty.");
   }
   if (Buffer.byteLength(why, "utf8") > MAX_MEMORY_WHY_SIZE) {
-    throw new AgentLoomError(
+    throw new WarpcodeError(
       `Memory why must not exceed ${MAX_MEMORY_WHY_SIZE} bytes.`,
     );
   }
   if (Buffer.byteLength(content, "utf8") > MAX_MEMORY_FILE_SIZE) {
-    throw new AgentLoomError(
+    throw new WarpcodeError(
       `Memory content must not exceed ${MAX_MEMORY_FILE_SIZE} bytes.`,
     );
   }

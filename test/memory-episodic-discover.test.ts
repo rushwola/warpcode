@@ -8,7 +8,7 @@ import { discoverMemoryFiles } from "../src/memory/episodic/discover.js";
 const tempDirs: string[] = [];
 
 async function makeTempDir(): Promise<string> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "agentloom-memory-discover-"));
+  const dir = await mkdtemp(path.join(os.tmpdir(), "warpcode-memory-discover-"));
   tempDirs.push(dir);
   return dir;
 }
@@ -26,7 +26,7 @@ describe("discoverMemoryFiles", () => {
 
   it("discovers markdown files under valid type directories", async () => {
     const root = await makeTempDir();
-    const dir = path.join(root, ".agentloom", "memory", "feedback");
+    const dir = path.join(root, ".warpcode", "memory", "feedback");
     await mkdir(dir, { recursive: true });
     await writeFile(path.join(dir, "testing-preference.md"), "test");
 
@@ -41,8 +41,8 @@ describe("discoverMemoryFiles", () => {
 
   it("ignores unknown directories and non-markdown files", async () => {
     const root = await makeTempDir();
-    const randomDir = path.join(root, ".agentloom", "memory", "random");
-    const projectDir = path.join(root, ".agentloom", "memory", "project");
+    const randomDir = path.join(root, ".warpcode", "memory", "random");
+    const projectDir = path.join(root, ".warpcode", "memory", "project");
     await mkdir(randomDir, { recursive: true });
     await mkdir(projectDir, { recursive: true });
     await writeFile(path.join(randomDir, "ignored.md"), "x");
@@ -54,7 +54,7 @@ describe("discoverMemoryFiles", () => {
   it("does not traverse parent directories", async () => {
     const root = await makeTempDir();
     const child = path.join(root, "child");
-    const parentMemory = path.join(root, ".agentloom", "memory", "user");
+    const parentMemory = path.join(root, ".warpcode", "memory", "user");
     await mkdir(child, { recursive: true });
     await mkdir(parentMemory, { recursive: true });
     await writeFile(path.join(parentMemory, "preference.md"), "x");

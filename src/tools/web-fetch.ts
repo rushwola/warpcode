@@ -1,4 +1,4 @@
-import { AgentLoomError } from "../utils/errors.js";
+import { WarpcodeError } from "../utils/errors.js";
 import { userAgent } from "../utils/product.js";
 import { DEFAULT_WEB_TIMEOUT_MS, MAX_WEB_FETCH_BYTES } from "./limits.js";
 import type { ApprovalStatus, JsonSchema, PreparedToolAction, ToolDefinition, ToolResult } from "./types.js";
@@ -68,22 +68,22 @@ export const webFetchTool: ToolDefinition<WebFetchInput> = {
  */
 function parseWebFetchInput(input: WebFetchInput): string {
   if (typeof input.url !== "string" || input.url.trim() === "") {
-    throw new AgentLoomError("web_fetch requires a non-empty string url.");
+    throw new WarpcodeError("web_fetch requires a non-empty string url.");
   }
 
   let parsed: URL;
   try {
     parsed = new URL(input.url.trim());
   } catch {
-    throw new AgentLoomError(`web_fetch received an invalid URL: ${input.url}`);
+    throw new WarpcodeError(`web_fetch received an invalid URL: ${input.url}`);
   }
 
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new AgentLoomError("web_fetch only supports http(s) URLs.");
+    throw new WarpcodeError("web_fetch only supports http(s) URLs.");
   }
 
   if (parsed.username || parsed.password) {
-    throw new AgentLoomError("web_fetch does not allow URLs with embedded credentials.");
+    throw new WarpcodeError("web_fetch does not allow URLs with embedded credentials.");
   }
 
   /** 统一升级到 https，降低明文传输风险。 */

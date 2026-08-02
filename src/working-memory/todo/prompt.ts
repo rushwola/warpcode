@@ -1,7 +1,7 @@
 /**
  * update_todo 工具的描述和使用教育文案。
  *
- * 参考 Claude Code 的 TodoWriteTool/prompt.ts，翻译成中文并适配 AgentLoom 语境。
+ * 参考 Claude Code 的 TodoWriteTool/prompt.ts，翻译成中文并适配 Warpcode 语境。
  *
  * 设计原则：
  * - 教模型"什么时候该用 / 什么时候不该用"，而不是依赖用户显式开关

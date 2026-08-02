@@ -240,7 +240,7 @@ function scopeLabelForPrompt(scope: InstructionScope): string {
       return "Project Instructions";
     case "extra":
       return "Extra Instructions";
-    case "agentloom":
+    case "warpcode":
       return "Warpcode-specific Instructions";
   }
 }

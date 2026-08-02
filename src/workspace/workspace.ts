@@ -2,7 +2,7 @@ import { lstat, open, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { MAX_FILE_BYTES } from "../tools/limits.js";
-import { AgentLoomError } from "../utils/errors.js";
+import { WarpcodeError } from "../utils/errors.js";
 import { isIgnoredDirectoryName } from "./ignore.js";
 import { resolveSafePath } from "./path-safety.js";
 import type { Workspace, WorkspaceDirEntry, WorkspaceFileEntry, WorkspacePathStat } from "./types.js";
@@ -55,7 +55,7 @@ export function createWorkspace(root: string = process.cwd()): Workspace {
       const fileStat = await lstat(filePath);
 
       if (fileStat.isDirectory()) {
-        throw new AgentLoomError(`Path is a directory: ${toWorkspacePath(workspaceRoot, filePath)}`);
+        throw new WarpcodeError(`Path is a directory: ${toWorkspacePath(workspaceRoot, filePath)}`);
       }
 
       /**
@@ -107,7 +107,7 @@ export function createWorkspace(root: string = process.cwd()): Workspace {
       });
 
       if (fileStat?.isDirectory()) {
-        throw new AgentLoomError(`Path is a directory: ${toWorkspacePath(workspaceRoot, filePath)}`);
+        throw new WarpcodeError(`Path is a directory: ${toWorkspacePath(workspaceRoot, filePath)}`);
       }
 
       /**

@@ -30,7 +30,7 @@ import {
 export async function loadEpisodicMemory(
   workspaceRoot: string,
 ): Promise<LoadedMemory | null> {
-  if (process.env.AGENT_LOOM_DISABLE_MEMORY === "1") return null;
+  if (process.env.WARPCODE_DISABLE_MEMORY === "1") return null;
 
   const discovered = await discoverMemoryFiles(workspaceRoot);
   if (discovered.length === 0) return null;

@@ -18,7 +18,7 @@ import { join } from "node:path";
 
 import { loadEnv } from "../../config/env.js";
 import { getShellProvider } from "../../shell/shell-provider-factory.js";
-import { AgentLoomError } from "../../utils/errors.js";
+import { WarpcodeError } from "../../utils/errors.js";
 import { productName, productVersion, repositoryUrl } from "../../utils/product.js";
 import { versionAtLeast } from "./version-util.js";
 
@@ -73,9 +73,9 @@ function checkEnv(): CheckResult {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     const hint =
-      error instanceof AgentLoomError && error.hint
+      error instanceof WarpcodeError && error.hint
         ? error.hint
-        : "Copy .env.example to .env and fill in AGENT_LOOM_API_KEY, AGENT_LOOM_MODEL, AGENT_LOOM_BASE_URL.";
+        : "Copy .env.example to .env and fill in WARPCODE_API_KEY, WARPCODE_MODEL, WARPCODE_BASE_URL.";
     return {
       id: "env",
       label: "Environment configuration",
@@ -140,7 +140,7 @@ async function checkNetwork(baseUrl: string | undefined): Promise<CheckResult> {
       id: "network",
       label: "Model endpoint reachability",
       status: "warn",
-      detail: "AGENT_LOOM_BASE_URL not set",
+      detail: "WARPCODE_BASE_URL not set",
     };
   }
   try {
@@ -158,7 +158,7 @@ async function checkNetwork(baseUrl: string | undefined): Promise<CheckResult> {
       status: res.status < 500 ? "pass" : "warn",
       detail: `${baseUrl} responded ${res.status}`,
       hint: res.status === 401 || res.status === 403
-        ? "Network is reachable but the API key was rejected. Check AGENT_LOOM_API_KEY."
+        ? "Network is reachable but the API key was rejected. Check WARPCODE_API_KEY."
         : undefined,
     };
   } catch (error) {
@@ -167,7 +167,7 @@ async function checkNetwork(baseUrl: string | undefined): Promise<CheckResult> {
       label: "Model endpoint reachability",
       status: "warn",
       detail: error instanceof Error ? error.message : String(error),
-      hint: "Network is unreachable or DNS failed. Check your connection, proxy, and AGENT_LOOM_BASE_URL.",
+      hint: "Network is unreachable or DNS failed. Check your connection, proxy, and WARPCODE_BASE_URL.",
     };
   }
 }
@@ -221,8 +221,8 @@ export async function runDoctorCli(options: DoctorOptions = {}): Promise<number>
     checkEnv(),
     checkShell(),
     checkWritable(process.cwd(), "Workspace writable", "workspace"),
-    checkWritable(join(homedir(), ".agentloom"), "Global config dir (~/.agentloom)", "global-config"),
-    checkWritable(join(process.cwd(), ".agentloom"), "Project config dir (.agentloom)", "project-config"),
+    checkWritable(join(homedir(), ".warpcode"), "Global config dir (~/.warpcode)", "global-config"),
+    checkWritable(join(process.cwd(), ".warpcode"), "Project config dir (.warpcode)", "project-config"),
   ];
 
   if (!options.skipNetwork) {
@@ -246,7 +246,7 @@ export async function runDoctorCli(options: DoctorOptions = {}): Promise<number>
 
   // 标记一个 sentinel 文件，让 preflight 等后续启动检查能区分"从未跑过 doctor"和"跑过"。
   try {
-    writeFileSync(join(homedir(), ".agentloom", "doctor-ran"), "", { flag: "w" });
+    writeFileSync(join(homedir(), ".warpcode", "doctor-ran"), "", { flag: "w" });
   } catch {
     // 写不进去不阻塞退出码；workspace/global-config 检查已经会报告这个问题。
   }

@@ -1,4 +1,4 @@
-import { AgentLoomError } from "../utils/errors.js";
+import { WarpcodeError } from "../utils/errors.js";
 import { MAX_WEB_SEARCH_RESULTS } from "./limits.js";
 import type { ApprovalStatus, JsonSchema, PreparedToolAction, ToolDefinition, ToolResult } from "./types.js";
 import type { SearchProvider, SearchResult } from "../web/search-provider.js";
@@ -79,7 +79,7 @@ export function createWebSearchTool(searchProvider: SearchProvider): ToolDefinit
 /** 校验 web_search 输入。 */
 function parseWebSearchInput(input: WebSearchInput): WebSearchInput {
   if (typeof input.query !== "string" || input.query.trim() === "") {
-    throw new AgentLoomError("web_search requires a non-empty string query.");
+    throw new WarpcodeError("web_search requires a non-empty string query.");
   }
 
   return input;
@@ -111,7 +111,7 @@ async function runWebSearch(searchProvider: SearchProvider, input: WebSearchInpu
   /**
    * 把查询和过滤条件透传给 provider。
    *
-   * maxResults 传入 AgentLoom 统一上限，provider 应在自身能力内裁剪；这里不感知具体是
+   * maxResults 传入 Warpcode 统一上限，provider 应在自身能力内裁剪；这里不感知具体是
    * Tavily 还是别的服务，差异由 provider 适配器内部处理。
    */
   const results = await searchProvider.search(input.query, {

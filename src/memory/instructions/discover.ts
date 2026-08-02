@@ -1,15 +1,15 @@
 /**
  * 项目指令文件发现器。
  *
- * 按优先级链从低到高（global → parent → project → extra → agentloom）查找指令文件。
+ * 按优先级链从低到高（global → parent → project → extra → warpcode）查找指令文件。
  * 不读取文件内容，只返回需要加载的路径列表和对应的 scope。
  *
  * 发现优先级（低→高，高优先级在 system prompt 中出现在后面）：
- * 1. ~/.agentloom/AGENTS.md               （global：用户全局偏好）
+ * 1. ~/.warpcode/AGENTS.md               （global：用户全局偏好）
  * 2. 父目录级联（从最远祖先到 workspace 父目录，每个目录找 AGENTS.md/CLAUDE.md/...）
  * 3. workspace root 下的候选文件           （project：AGENTS.md → CLAUDE.md → .cursorrules → copilot-instructions）
- * 4. AGENT_LOOM_EXTRA_INSTRUCTIONS 指定的额外文件（extra）
- * 5. <workspace>/.agentloom/AGENTS.md      （agentloom：AgentLoom 专属覆盖）
+ * 4. WARPCODE_EXTRA_INSTRUCTIONS 指定的额外文件（extra）
+ * 5. <workspace>/.warpcode/AGENTS.md      （warpcode：Warpcode 专属覆盖）
  *
  * 同一目录下如果有多个候选文件，只取优先级最高的那个（AGENTS.md > CLAUDE.md > ...），
  * 避免重复加载和同目录内矛盾。
@@ -33,8 +33,8 @@ const INSTRUCTION_CANDIDATES = [
   ".github/copilot-instructions.md",
 ];
 
-/** AgentLoom 专属覆盖文件路径（相对于 workspace root） */
-const AGENT_LOOM_SPECIFIC_PATH = ".agentloom/AGENTS.md";
+/** Warpcode 专属覆盖文件路径（相对于 workspace root） */
+const WARPCODE_SPECIFIC_PATH = ".warpcode/AGENTS.md";
 
 /**
  * 检查文件是否存在（可读）。
@@ -92,13 +92,13 @@ function collectParentDirectories(dir: string): string[] {
 }
 
 /**
- * 解析 AGENT_LOOM_EXTRA_INSTRUCTIONS 环境变量。
+ * 解析 WARPCODE_EXTRA_INSTRUCTIONS 环境变量。
  *
  * 格式：冒号分隔的绝对路径列表（类似 PATH）。
  * 不存在的路径在 load 阶段会被跳过，这里不做存在性检查。
  */
 function parseExtraPathsEnv(): string[] {
-  const raw = process.env.AGENT_LOOM_EXTRA_INSTRUCTIONS?.trim();
+  const raw = process.env.WARPCODE_EXTRA_INSTRUCTIONS?.trim();
   if (!raw) return [];
   return raw
     .split(":")
@@ -111,26 +111,26 @@ function parseExtraPathsEnv(): string[] {
  *
  * @param workspaceRoot - 工作区根目录绝对路径
  * @param options - 可选配置
- * @returns 按加载顺序排列的文件列表（global → parent → project → extra → agentloom），
+ * @returns 按加载顺序排列的文件列表（global → parent → project → extra → warpcode），
  *          每个元素包含文件绝对路径和 scope。
  */
 export async function discoverInstructionFiles(
   workspaceRoot: string,
   options?: {
-    /** 额外的指令文件路径（绝对路径），覆盖 AGENT_LOOM_EXTRA_INSTRUCTIONS 环境变量 */
+    /** 额外的指令文件路径（绝对路径），覆盖 WARPCODE_EXTRA_INSTRUCTIONS 环境变量 */
     extraPaths?: string[];
-    /** 是否禁用（AGENT_LOOM_DISABLE_PROJECT_INSTRUCTIONS=1），禁用时返回空数组 */
+    /** 是否禁用（WARPCODE_DISABLE_PROJECT_INSTRUCTIONS=1），禁用时返回空数组 */
     disabled?: boolean;
   },
 ): Promise<Array<{ path: string; scope: InstructionScope }>> {
-  if (options?.disabled || process.env.AGENT_LOOM_DISABLE_PROJECT_INSTRUCTIONS === "1") {
+  if (options?.disabled || process.env.WARPCODE_DISABLE_PROJECT_INSTRUCTIONS === "1") {
     return [];
   }
 
   const results: Array<{ path: string; scope: InstructionScope }> = [];
 
-  // 1. 全局指令（~/.agentloom/AGENTS.md，最低优先级）
-  const globalPath = join(homedir(), ".agentloom", "AGENTS.md");
+  // 1. 全局指令（~/.warpcode/AGENTS.md，最低优先级）
+  const globalPath = join(homedir(), ".warpcode", "AGENTS.md");
   if (await fileExists(globalPath)) {
     results.push({ path: globalPath, scope: "global" });
   }
@@ -150,7 +150,7 @@ export async function discoverInstructionFiles(
     results.push({ path: projectFile, scope: "project" });
   }
 
-  // 4. 额外指令文件（AGENT_LOOM_EXTRA_INSTRUCTIONS 或 options.extraPaths）
+  // 4. 额外指令文件（WARPCODE_EXTRA_INSTRUCTIONS 或 options.extraPaths）
   const extraPaths = options?.extraPaths ?? parseExtraPathsEnv();
   for (const p of extraPaths) {
     if (await fileExists(p)) {
@@ -158,10 +158,10 @@ export async function discoverInstructionFiles(
     }
   }
 
-  // 5. AgentLoom 专属覆盖（.agentloom/AGENTS.md，最高优先级）
-  const agentloomSpecific = join(workspaceRoot, AGENT_LOOM_SPECIFIC_PATH);
-  if (await fileExists(agentloomSpecific)) {
-    results.push({ path: agentloomSpecific, scope: "agentloom" });
+  // 5. Warpcode 专属覆盖（.warpcode/AGENTS.md，最高优先级）
+  const warpcodeSpecific = join(workspaceRoot, WARPCODE_SPECIFIC_PATH);
+  if (await fileExists(warpcodeSpecific)) {
+    results.push({ path: warpcodeSpecific, scope: "warpcode" });
   }
 
   return results;

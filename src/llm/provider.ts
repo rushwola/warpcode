@@ -1,5 +1,5 @@
 /**
- * AgentLoom 内部使用的、与具体模型服务无关的 LLM 抽象。
+ * Warpcode 内部使用的、与具体模型服务无关的 LLM 抽象。
  *
  * 这里的核心设计原则是：harness core 只能依赖这些内部类型，不能直接依赖
  * 任何具体模型 SDK。具体 provider adapter 负责在这些内部类型和外部模型
@@ -15,7 +15,7 @@
 export type LlmProviderId = "openai-compatible" | "custom";
 
 /**
- * AgentLoom 内部对话记录中允许出现的角色。
+ * Warpcode 内部对话记录中允许出现的角色。
  *
  * 注意：即使后续增加 tool call / tool result，它们也先作为 content block 存在，
  * 不在 v0.2 额外引入 provider-specific 的角色类型。
@@ -89,7 +89,7 @@ export type LlmToolResultContent = {
 };
 
 /**
- * AgentLoom 内部支持的所有 message content block。
+ * Warpcode 内部支持的所有 message content block。
  *
  * v0.2 在文本块基础上加入 tool_call / tool_result，这是手写 tool loop 的基础。
  */
@@ -101,7 +101,7 @@ export type LlmContentBlock =
 export type LlmMessageContent = LlmContentBlock[];
 
 /**
- * AgentLoom 自己的、与 provider 无关的 message 类型。
+ * Warpcode 自己的、与 provider 无关的 message 类型。
  *
  * 这是 harness runtime 和 session log 使用的统一消息结构，不从任何 SDK 复制。
  * provider adapter 负责把它转换成外部模型 API 需要的具体格式。
@@ -163,7 +163,7 @@ export interface LlmProvider {
 }
 
 /**
- * 从 AgentLoom message 中提取所有文本块，并拼接为一个字符串。
+ * 从 Warpcode message 中提取所有文本块，并拼接为一个字符串。
  *
  * 这个 helper 只关心文本块，会忽略 tool_call / tool_result。provider adapter 在转换
  * 不同 content block 时，需要分别处理各自语义，而不是把所有 block 都当作文本。

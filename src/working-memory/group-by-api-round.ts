@@ -3,7 +3,7 @@ import type { LlmMessage } from "../llm/provider.js";
 /**
  * 按模型响应的边界给消息数组分组。
  *
- * ─── AgentLoom 里 id 是什么 ───
+ * ─── Warpcode 里 id 是什么 ───
  *
  * 每条 LlmMessage 都有一个 id 字段，本质上就是消息的**主键**——
  * 每条消息（system / user / assistant / tool_result）在被创建时都会生成一个唯一 id。
@@ -42,7 +42,7 @@ import type { LlmMessage } from "../llm/provider.js";
  *
  * 这个函数的名字沿用 Claude Code 官方的 groupMessagesByApiRound——他们把
  * "每次 assistant 响应对应一次 API 往返"这个单位叫 "API round"。
- * 在 AgentLoom 里其实简单地按 assistant.id 边界切就够了，你可以把它
+ * 在 Warpcode 里其实简单地按 assistant.id 边界切就够了，你可以把它
  * 理解为"按模型响应分组"。函数名保留是为了未来对齐参考实现方便。
  *
  * ─── 已知边界情况：孤立 tool_call / tool_result（未处理） ───

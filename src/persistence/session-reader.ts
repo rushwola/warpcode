@@ -6,7 +6,7 @@ import type { SessionLogEvent } from "./session-log.js";
 /**
  * 会话日志目录（与 session-log.ts 保持一致）。
  */
-const DEFAULT_SESSION_DIR = path.join(".agentloom", "sessions");
+const DEFAULT_SESSION_DIR = path.join(".warpcode", "sessions");
 
 /**
  * 获取会话目录路径。

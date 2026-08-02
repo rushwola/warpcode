@@ -107,7 +107,7 @@ describe("buildStaticSystemPrompt", () => {
     const memory: LoadedMemory = {
       entries: [
         {
-          path: "/test/.agentloom/memory/feedback/testing.md",
+          path: "/test/.warpcode/memory/feedback/testing.md",
           type: "feedback",
           slug: "testing",
           createdAt: "2026-07-01T00:00:00Z",

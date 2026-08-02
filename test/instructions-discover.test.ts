@@ -8,7 +8,7 @@ import { discoverInstructionFiles } from "../src/memory/instructions/discover.js
 const tempDirs: string[] = [];
 
 async function makeTempDir(): Promise<string> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "agentloom-test-"));
+  const dir = await mkdtemp(path.join(os.tmpdir(), "warpcode-test-"));
   tempDirs.push(dir);
   return dir;
 }
@@ -87,20 +87,20 @@ describe("discoverInstructionFiles", () => {
     });
   });
 
-  describe("agentloom-specific override", () => {
-    it("discovers .agentloom/AGENTS.md as agentloom scope, last in order", async () => {
+  describe("warpcode-specific override", () => {
+    it("discovers .warpcode/AGENTS.md as warpcode scope, last in order", async () => {
       const dir = await makeTempDir();
       await writeFile(path.join(dir, "AGENTS.md"), "# Project");
-      await mkdir(path.join(dir, ".agentloom"), { recursive: true });
-      await writeFile(path.join(dir, ".agentloom", "AGENTS.md"), "# Override");
+      await mkdir(path.join(dir, ".warpcode"), { recursive: true });
+      await writeFile(path.join(dir, ".warpcode", "AGENTS.md"), "# Override");
 
       const results = await discoverInstructionFiles(dir);
 
-      const agentloomFiles = results.filter((r) => r.scope === "agentloom");
-      expect(agentloomFiles).toHaveLength(1);
-      expect(agentloomFiles[0].path).toBe(path.join(dir, ".agentloom", "AGENTS.md"));
-      // agentloom 应该是最后一个（最高优先级）
-      expect(results[results.length - 1].scope).toBe("agentloom");
+      const warpcodeFiles = results.filter((r) => r.scope === "warpcode");
+      expect(warpcodeFiles).toHaveLength(1);
+      expect(warpcodeFiles[0].path).toBe(path.join(dir, ".warpcode", "AGENTS.md"));
+      // warpcode 应该是最后一个（最高优先级）
+      expect(results[results.length - 1].scope).toBe("warpcode");
     });
   });
 

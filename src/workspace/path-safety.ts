@@ -1,6 +1,6 @@
 import path from "node:path";
 
-import { AgentLoomError } from "../utils/errors.js";
+import { WarpcodeError } from "../utils/errors.js";
 
 /**
  * 路径越界错误。
@@ -8,7 +8,7 @@ import { AgentLoomError } from "../utils/errors.js";
  * 单独定义错误类型，方便测试和后续工具执行层把路径安全问题转换成明确的
  * tool_result 错误，而不是把底层路径细节直接泄漏出去。
  */
-export class WorkspacePathError extends AgentLoomError {
+export class WorkspacePathError extends WarpcodeError {
   constructor(message: string) {
     super(message);
     this.name = "WorkspacePathError";

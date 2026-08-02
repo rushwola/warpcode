@@ -1,5 +1,5 @@
 /**
- * ShellProvider 工厂：按 platform 和 AGENT_LOOM_SHELL 选择具体实现。
+ * ShellProvider 工厂：按 platform 和 WARPCODE_SHELL 选择具体实现。
  *
  * v0.17 起支持四种 shell：
  *   - bash        POSIX bash/zsh（macOS/Linux 默认）
@@ -7,14 +7,14 @@
  *   - wsl         Windows WSL2
  *   - powershell  Windows PowerShell（实验性兜底）
  *
- * AGENT_LOOM_SHELL 可强制指定，取值 auto（默认）/ bash / git-bash / wsl / powershell。
+ * WARPCODE_SHELL 可强制指定，取值 auto（默认）/ bash / git-bash / wsl / powershell。
  * 未指定时按 platform 决策：
  *   darwin/linux → bash
  *   win32        → 按 git-bash → wsl → powershell 顺序探测，找到第一个可用的
  */
 
 
-import { AgentLoomError } from "../utils/errors.js";
+import { WarpcodeError } from "../utils/errors.js";
 import { BashShellProvider } from "./bash-shell-provider.js";
 import { GitBashShellProvider, detectGitBashPath } from "./git-bash-provider.js";
 import { PowerShellProvider, detectPowerShellPath, warnPowerShellExperimentalOnce } from "./powershell-provider.js";
@@ -32,13 +32,13 @@ export function resetShellProviderCache(): void {
 }
 
 function resolveShellOverride(): ShellType | "auto" {
-  const raw = process.env.AGENT_LOOM_SHELL?.trim().toLowerCase();
+  const raw = process.env.WARPCODE_SHELL?.trim().toLowerCase();
   if (!raw) return "auto";
   if (raw === "auto" || raw === "bash" || raw === "git-bash" || raw === "wsl" || raw === "powershell") {
     return raw;
   }
-  throw new AgentLoomError(
-    `Unsupported AGENT_LOOM_SHELL value: ${raw}`,
+  throw new WarpcodeError(
+    `Unsupported WARPCODE_SHELL value: ${raw}`,
     { hint: "Allowed values: auto, bash, git-bash, wsl, powershell." },
   );
 }
@@ -60,7 +60,7 @@ function createWindowsAuto(): ShellProvider {
     return new PowerShellProvider(ps);
   }
 
-  throw new AgentLoomError(
+  throw new WarpcodeError(
     "No supported shell found on Windows.",
     {
       hint:
@@ -76,7 +76,7 @@ function createForced(type: ShellType): ShellProvider {
     case "git-bash": {
       const path = detectGitBashPath();
       if (!path) {
-        throw new AgentLoomError("Git Bash was requested but bash.exe was not found.", {
+        throw new WarpcodeError("Git Bash was requested but bash.exe was not found.", {
           hint: "Install Git for Windows (https://git-scm.com) or check PATH.",
         });
       }
@@ -85,7 +85,7 @@ function createForced(type: ShellType): ShellProvider {
     case "wsl": {
       const path = detectWslPath();
       if (!path) {
-        throw new AgentLoomError("WSL was requested but wsl.exe was not found.", {
+        throw new WarpcodeError("WSL was requested but wsl.exe was not found.", {
           hint: "Install WSL2 (wsl --install) and ensure wsl.exe is on PATH.",
         });
       }
@@ -94,7 +94,7 @@ function createForced(type: ShellType): ShellProvider {
     case "powershell": {
       const path = detectPowerShellPath();
       if (!path) {
-        throw new AgentLoomError("PowerShell was requested but pwsh.exe/powershell.exe was not found.", {
+        throw new WarpcodeError("PowerShell was requested but pwsh.exe/powershell.exe was not found.", {
           hint: "Install PowerShell 7+ (https://aka.ms/powershell) or use Git Bash/WSL.",
         });
       }
@@ -107,7 +107,7 @@ function createForced(type: ShellType): ShellProvider {
 /**
  * 获取当前进程使用的 ShellProvider（懒加载 + 缓存）。
  *
- * 第一次调用时按 AGENT_LOOM_SHELL / process.platform 决策，并打印一行 `[shell] using ...` 到 stderr，
+ * 第一次调用时按 WARPCODE_SHELL / process.platform 决策，并打印一行 `[shell] using ...` 到 stderr，
  * 方便用户反馈问题时贴出 shell 类型。
  */
 export function getShellProvider(): ShellProvider {

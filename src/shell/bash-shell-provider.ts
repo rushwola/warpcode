@@ -5,7 +5,7 @@ import { killWindowsProcessTree } from "./win-process-tree.js";
 /**
  * bash 子进程的环境变量白名单。
  *
- * 默认只把这些运行必需的变量透传给命令，避免命令读到 AGENT_LOOM_API_KEY 等 secret
+ * 默认只把这些运行必需的变量透传给命令，避免命令读到 WARPCODE_API_KEY 等 secret
  * 并通过输出 / 网络泄漏。白名单从严，按需扩展。
  */
 export const BASH_ENV_ALLOWLIST: readonly string[] = [

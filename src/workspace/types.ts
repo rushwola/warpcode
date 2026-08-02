@@ -1,5 +1,5 @@
 /**
- * Workspace 表示 AgentLoom 当前允许访问的本地工作区。
+ * Workspace 表示 Warpcode 当前允许访问的本地工作区。
  *
  * 所有文件工具都必须通过 Workspace 访问文件系统。这样可以把路径解析、workspace
  * 边界检查、递归遍历忽略规则和读取大小限制集中在一层，而不是让每个工具直接调用 fs。

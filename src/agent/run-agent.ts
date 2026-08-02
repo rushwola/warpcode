@@ -12,7 +12,7 @@ import { generateMessageId } from "../llm/message-id.js";
 import type { ToolExecutionContext } from "../tools/types.js";
 import { ToolExecutor } from "../tools/executor.js";
 import { ToolRegistry } from "../tools/registry.js";
-import { AgentLoomError } from "../utils/errors.js";
+import { WarpcodeError } from "../utils/errors.js";
 import type { RunningSession } from "../session/running-session.js";
 import { assembleModelInput } from "../prompt/assembler.js";
 import type {
@@ -100,7 +100,7 @@ export type RunAgentResult = {
 };
 
 /**
- * AgentLoom 的 v0.2 agent main loop。
+ * Warpcode 的 v0.2 agent main loop。
  *
  * 这是当前阶段最核心的 harness 逻辑：
  *
@@ -112,7 +112,7 @@ export type RunAgentResult = {
  * 6. 再次请求 LLM，让模型基于工具结果继续推理。
  *
  * 这个函数不直接依赖 OpenAI SDK，不直接读文件，也不直接知道 read_file 怎么实现。
- * 它只协调 AgentLoom 内部抽象：LlmProvider、LlmMessage、LlmStreamEvent、ToolExecutor。
+ * 它只协调 Warpcode 内部抽象：LlmProvider、LlmMessage、LlmStreamEvent、ToolExecutor。
  */
 export async function runAgent(
   config: AgentConfig,
@@ -225,7 +225,7 @@ export async function runAgent(
 
     /**
      * OpenAI-compatible 协议中，tool result 需要作为后续 user/tool 侧消息回灌给模型。
-     * 在 AgentLoom 内部，我们统一表达为一条 role=user、content=tool_result[] 的 LlmMessage。
+     * 在 Warpcode 内部，我们统一表达为一条 role=user、content=tool_result[] 的 LlmMessage。
      * provider adapter 再负责把它转换为外部模型服务需要的具体 message 格式。
      */
     const toolResultMessage: LlmMessage = {
@@ -264,7 +264,7 @@ type ModelTurnResult = {
  * 执行一轮模型调用，并收集本轮产生的完整 assistant message 和 tool calls。
  *
  * provider adapter 已经负责把 SDK stream chunk 转成 LlmStreamEvent，因此这里不解析任何
- * provider-specific 数据结构。这里处理的是 AgentLoom 自己的事件协议。
+ * provider-specific 数据结构。这里处理的是 Warpcode 自己的事件协议。
  *
  * v0.11：使用 prompt/assembler 统一编排 context 裁剪、todo 注入、tools 导出。
  * input.messages 的第一条必须是静态 system prompt（由 buildStaticSystemPrompt 生成），
@@ -359,7 +359,7 @@ async function runOneModelTurn(input: {
     /**
      * 统一事件分发。
      *
-     * handleStreamEvent 只处理 AgentLoom 内部的 LlmStreamEvent，不关心底层 SDK chunk。
+     * handleStreamEvent 只处理 Warpcode 内部的 LlmStreamEvent，不关心底层 SDK chunk。
      * 它会把 text_delta 发给 CLI，把 tool_call_done 收集起来，把 message_done 写入
      * assistantMessage 暂存变量。
      */
@@ -519,7 +519,7 @@ function normalizeMaxTurns(maxTurns: number | undefined): number {
   const value = maxTurns ?? DEFAULT_MAX_TURNS;
 
   if (!Number.isInteger(value) || value <= 0) {
-    throw new AgentLoomError("maxTurns must be a positive integer.");
+    throw new WarpcodeError("maxTurns must be a positive integer.");
   }
 
   return value;

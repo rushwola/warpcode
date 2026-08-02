@@ -12,13 +12,13 @@ afterEach(async () => {
 });
 
 async function createTempDir(): Promise<string> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "agentloom-xxx-"));
+  const dir = await mkdtemp(path.join(os.tmpdir(), "warpcode-xxx-"));
   tempDirs.push(dir);
   return dir;
 }
 
 async function writeJsonl(cwd: string, sessionId: string, events: SessionLogEvent[]): Promise<void> {
-  const sessionsDir = path.join(cwd, ".agentloom", "sessions");
+  const sessionsDir = path.join(cwd, ".warpcode", "sessions");
   await mkdir(sessionsDir, { recursive: true });
 
   const content = events.map((e) => JSON.stringify(e)).join("\n");
@@ -60,7 +60,7 @@ describe("session-reader", () => {
     const cwd = await createTempDir();
     const sessionId = "session-test-123";
 
-    const sessionsDir = path.join(cwd, ".agentloom", "sessions");
+    const sessionsDir = path.join(cwd, ".warpcode", "sessions");
     await mkdir(sessionsDir, { recursive: true });
 
     // 模拟崩溃场景：部分 JSON 截断
@@ -123,7 +123,7 @@ describe("session-reader", () => {
     const cwd = await createTempDir();
     const sessionId = "session-test-empty";
 
-    const sessionsDir = path.join(cwd, ".agentloom", "sessions");
+    const sessionsDir = path.join(cwd, ".warpcode", "sessions");
     await mkdir(sessionsDir, { recursive: true });
     await writeFile(path.join(sessionsDir, `${sessionId}.jsonl`), "", "utf8");
 

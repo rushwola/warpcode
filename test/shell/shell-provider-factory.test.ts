@@ -40,9 +40,9 @@ describe("shell provider factory", () => {
     }
   });
 
-  it("rejects invalid AGENT_LOOM_SHELL with a hint", () => {
-    vi.stubEnv("AGENT_LOOM_SHELL", "fish");
-    expect(() => getShellProvider()).toThrow(/AGENT_LOOM_SHELL/);
+  it("rejects invalid WARPCODE_SHELL with a hint", () => {
+    vi.stubEnv("WARPCODE_SHELL", "fish");
+    expect(() => getShellProvider()).toThrow(/WARPCODE_SHELL/);
     try {
       getShellProvider();
       throw new Error("should have thrown");
@@ -54,7 +54,7 @@ describe("shell provider factory", () => {
   it("reports when a forced shell type is not available", async () => {
     // 在非 Windows 上强制 git-bash 必然探测失败（探测的是 C:\... 路径）
     if (process.platform !== "win32") {
-      vi.stubEnv("AGENT_LOOM_SHELL", "git-bash");
+      vi.stubEnv("WARPCODE_SHELL", "git-bash");
       try {
         getShellProvider();
         // 在某些 Windows-like POSIX 环境（MSYS）可能意外成功；不强求失败

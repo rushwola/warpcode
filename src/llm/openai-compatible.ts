@@ -22,7 +22,7 @@ import { getContextWindowSize as getContextWindowSizeBase } from "./context-wind
  * OpenAI-compatible provider 的初始化参数。
  *
  * 这里仍然使用通用字段名，而不是某个模型服务的专属名称。调用方只需要传入
- * AgentLoom 配置层解析后的 apiKey / baseUrl，adapter 内部再把它们交给 OpenAI SDK。
+ * Warpcode 配置层解析后的 apiKey / baseUrl，adapter 内部再把它们交给 OpenAI SDK。
  */
 export type OpenAICompatibleProviderOptions = {
   apiKey: string;
@@ -34,7 +34,7 @@ export type OpenAICompatibleProviderOptions = {
  * streaming 过程中暂存的工具调用片段。
  *
  * OpenAI-compatible streaming 里，tool call 的 id、name、arguments 可能分散在多个
- * chunk 中到达。adapter 需要先按 index 累积，等流结束后再转换为 AgentLoom 内部的
+ * chunk 中到达。adapter 需要先按 index 累积，等流结束后再转换为 Warpcode 内部的
  * LlmToolCallContent。
  */
 type PendingToolCall = {
@@ -79,7 +79,7 @@ export class OpenAICompatibleProvider implements LlmProvider {
   /**
    * 发起一次流式聊天请求。
    *
-   * 返回值是 AgentLoom 内部的 `LlmStreamEvent` 事件流，而不是 OpenAI SDK 的原始
+   * 返回值是 Warpcode 内部的 `LlmStreamEvent` 事件流，而不是 OpenAI SDK 的原始
    * stream chunk。adapter 会完成三件事：
    *
    * 1. 把 OpenAI-compatible 的文本 delta 转换成 `text_delta` 事件，供 CLI 实时显示。
@@ -110,7 +110,7 @@ export class OpenAICompatibleProvider implements LlmProvider {
 
     try {
       /**
-       * 将 AgentLoom 内部请求转换成 OpenAI-compatible 请求。
+       * 将 Warpcode 内部请求转换成 OpenAI-compatible 请求。
        *
        * 注意：messages 和 tools 的转换都发生在 adapter 内部。main loop 只知道
        * LlmMessage / LlmToolDefinition，不知道 OpenAI SDK 需要什么字段名。
@@ -193,7 +193,7 @@ export class OpenAICompatibleProvider implements LlmProvider {
        * stream 结束后，所有 tool call 片段都已经收齐。
        *
        * 这里按 index 排序，保证多个工具调用的顺序与模型生成顺序一致，然后转换成
-       * AgentLoom 内部的 LlmToolCallContent。
+       * Warpcode 内部的 LlmToolCallContent。
        */
       const toolCalls = [...pendingToolCalls.entries()]
         .sort(([left], [right]) => left - right)
@@ -227,7 +227,7 @@ export class OpenAICompatibleProvider implements LlmProvider {
       };
     } catch (error) {
       /**
-       * 这里把 SDK 或网络层错误统一转换成 AgentLoom 内部 error 事件。
+       * 这里把 SDK 或网络层错误统一转换成 Warpcode 内部 error 事件。
        * main loop 只需要处理 `LlmStreamEvent`，不需要分辨 OpenAI SDK 的错误类型。
        */
       yield {
@@ -239,7 +239,7 @@ export class OpenAICompatibleProvider implements LlmProvider {
 }
 
 /**
- * 把 AgentLoom 内部 messages 转换为 OpenAI-compatible messages。
+ * 把 Warpcode 内部 messages 转换为 OpenAI-compatible messages。
  *
  * 一条内部 LlmMessage 可能包含多个 content block，其中 tool_result 在 OpenAI-compatible
  * 协议里需要转换成独立的 role=tool 消息。因此这里返回扁平数组，而不是一条输入对应
@@ -250,7 +250,7 @@ function toOpenAIMessages(messages: LlmMessage[]): ChatCompletionMessageParam[] 
 }
 
 /**
- * 把单条 AgentLoom message 转换为一组 OpenAI-compatible message。
+ * 把单条 Warpcode message 转换为一组 OpenAI-compatible message。
  *
  * v0.2 支持三类内容：text、tool_call、tool_result。provider adapter 负责在这里消化
  * 外部协议差异，main loop 只维护统一的 LlmMessage。
@@ -295,7 +295,7 @@ function toOpenAIMessageParts(message: LlmMessage): ChatCompletionMessageParam[]
 }
 
 /**
- * 把 AgentLoom 内部工具 schema 转换为 OpenAI-compatible function tool。
+ * 把 Warpcode 内部工具 schema 转换为 OpenAI-compatible function tool。
  */
 function toOpenAITool(tool: LlmToolDefinition): ChatCompletionTool {
   return {
@@ -323,7 +323,7 @@ function toOpenAIToolCall(toolCall: LlmToolCallContent): ChatCompletionMessageTo
 }
 
 /**
- * 把 streaming 中累积的工具调用片段转换为 AgentLoom 内部工具调用 block。
+ * 把 streaming 中累积的工具调用片段转换为 Warpcode 内部工具调用 block。
  *
  * arguments 是模型生成的 JSON 字符串，不能假设一定合法。解析失败时保留原始字符串，
  * 后续 ToolExecutor 会根据 inputSchema 返回结构化错误结果。

@@ -2,11 +2,11 @@
 
 > 最后更新：agent-loom v0.17.0-beta.0
 
-AgentLoom 会执行 shell 命令、读写文件、访问网络。理解它的安全模型能帮你决定在什么场景下使用它。
+Warpcode 会执行 shell 命令、读写文件、访问网络。理解它的安全模型能帮你决定在什么场景下使用它。
 
 ## 权限模型
 
-AgentLoom 的所有工具调用都经过 `PermissionGate`：
+Warpcode 的所有工具调用都经过 `PermissionGate`：
 
 1. **风险分级**：bash 命令经分类器归入 `read_only` / `test_or_build` / `workspace_write` / `network_or_external` / `dangerous` 五个等级
 2. **硬拒绝**：`dangerous` 命令（`rm -rf /`、`sudo`、`dd`、`mkfs` 等）直接拒绝，`bypassPermissions` 模式也不例外
@@ -15,27 +15,27 @@ AgentLoom 的所有工具调用都经过 `PermissionGate`：
 
 ## Secret 保护
 
-- shell 子进程只继承**环境变量白名单**（PATH/HOME/LANG 等），`AGENT_LOOM_API_KEY`、`AGENT_LOOM_WEB_SEARCH_API_KEY` 等 secret 不会传给子进程
+- shell 子进程只继承**环境变量白名单**（PATH/HOME/LANG 等），`WARPCODE_API_KEY`、`WARPCODE_WEB_SEARCH_API_KEY` 等 secret 不会传给子进程
 - 命令输出在回灌给模型前经 secret 脱敏（匹配 key 模式）
 - `.env` 不会被 git 跟踪，也不会被打进 npm 包（`files` 白名单）
 
 ## 网络
 
-- 网络检索是**可选能力**，未配置 `AGENT_LOOM_WEB_SEARCH_PROVIDER` 时不注册 `web_search` / `web_fetch` 工具
+- 网络检索是**可选能力**，未配置 `WARPCODE_WEB_SEARCH_PROVIDER` 时不注册 `web_search` / `web_fetch` 工具
 - `web_fetch` 抓回的内容被视为**不可信数据**：转文本、Unicode 净化、截断、边界包裹，不直接当作指令执行
 - 不自动跟随跨站重定向
 
 ## 文件系统边界
 
 - 文件工具只能访问 workspace root 内的路径，`../` 穿越和绝对路径逃逸被拒绝
-- session、memory、skills 都写在 `.agentloom/` 下
-- 建议把 `.agentloom/` 加入 `.gitignore`（默认已加）
+- session、memory、skills 都写在 `.warpcode/` 下
+- 建议把 `.warpcode/` 加入 `.gitignore`（默认已加）
 
 ## AGENTS.md / Skills / Hooks 的信任边界
 
 - **AGENTS.md** 是项目指令，会被注入 system prompt——只在你信任的项目里启用，不要随便 `cd` 到不可信仓库
-- **项目 Skills**（`.agentloom/skills/`）可注入提示词，但脚本执行仍走 bash 工具 + 权限确认
-- **Hooks**（`.agentloom/hooks.json`）能在生命周期点执行命令——加载时需要信任确认。不要在不信任的项目里批准 hook
+- **项目 Skills**（`.warpcode/skills/`）可注入提示词，但脚本执行仍走 bash 工具 + 权限确认
+- **Hooks**（`.warpcode/hooks.json`）能在生命周期点执行命令——加载时需要信任确认。不要在不信任的项目里批准 hook
 
 ## 已知限制
 

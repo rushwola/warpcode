@@ -1,4 +1,4 @@
-import { AgentLoomError } from "../utils/errors.js";
+import { WarpcodeError } from "../utils/errors.js";
 import { MAX_FILE_BYTES } from "./limits.js";
 import type { JsonSchema, ToolDefinition, ToolResult } from "./types.js";
 
@@ -104,7 +104,7 @@ export const readFileTool: ToolDefinition<ReadFileInput> = {
  */
 function parseReadFileInput(input: ReadFileInput): ReadFileInput {
   if (typeof input.path !== "string" || input.path.trim() === "") {
-    throw new AgentLoomError("read_file requires a non-empty string path.");
+    throw new WarpcodeError("read_file requires a non-empty string path.");
   }
 
   return {

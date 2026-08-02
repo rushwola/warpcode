@@ -38,7 +38,7 @@ export interface ShellProvider {
   /**
    * 计算传给子进程的环境变量。
    *
-   * 默认只透传白名单（PATH / HOME / LANG 等运行必需项），剔除 AGENT_LOOM_* 等 secret。
+   * 默认只透传白名单（PATH / HOME / LANG 等运行必需项），剔除 WARPCODE_* 等 secret。
    */
   buildChildEnv(baseEnv: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
 

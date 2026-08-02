@@ -117,7 +117,7 @@ describe("runAgent", () => {
 
   it("feeds glob and read_file results back through the same manual loop", async () => {
     const root = await createTempDir();
-    await writeFile(path.join(root, "README.md"), "AgentLoom README", "utf8");
+    await writeFile(path.join(root, "README.md"), "Warpcode README", "utf8");
     const provider = new MockProvider([
       [
         {
@@ -207,7 +207,7 @@ describe("runAgent", () => {
             (block) =>
               block.type === "tool_result" &&
               block.toolCallId === "call_2" &&
-              block.content === "AgentLoom README",
+              block.content === "Warpcode README",
           ),
       ),
     ).toBe(true);
@@ -518,7 +518,7 @@ function createToolContext(root: string) {
 }
 
 async function createTempDir(): Promise<string> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "agentloom-agent-"));
+  const dir = await mkdtemp(path.join(os.tmpdir(), "warpcode-agent-"));
   tempDirs.push(dir);
   return dir;
 }

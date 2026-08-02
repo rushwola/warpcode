@@ -4,7 +4,7 @@
 import { productVersion } from "../../utils/product.js";
 
 export const HELP_TEXT = `\
-AgentLoom v${productVersion} — local coding agent harness.
+Warpcode v${productVersion} — local coding agent harness.
 
 Slash commands:
   /help                 Show this help

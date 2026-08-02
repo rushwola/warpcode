@@ -1,10 +1,10 @@
-# AgentLoom 数据模型设计原则
+# Warpcode 数据模型设计原则
 
-本文档记录 AgentLoom 在设计 agent harness 数据结构时应遵循的原则。
+本文档记录 Warpcode 在设计 agent harness 数据结构时应遵循的原则。
 
 Agent harness 的复杂度并不只来自“功能多”，更来自多个系统之间需要长期协作：LLM、main loop、tools、permissions、workspace、session log、context、memory、UI、hooks、subagents 等。好的数据结构定义，是这些模块之间能够稳定协作的前提。
 
-本文部分总结来自对成熟 agent harness 源码的学习，但目标不是复制成熟项目的复杂实现，而是提炼适合 AgentLoom 渐进式实现的设计原则。
+本文部分总结来自对成熟 agent harness 源码的学习，但目标不是复制成熟项目的复杂实现，而是提炼适合 Warpcode 渐进式实现的设计原则。
 
 ## 为什么数据结构是 harness 架构的核心
 
@@ -34,7 +34,7 @@ subagent event
 - 后续新增 provider、tool、permission、memory 时需要大面积重构。
 - 调试时很难知道“发生了什么”和“当前状态是什么”。
 
-因此，AgentLoom 应把关键概念建模成清晰、稳定、可序列化的数据结构，让模块之间只通过内部协议沟通。
+因此，Warpcode 应把关键概念建模成清晰、稳定、可序列化的数据结构，让模块之间只通过内部协议沟通。
 
 ## 好的数据结构有什么特点
 
@@ -47,7 +47,7 @@ OpenAI.ChatCompletionMessageParam
 Anthropic.MessageParam
 ```
 
-而应该定义 AgentLoom 自己的内部结构：
+而应该定义 Warpcode 自己的内部结构：
 
 ```ts
 LlmMessage
@@ -265,11 +265,11 @@ type LlmContentBlock =
 
 ## Agent Harness 数据结构的 8 个层次
 
-AgentLoom 的数据结构可以按照以下 8 层理解。
+Warpcode 的数据结构可以按照以下 8 层理解。
 
 ## 第 1 层：Provider-neutral LLM 层
 
-这一层描述 AgentLoom 与模型交互的内部协议。
+这一层描述 Warpcode 与模型交互的内部协议。
 
 建议位置：
 
@@ -595,7 +595,7 @@ StatusLineState
 
 UI / CLI Event 层还需要继续和具体输入输出 IO 解耦。
 
-CLI、TUI、Web、微信、飞书、IDE、SDK 都可以是 AgentLoom 的入口交互层。它们负责接收用户输入、展示运行状态、请求用户确认，但不应该成为 harness runtime 本身。
+CLI、TUI、Web、微信、飞书、IDE、SDK 都可以是 Warpcode 的入口交互层。它们负责接收用户输入、展示运行状态、请求用户确认，但不应该成为 harness runtime 本身。
 
 因此，长期应引入 `InteractionPort` 这类抽象接口：
 
@@ -686,7 +686,7 @@ UI / CLI Event 层负责展示
 
 ## 数据结构会逐步事件化
 
-随着功能增长，AgentLoom 会出现更多运行时事件：
+随着功能增长，Warpcode 会出现更多运行时事件：
 
 ```text
 model_request_start
@@ -714,7 +714,7 @@ subagent_done
 
 因此，从 v0.1 开始使用 `LlmStreamEvent` 和 `SessionLogEvent` 是正确方向。
 
-## 对 AgentLoom 阶段实现的指导
+## 对 Warpcode 阶段实现的指导
 
 每个阶段只实现当前需要的数据结构，但要放在正确层次。
 
@@ -770,6 +770,6 @@ agent: SubagentRun / SubagentResult
 9. 当前够用，未来可扩展
 ```
 
-如果 AgentLoom 能把这些层分清楚，后续实现 tool loop、permission、context、memory、subagent 时就不会乱。
+如果 Warpcode 能把这些层分清楚，后续实现 tool loop、permission、context、memory、subagent 时就不会乱。
 
-成熟 harness 的复杂度不是来自“代码写得多”，而是来自这些数据边界必须被清楚建模。AgentLoom 应该用渐进式方式，把这些数据边界一层一层搭出来。
+成熟 harness 的复杂度不是来自“代码写得多”，而是来自这些数据边界必须被清楚建模。Warpcode 应该用渐进式方式，把这些数据边界一层一层搭出来。

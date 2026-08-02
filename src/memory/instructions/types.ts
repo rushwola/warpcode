@@ -9,13 +9,13 @@
  * 指令来源层级。
  *
  * 优先级从低到高（越靠后优先级越高，system prompt 中也越靠后）：
- * - global: 用户全局 ~/.agentloom/AGENTS.md（个人偏好）
+ * - global: 用户全局 ~/.warpcode/AGENTS.md（个人偏好）
  * - parent: 父目录级联（monorepo 场景，远祖先→近祖先）
  * - project: 项目根目录（AGENTS.md/CLAUDE.md 等）
- * - extra: AGENT_LOOM_EXTRA_INSTRUCTIONS 指定的额外文件
- * - agentloom: .agentloom/AGENTS.md（AgentLoom 专属覆盖）
+ * - extra: WARPCODE_EXTRA_INSTRUCTIONS 指定的额外文件
+ * - warpcode: .warpcode/AGENTS.md（Warpcode 专属覆盖）
  */
-export type InstructionScope = "global" | "parent" | "project" | "agentloom" | "extra";
+export type InstructionScope = "global" | "parent" | "project" | "warpcode" | "extra";
 
 /**
  * 单个加载到的指令文件。
@@ -51,7 +51,7 @@ export type DetectedConflict = {
  * Prompt 格式化由 prompt/system-prompt.ts 中的 buildProjectInstructionsSection() 负责。
  */
 export type LoadedProjectInstructions = {
-  /** 按加载顺序排列的指令列表（global → parent → project → extra → agentloom） */
+  /** 按加载顺序排列的指令列表（global → parent → project → extra → warpcode） */
   instructions: LoadedInstruction[];
   /** 检测到的疑似冲突（用于启动 banner 警告） */
   conflicts: DetectedConflict[];

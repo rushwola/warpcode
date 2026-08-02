@@ -1,4 +1,4 @@
-import { AgentLoomError } from "../utils/errors.js";
+import { WarpcodeError } from "../utils/errors.js";
 import { toLlmToolDefinition, type ToolDefinition } from "./types.js";
 import type { LlmToolDefinition } from "../llm/provider.js";
 
@@ -14,7 +14,7 @@ export class ToolRegistry {
   /** 注册一个工具。工具名必须唯一，避免模型调用时出现歧义。 */
   register(tool: ToolDefinition): void {
     if (this.tools.has(tool.name)) {
-      throw new AgentLoomError(`Tool already registered: ${tool.name}`);
+      throw new WarpcodeError(`Tool already registered: ${tool.name}`);
     }
 
     this.tools.set(tool.name, tool);

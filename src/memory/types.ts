@@ -32,7 +32,7 @@ export type { MemoryType, MemoryEntry, LoadedMemory } from "./episodic/types.js"
  * - SkillDefinition：注册表保存的技能元数据和按需正文加载函数
  * - ActiveSkill：正文加载并完成大小限制后的当前活跃技能快照
  * - SkillListEntry：提供给 Runtime/UI 的只读列表项，不暴露加载函数
- * - SkillSource：区分 AgentLoom 内置技能和项目自定义技能
+ * - SkillSource：区分 Warpcode 内置技能和项目自定义技能
  */
 export type {
   ActiveSkill,

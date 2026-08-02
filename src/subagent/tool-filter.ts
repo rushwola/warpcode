@@ -1,4 +1,4 @@
-import { AgentLoomError } from "../utils/errors.js";
+import { WarpcodeError } from "../utils/errors.js";
 import { ToolRegistry } from "../tools/registry.js";
 
 /**
@@ -29,12 +29,12 @@ export function createReadOnlyToolRegistry(
   for (const name of READONLY_TOOL_WHITELIST) {
     const tool = parent.get(name);
     if (!tool) {
-      throw new AgentLoomError(
+      throw new WarpcodeError(
         `Missing required subagent tool "${name}": not found in parent registry.`,
       );
     }
     if (!tool.isReadOnly) {
-      throw new AgentLoomError(
+      throw new WarpcodeError(
         `Security: "${name}" is not marked read-only in parent registry.`,
       );
     }

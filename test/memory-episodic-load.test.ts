@@ -11,10 +11,10 @@ import {
 } from "../src/memory/episodic/types.js";
 
 const tempDirs: string[] = [];
-const originalDisable = process.env.AGENT_LOOM_DISABLE_MEMORY;
+const originalDisable = process.env.WARPCODE_DISABLE_MEMORY;
 
 async function makeTempDir(): Promise<string> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "agentloom-memory-load-"));
+  const dir = await mkdtemp(path.join(os.tmpdir(), "warpcode-memory-load-"));
   tempDirs.push(dir);
   return dir;
 }
@@ -26,7 +26,7 @@ async function writeMemory(
   content: string,
   updated = "2026-01-01T00:00:00.000Z",
 ): Promise<void> {
-  const dir = path.join(root, ".agentloom", "memory", type);
+  const dir = path.join(root, ".warpcode", "memory", type);
   await mkdir(dir, { recursive: true });
   const frontmatter = stringifyFrontmatter({
     type,
@@ -40,9 +40,9 @@ async function writeMemory(
 
 afterEach(async () => {
   if (originalDisable === undefined) {
-    delete process.env.AGENT_LOOM_DISABLE_MEMORY;
+    delete process.env.WARPCODE_DISABLE_MEMORY;
   } else {
-    process.env.AGENT_LOOM_DISABLE_MEMORY = originalDisable;
+    process.env.WARPCODE_DISABLE_MEMORY = originalDisable;
   }
   vi.restoreAllMocks();
   await Promise.all(
@@ -69,7 +69,7 @@ describe("loadEpisodicMemory", () => {
 
   it("skips files without frontmatter and warns", async () => {
     const root = await makeTempDir();
-    const dir = path.join(root, ".agentloom", "memory", "project");
+    const dir = path.join(root, ".warpcode", "memory", "project");
     await mkdir(dir, { recursive: true });
     await writeFile(path.join(dir, "bad.md"), "no frontmatter");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -80,7 +80,7 @@ describe("loadEpisodicMemory", () => {
 
   it("skips files with invalid timestamps or empty content", async () => {
     const root = await makeTempDir();
-    const dir = path.join(root, ".agentloom", "memory", "project");
+    const dir = path.join(root, ".warpcode", "memory", "project");
     await mkdir(dir, { recursive: true });
     await writeFile(
       path.join(dir, "bad-time.md"),
@@ -145,7 +145,7 @@ describe("loadEpisodicMemory", () => {
   it("returns null when disabled", async () => {
     const root = await makeTempDir();
     await writeMemory(root, "user", "preference", "Concise responses.");
-    process.env.AGENT_LOOM_DISABLE_MEMORY = "1";
+    process.env.WARPCODE_DISABLE_MEMORY = "1";
 
     expect(await loadEpisodicMemory(root)).toBeNull();
   });

@@ -1,7 +1,7 @@
 /**
  * 记忆文件发现器。
  *
- * 扫描 `<workspace>/.agentloom/memory/<type>/<slug>.md` 目录树。
+ * 扫描 `<workspace>/.warpcode/memory/<type>/<slug>.md` 目录树。
  * 不做父目录级联，只扫描项目本地。
  */
 
@@ -29,7 +29,7 @@ export type DiscoveredMemoryFile = {
 export async function discoverMemoryFiles(
   workspaceRoot: string,
 ): Promise<DiscoveredMemoryFile[]> {
-  const memoryRoot = join(workspaceRoot, ".agentloom", "memory");
+  const memoryRoot = join(workspaceRoot, ".warpcode", "memory");
 
   // memory 目录不存在时 helper 正常返回；存在 symlink/非目录时抛出，
   // 由 bootstrap 捕获并回退到无记忆模式。

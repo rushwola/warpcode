@@ -1,6 +1,6 @@
 import { runAgent } from "../agent/run-agent.js";
 import type { LlmToolCallContent } from "../llm/provider.js";
-import { AgentLoomError } from "../utils/errors.js";
+import { WarpcodeError } from "../utils/errors.js";
 import { createReadOnlySubagentConfig, createSubagentRunInput } from "./config.js";
 import { summarizeSubagentResult } from "./result-summary.js";
 import type { SubagentDeps, SubagentResult } from "./types.js";
@@ -12,7 +12,7 @@ export const MAX_SUBAGENT_TURNS = 10;
 export function normalizeSubagentMaxTurns(value: number | undefined): number {
   const maxTurns = value ?? DEFAULT_SUBAGENT_MAX_TURNS;
   if (!Number.isInteger(maxTurns) || maxTurns < 1 || maxTurns > MAX_SUBAGENT_TURNS) {
-    throw new AgentLoomError(
+    throw new WarpcodeError(
       `Subagent max_turns must be an integer between 1 and ${MAX_SUBAGENT_TURNS}.`,
     );
   }
@@ -31,7 +31,7 @@ export async function runSubagent(
   options: { maxTurns?: number } = {},
 ): Promise<SubagentResult> {
   if (typeof task !== "string" || task.trim() === "") {
-    throw new AgentLoomError("Subagent task description must be a non-empty string.");
+    throw new WarpcodeError("Subagent task description must be a non-empty string.");
   }
 
   const maxTurns = normalizeSubagentMaxTurns(options.maxTurns);

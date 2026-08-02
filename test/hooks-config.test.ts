@@ -6,20 +6,20 @@ import path from "node:path";
 import { loadHooksConfig } from "../src/hooks/config.js";
 
 const tempDirs: string[] = [];
-const originalDisable = process.env.AGENT_LOOM_DISABLE_HOOKS;
+const originalDisable = process.env.WARPCODE_DISABLE_HOOKS;
 
 afterEach(async () => {
-  if (originalDisable === undefined) delete process.env.AGENT_LOOM_DISABLE_HOOKS;
-  else process.env.AGENT_LOOM_DISABLE_HOOKS = originalDisable;
+  if (originalDisable === undefined) delete process.env.WARPCODE_DISABLE_HOOKS;
+  else process.env.WARPCODE_DISABLE_HOOKS = originalDisable;
   await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
 async function workspaceWithConfig(value: unknown, raw = false): Promise<string> {
-  const root = await mkdtemp(path.join(tmpdir(), "agentloom-hooks-config-"));
+  const root = await mkdtemp(path.join(tmpdir(), "warpcode-hooks-config-"));
   tempDirs.push(root);
-  await mkdir(path.join(root, ".agentloom"), { recursive: true });
+  await mkdir(path.join(root, ".warpcode"), { recursive: true });
   await writeFile(
-    path.join(root, ".agentloom", "hooks.json"),
+    path.join(root, ".warpcode", "hooks.json"),
     raw ? String(value) : JSON.stringify(value),
     "utf8",
   );
@@ -28,14 +28,14 @@ async function workspaceWithConfig(value: unknown, raw = false): Promise<string>
 
 describe("loadHooksConfig", () => {
   it("returns empty config when file is absent or hooks are disabled", async () => {
-    const empty = await mkdtemp(path.join(tmpdir(), "agentloom-hooks-config-"));
+    const empty = await mkdtemp(path.join(tmpdir(), "warpcode-hooks-config-"));
     tempDirs.push(empty);
     expect(await loadHooksConfig(empty)).toEqual({ hooks: {} });
 
     const configured = await workspaceWithConfig({
       hooks: { beforeModelRound: [{ hooks: [{ type: "command", command: "true" }] }] },
     });
-    process.env.AGENT_LOOM_DISABLE_HOOKS = "1";
+    process.env.WARPCODE_DISABLE_HOOKS = "1";
     expect(await loadHooksConfig(configured)).toEqual({ hooks: {} });
   });
 

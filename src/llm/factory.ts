@@ -1,4 +1,4 @@
-import { AgentLoomError } from "../utils/errors.js";
+import { WarpcodeError } from "../utils/errors.js";
 import { OpenAICompatibleProvider } from "./openai-compatible.js";
 import type { LlmProvider, LlmProviderId } from "./provider.js";
 
@@ -17,7 +17,7 @@ export type LlmProviderFactoryConfig = {
 };
 
 /**
- * 根据配置创建 AgentLoom 内部统一的 LLM provider。
+ * 根据配置创建 Warpcode 内部统一的 LLM provider。
  *
  * 这是 v0.3.1 的轻量 factory：它只把 provider 创建入口从 CLI 收敛到 LLM 层，
  * 不实现完整多 provider 架构。provider registry、dynamic import、多 SDK 和
@@ -33,7 +33,7 @@ export function createLlmProvider(config: LlmProviderFactoryConfig): LlmProvider
       });
 
     case "custom":
-      throw new AgentLoomError("AGENT_LOOM_PROVIDER=custom is not implemented yet.");
+      throw new WarpcodeError("WARPCODE_PROVIDER=custom is not implemented yet.");
 
     default:
       return assertNeverProvider(config.provider);
@@ -47,5 +47,5 @@ export function createLlmProvider(config: LlmProviderFactoryConfig): LlmProvider
  * 报错，提醒实现者补齐对应 provider 的创建逻辑。
  */
 function assertNeverProvider(provider: never): never {
-  throw new AgentLoomError(`Unsupported AGENT_LOOM_PROVIDER: ${provider}.`);
+  throw new WarpcodeError(`Unsupported WARPCODE_PROVIDER: ${provider}.`);
 }

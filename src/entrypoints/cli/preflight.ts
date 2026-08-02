@@ -11,7 +11,7 @@
 
 import { loadEnv } from "../../config/env.js";
 import { getShellProvider } from "../../shell/shell-provider-factory.js";
-import { AgentLoomError } from "../../utils/errors.js";
+import { WarpcodeError } from "../../utils/errors.js";
 import { versionAtLeast } from "./version-util.js";
 
 export interface PreflightResult {
@@ -34,7 +34,7 @@ export function runPreflight(): PreflightResult {
   try {
     loadEnv();
   } catch (error) {
-    if (error instanceof AgentLoomError) {
+    if (error instanceof WarpcodeError) {
       errors.push(error.message);
       if (error.hint) hints.push(error.hint);
       else hints.push("Run `warpcode doctor` for a detailed diagnosis.");
@@ -71,7 +71,7 @@ export function preflightOrExit(): void {
   const result = runPreflight();
   if (result.ok) return;
 
-  console.error("AgentLoom cannot start because preflight checks failed:\n");
+  console.error("Warpcode cannot start because preflight checks failed:\n");
   for (const err of result.errors) {
     console.error(`  ✗ ${err}`);
   }

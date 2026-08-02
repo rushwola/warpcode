@@ -1,6 +1,6 @@
-# AgentLoom Permission Harness 设计原则
+# Warpcode Permission Harness 设计原则
 
-本文档记录 AgentLoom 权限系统的长期设计原则。v0.5 会实现最小 Permission Harness，后续 bash、MCP、hooks、subagent、IDE 等能力都应在这个边界上继续扩展。
+本文档记录 Warpcode 权限系统的长期设计原则。v0.5 会实现最小 Permission Harness，后续 bash、MCP、hooks、subagent、IDE 等能力都应在这个边界上继续扩展。
 
 ## 为什么需要权限系统
 
@@ -249,7 +249,7 @@ export type PermissionMode =
 - 测试 harness 行为、跑端到端 demo。
 - 用户明确愿意用更高风险换更少打断。
 
-注意：`bypassPermissions` 绕过的是普通确认，不是关闭所有安全机制。AgentLoom 不应实现真正“无保护裸奔”的模式。
+注意：`bypassPermissions` 绕过的是普通确认，不是关闭所有安全机制。Warpcode 不应实现真正“无保护裸奔”的模式。
 
 ### PermissionMode 与 Agent Runtime Mode 的边界
 
@@ -333,7 +333,7 @@ plan mode 是最典型的 Runtime Mode。它和 PermissionMode 有关系，但�
 ```text
 1. Tool 是否存在 / input 是否基本合法
 2. Workspace hard safety，例如 path traversal 永远拒绝
-3. Sensitive path check，例如 .git / .env / .agentloom 配置
+3. Sensitive path check，例如 .git / .env / .warpcode 配置
 4. Tool-specific permission check，例如危险 bash 命令分类
 5. PermissionPolicy 规则匹配
 6. PermissionMode 调整决策
@@ -394,7 +394,7 @@ Approve edit to README.md? [y/N]
 v0.5 roadmap 计划引入：
 
 ```text
-.agentloom/config.json
+.warpcode/config.json
 ```
 
 建议先使用项目级最小配置：
@@ -515,6 +515,6 @@ v0.5 完成时，应满足：
 - `edit_file` / `write_file` 默认 confirm。
 - 用户拒绝后，模型收到 error tool_result。
 - `dontAsk` 模式下，需要 confirm 的操作自动 deny。
-- `.agentloom/config.json` 可以配置最小 permission mode / rules。
+- `.warpcode/config.json` 可以配置最小 permission mode / rules。
 - 权限交互不直接绑定具体 CLI prompt，至少通过一个抽象接口调用。
 - `npm test -- --run` 与 `npm run typecheck` 通过。

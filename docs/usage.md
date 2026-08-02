@@ -79,7 +79,7 @@ warpcode session resume <session-id>
 warpcode session replay <session-id>
 ```
 
-会话存在 `<workspace>/.agentloom/sessions/`，每个会话一个 `.jsonl` 日志加一个 `.meta.json`。
+会话存在 `<workspace>/.warpcode/sessions/`，每个会话一个 `.jsonl` 日志加一个 `.meta.json`。
 
 ## 诊断
 

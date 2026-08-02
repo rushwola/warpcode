@@ -336,9 +336,9 @@ describe("loadPermissionPolicy", () => {
 
   it("loads project permission config", async () => {
     const root = await createTempDir();
-    await mkdir(path.join(root, ".agentloom"));
+    await mkdir(path.join(root, ".warpcode"));
     await writeFile(
-      path.join(root, ".agentloom", "config.json"),
+      path.join(root, ".warpcode", "config.json"),
       JSON.stringify({
         permissions: {
           defaultMode: "acceptEdits",
@@ -365,17 +365,17 @@ describe("loadPermissionPolicy", () => {
 
   it("fails on invalid JSON config", async () => {
     const root = await createTempDir();
-    await mkdir(path.join(root, ".agentloom"));
-    await writeFile(path.join(root, ".agentloom", "config.json"), "{", "utf8");
+    await mkdir(path.join(root, ".warpcode"));
+    await writeFile(path.join(root, ".warpcode", "config.json"), "{", "utf8");
 
-    await expect(loadPermissionPolicy(createWorkspace(root))).rejects.toThrow("Invalid .agentloom/config.json");
+    await expect(loadPermissionPolicy(createWorkspace(root))).rejects.toThrow("Invalid .warpcode/config.json");
   });
 
   it("only loads rules for the active mode", async () => {
     const root = await createTempDir();
-    await mkdir(path.join(root, ".agentloom"));
+    await mkdir(path.join(root, ".warpcode"));
     await writeFile(
-      path.join(root, ".agentloom", "config.json"),
+      path.join(root, ".warpcode", "config.json"),
       JSON.stringify({
         permissions: {
           defaultMode: "acceptEdits",
@@ -410,9 +410,9 @@ describe("loadPermissionPolicy", () => {
 
   it("fails on invalid permission mode", async () => {
     const root = await createTempDir();
-    await mkdir(path.join(root, ".agentloom"));
+    await mkdir(path.join(root, ".warpcode"));
     await writeFile(
-      path.join(root, ".agentloom", "config.json"),
+      path.join(root, ".warpcode", "config.json"),
       JSON.stringify({ permissions: { defaultMode: "super-yolo" } }),
       "utf8",
     );
@@ -429,7 +429,7 @@ function withMode(mode: PermissionPolicy["mode"]): PermissionPolicy {
 }
 
 async function createTempDir(): Promise<string> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "agentloom-permissions-"));
+  const dir = await mkdtemp(path.join(os.tmpdir(), "warpcode-permissions-"));
   tempDirs.push(dir);
   return dir;
 }

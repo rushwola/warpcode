@@ -1,4 +1,4 @@
-import { AgentLoomError } from "../utils/errors.js";
+import { WarpcodeError } from "../utils/errors.js";
 import { renderUnifiedDiff } from "./diff.js";
 import { hashContent } from "./read-tracker.js";
 import type { ApprovalStatus, JsonSchema, PreparedToolAction, ToolContext, ToolDefinition, ToolResult } from "./types.js";
@@ -138,11 +138,11 @@ export const writeFileTool: ToolDefinition<WriteFileInput> = {
 /** 校验 write_file 的模型输入，并把错误统一转换为清晰的工具错误。 */
 function parseWriteFileInput(input: WriteFileInput): WriteFileInput {
   if (typeof input.path !== "string" || input.path.trim() === "") {
-    throw new AgentLoomError("write_file requires a non-empty string path.");
+    throw new WarpcodeError("write_file requires a non-empty string path.");
   }
 
   if (typeof input.content !== "string") {
-    throw new AgentLoomError("write_file requires a string content.");
+    throw new WarpcodeError("write_file requires a string content.");
   }
 
   return input;
@@ -185,21 +185,21 @@ function assertExistingFileCanBeOverwritten(
    * 因为模型没有看过完整旧内容，diff preview 也不能代表完整文件变化。
    */
   if (existingFile.truncated) {
-    throw new AgentLoomError("Existing file is too large to overwrite safely because read_file would be truncated.");
+    throw new WarpcodeError("Existing file is too large to overwrite safely because read_file would be truncated.");
   }
 
   /** 覆盖已有文件前，必须能找到当前 session 中完整 read_file 产生的快照。 */
   const snapshot = context.readTracker.getSnapshot(path);
 
   if (!snapshot) {
-    throw new AgentLoomError("Existing file must be read with read_file before write_file can overwrite it.");
+    throw new WarpcodeError("Existing file must be read with read_file before write_file can overwrite it.");
   }
 
   /**
    * 第一次 staleness check：确认当前磁盘内容仍然是模型上次 read_file 看到的版本。
    */
   if (hashContent(existingFile.content) !== snapshot.contentHash) {
-    throw new AgentLoomError("File changed since it was last read. Please read the file again before writing.");
+    throw new WarpcodeError("File changed since it was last read. Please read the file again before writing.");
   }
 }
 

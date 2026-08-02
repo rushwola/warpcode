@@ -1,4 +1,4 @@
-# hello-agentloom
+# hello-warpcode
 
 这是一个用于试用 AgentLoom 的最小示例项目：一个 4 函数计算器，`divide` 故意留了除零 bug。
 
@@ -7,7 +7,7 @@
 在 agent-loom 根目录运行：
 
 ```bash
-npm run dev -- --cwd examples/hello-agentloom
+npm run dev -- --cwd examples/hello-warpcode
 ```
 
 然后按顺序给 AgentLoom 以下三个任务：

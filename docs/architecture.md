@@ -1,6 +1,6 @@
 > 对应版本：v0.17
 
-# AgentLoom 架构文档
+# Warpcode 架构文档
 
 ## 目录
 
@@ -16,7 +16,7 @@
 
 ## 认知架构隐喻
 
-AgentLoom 的模块组织以类人智能体隐喻为指导。这个隐喻不是装饰，而是决定目录结构、模块边界和职责划分的核心设计原则。
+Warpcode 的模块组织以类人智能体隐喻为指导。这个隐喻不是装饰，而是决定目录结构、模块边界和职责划分的核心设计原则。
 
 ```
                     ┌─────────────────────────────────┐
@@ -82,7 +82,7 @@ AgentLoom 的模块组织以类人智能体隐喻为指导。这个隐喻不是�
 
 ## 整体架构
 
-AgentLoom 是一个从零实现的本地编程 Agent Harness。采用分层架构，核心组织原则参考[认知架构隐喻](#认知架构隐喻)：
+Warpcode 是一个从零实现的本地编程 Agent Harness。采用分层架构，核心组织原则参考[认知架构隐喻](#认知架构隐喻)：
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
@@ -166,7 +166,7 @@ src/
 │   │   ├── conflict-detect.ts # 启发式冲突检测
 │   │   └── types.ts
 │   ├── episodic/             # v0.12 Auto-Memory（项目本地四分类记忆）
-│   │   ├── discover.ts       # 扫描 .agentloom/memory/<type>/*.md
+│   │   ├── discover.ts       # 扫描 .warpcode/memory/<type>/*.md
 │   │   ├── load.ts           # frontmatter 解析、2KB/32KB 大小控制
 │   │   ├── write.ts          # 主题文件写入 + MEMORY.md 索引维护
 │   │   ├── frontmatter.ts    # 最小扁平 frontmatter 编解码
@@ -182,7 +182,7 @@ src/
 │       │   ├── test-writer.ts
 │       │   ├── refactor.ts
 │       │   └── bug-fix.ts
-│       └── project/          # 项目技能（.agentloom/skills/<name>/SKILL.md）
+│       └── project/          # 项目技能（.warpcode/skills/<name>/SKILL.md）
 │           ├── discover.ts   # 扫描加载
 │           ├── frontmatter.ts # frontmatter 解析
 │           └── validate.ts   # 技能名校验
@@ -987,7 +987,7 @@ const messages = [
     { type: "tool_call", toolCall: { name: "read_file", args: { file: "README.md" } } }
   ]},
   { role: "assistant", content: [
-    { type: "tool_result", toolResult: { content: "# AgentLoom\n\n这是一个 Agent Harness\n..." } }
+    { type: "tool_result", toolResult: { content: "# Warpcode\n\n这是一个 Agent Harness\n..." } }
   ]}
 ];
 

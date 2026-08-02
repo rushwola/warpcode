@@ -25,7 +25,7 @@ import type {
   LoadedMemory,
 } from "../../runtime/types.js";
 import type { AgentRuntime } from "../../runtime/index.js";
-import { AgentLoomError } from "../../utils/errors.js";
+import { WarpcodeError } from "../../utils/errors.js";
 import { HELP_TEXT } from "../shared/help-text.js";
 import type { PermissionMode } from "../../permissions/types.js";
 
@@ -75,7 +75,7 @@ function renderTodoUpdate(todos: TodoItem[]): void {
 function renderInstructionsBanner(
   instructions: LoadedProjectInstructions | null,
 ): void {
-  if (process.env.AGENT_LOOM_DISABLE_PROJECT_INSTRUCTIONS === "1") return;
+  if (process.env.WARPCODE_DISABLE_PROJECT_INSTRUCTIONS === "1") return;
 
   if (instructions && instructions.instructions.length > 0) {
     console.log("\n📋 Loaded project instructions:");
@@ -103,7 +103,7 @@ function renderInstructionsBanner(
       "\n📋 No project instructions found (AGENTS.md / CLAUDE.md / .cursorrules).",
     );
     console.log(
-      "   Tip: create AGENTS.md in your project root to tell AgentLoom about project conventions.",
+      "   Tip: create AGENTS.md in your project root to tell Warpcode about project conventions.",
     );
     console.log("");
   }
@@ -111,11 +111,11 @@ function renderInstructionsBanner(
 
 /** v0.12：展示启动时加载的项目本地经验记忆。 */
 function renderMemoryBanner(memory: LoadedMemory | null): void {
-  if (process.env.AGENT_LOOM_DISABLE_MEMORY === "1" || !memory) return;
+  if (process.env.WARPCODE_DISABLE_MEMORY === "1" || !memory) return;
 
   const sizeKB = (memory.totalBytes / 1000).toFixed(1);
   console.log(
-    `📋 Loaded memory: ${memory.entries.length} files (${sizeKB} KB) from .agentloom/memory/`,
+    `📋 Loaded memory: ${memory.entries.length} files (${sizeKB} KB) from .warpcode/memory/`,
   );
   if (memory.wasTruncated) {
     console.log(
@@ -145,10 +145,10 @@ async function warnIfMemoryIsNotIgnored(workspaceRoot: string): Promise<void> {
       .map((line) => line.trim())
       .some(
         (line) =>
-          line === ".agentloom" ||
-          line === ".agentloom/" ||
-          line === ".agentloom/memory" ||
-          line === ".agentloom/memory/",
+          line === ".warpcode" ||
+          line === ".warpcode/" ||
+          line === ".warpcode/memory" ||
+          line === ".warpcode/memory/",
       );
     if (ignored) return;
   } catch {
@@ -156,9 +156,9 @@ async function warnIfMemoryIsNotIgnored(workspaceRoot: string): Promise<void> {
   }
 
   console.log(
-    "\n⚠️  .agentloom/memory/ is not ignored by git. " +
+    "\n⚠️  .warpcode/memory/ is not ignored by git. " +
       "Memory may contain personal preferences or sensitive context.\n" +
-      "   Consider adding `.agentloom/` to the project .gitignore.\n",
+      "   Consider adding `.warpcode/` to the project .gitignore.\n",
   );
 }
 
@@ -323,7 +323,7 @@ export async function runCliRuntime(runtime: AgentRuntime): Promise<void> {
   });
 
   runtime.events.on("hookExecuted", (result) => {
-    const shouldShow = process.env.AGENT_LOOM_DEBUG === "1" || result.rejected || result.error;
+    const shouldShow = process.env.WARPCODE_DEBUG === "1" || result.rejected || result.error;
     if (!shouldShow) return;
 
     const status = result.rejected ? "rejected" : result.error ? "failed" : "ok";
@@ -355,8 +355,8 @@ export async function runCliRuntime(runtime: AgentRuntime): Promise<void> {
     console.log("Agent stopped because the model provider returned an error.");
     if (error instanceof Error) {
       console.log(error.message);
-      // AgentLoomError 携带 hint 时，用暗色追加一行"怎么办"。
-      if (error instanceof AgentLoomError && error.hint) {
+      // WarpcodeError 携带 hint 时，用暗色追加一行"怎么办"。
+      if (error instanceof WarpcodeError && error.hint) {
         console.log(`\x1b[2m  hint: ${error.hint}\x1b[0m`);
       }
     } else {
@@ -396,7 +396,7 @@ export async function runCliRuntime(runtime: AgentRuntime): Promise<void> {
   renderInstructionsBanner(runtime.getProjectInstructions());
   renderMemoryBanner(runtime.getMemory());
 
-  console.log("AgentLoom");
+  console.log("Warpcode");
   console.log("A from-scratch local coding agent harness.");
   console.log("");
   console.log("Type your message. Use /exit to quit, /clear to reset history, /plan for read-only planning, or /skill list for skills.");
