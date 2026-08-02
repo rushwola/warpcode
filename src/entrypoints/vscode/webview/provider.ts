@@ -134,18 +134,16 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
   }
 
   private getHtml(webview: vscode.Webview): string {
-    // Phase 2: serve a self-contained Preact app via an inline ESM import.
-    // For now we bundle the UI inline (no Vite yet — Vite is added if we need
-    // HMR). esbuild could bundle this separately, but a small inline app is
-    // enough to validate the runtime bridge.
+    // The webview bundle is produced by scripts/build-vscode.mjs into
+    // vscode/dist/webview.js and shipped inside the .vsix. This path is
+    // stable across F5 debug (extensionDevelopmentPath = vscode/) and
+    // Marketplace install (extensionUri = ~/.vscode/extensions/...),
+    // because vscode/package.json declares main: ./dist/extension.js.
     const scriptUri = webview.asWebviewUri(
       vscode.Uri.joinPath(this.extensionUri, "dist", "webview.js"),
     );
-    const isProd = true; // Vite dev mode added later when building UI
 
-    const csp = isProd
-      ? `default-src 'none'; img-src ${webview.cspSource} https: data:; style-src ${webview.cspSource} 'unsafe-inline'; script-src ${webview.cspSource};`
-      : `default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-eval' http://localhost:*; connect-src ws://localhost:* http://localhost:*;`;
+    const csp = `default-src 'none'; img-src ${webview.cspSource} https: data:; style-src ${webview.cspSource} 'unsafe-inline'; script-src ${webview.cspSource};`;
 
     return `<!DOCTYPE html>
 <html lang="en">
