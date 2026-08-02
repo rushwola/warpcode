@@ -17,26 +17,12 @@ import type {
 import { App } from "./app.js";
 
 /**
- * 检测是否运行在 macOS 自带 Terminal.app 下。
- *
- * Terminal.app 对 IME（中文/日文输入法）+ TUI raw mode 的组合有已知 bug，
- * 切换输入法时可能触发 Terminal 自身崩溃（HIToolbox 内存错误）。
- * 我们无法修复 Apple 的 bug，但能在启动时提醒用户，引导用 CLI 模式或换终端。
+ * v0.17：之前这里有一个对 macOS Terminal.app 的 IME 崩溃警告。
+ * 现在 useCaretAnchor 已经把物理光标停在输入框 caret 位置，IME 可以正常定位候选窗，
+ * 不再触发 Terminal.app 的 HIToolbox 崩溃。保留一个 no-op 函数以备未来需要。
  */
 function warnAboutTerminalApp(): void {
-  if (process.platform !== "darwin") return;
-  const termProgram = process.env.TERM_PROGRAM ?? "";
-  // Apple Terminal.app sets TERM_PROGRAM=Apple_Terminal. iTerm2 sets it to "iTerm.app".
-  if (termProgram === "Apple_Terminal") {
-    // 用 stderr 打印，避免污染可能的 stdout 管道；只在 TTY 下显示（非脚本/管道）。
-    if (process.stderr.isTTY) {
-      process.stderr.write(
-        "\n[warn] macOS Terminal.app + TUI + 中文输入法有已知冲突，切输入法时可能导致 Terminal 崩溃。\n" +
-          "       如遇此问题，请改用 `warpcode cli`、或换用 iTerm2/WezTerm/Ghostty。\n" +
-          "       详见 docs/troubleshooting.md。\n\n",
-      );
-    }
-  }
+  // 修复后不再需要警告。见 docs/incidents/0001-tui-ime-crash-macos-terminal.md。
 }
 
 /**

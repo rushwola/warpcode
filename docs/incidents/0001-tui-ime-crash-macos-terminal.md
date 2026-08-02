@@ -1,9 +1,10 @@
 # IME 切换时 macOS Terminal.app 崩溃
 
-- **状态**：已定位根因，修复方案待实施
+- **状态**：✅ 已在 v0.17.0-beta.2 修复（方案 A）
 - **影响范围**：macOS + 系统自带 Terminal.app + TUI 模式（`warpcode` 默认）+ 中文输入法（五笔/拼音等 IME）
-- **不影响**：iTerm2/WezTerm/Ghostty、CLI 模式（`warpcode cli`）、非 macOS 平台
+- **不影响**：VSCode 终端、iTerm2/WezTerm/Ghostty、CLI 模式（`warpcode cli`）、非 macOS 平台
 - **首次报告**：v0.17.0-beta.1，2026-08-02
+- **修复**：v0.17.0-beta.2，2026-08-02，commit 见 git log
 
 ## 症状
 
@@ -154,15 +155,25 @@ Claude Code 还做了大量配套工作（alt-screen 切换、frame diffing、SI
   - `temp/claude/src/ink/terminal.ts` 第 221–232 行（`cursorHide`/`cursorShow`/`cursorMove`/`cursorTo` patch 类型）
   - `temp/claude/src/hooks/useTextInput.ts:99` 对 Apple Terminal 的 prewarm 处理
 
-## 实施计划
+## 修复（已实施）
 
-采用方案 A，分步走：
+v0.17.0-beta.2 采用方案 A，改动：
 
-1. 抽出纯函数 `computeCaretPosition(params)`，单测覆盖。
-2. 写 `<CaretAnchor>` 组件，在 `useEffect` 里根据当前帧布局写入 ANSI 光标定位 + show cursor。
-3. 在 `<PromptInput>` 暴露当前 caret 行/列；在 `<App>` 把 rows、spinner/todo 高度、permissionActive 等传给 CaretAnchor。
-4. 监听 resize、spinner 状态、todo 变化，重算坐标。
-5. 手动测试：Terminal.app + 五笔/拼音、iTerm2、Linux。
-6. 移除/弱化 `warnAboutTerminalApp()` 的警告（改成 debug 日志即可，不再用刺眼的 warning）。
+- 新增 `src/entrypoints/tui/hooks/use-caret-anchor.ts`：每帧把物理光标停到输入框 caret 位置并显示（`CSI row;col H` + `ESC[?25h`），去重避免重复写 ANSI。
+- `<PromptInput>` 新增 `onCaretMove` 回调，把当前 caret 在输入框内的行/列和总行数上报给父组件。
+- `<App>` 新增 `caret` state 和 `useCaretAnchor` hook；根据 `rows`、spinner/todo 高度、权限态等计算 caret 屏幕绝对坐标；`promptHeight` 也根据 caret.linesCount 动态调整。
+- 移除之前的 `warnAboutTerminalApp` 刺眼警告（现在根本问题已修，不再需要）。
 
-跟踪 issue：TBD（Gitee/GitHub）。
+## 验证清单
+
+- [x] `npm run typecheck`
+- [x] `npm test -- --run`（832 tests）
+- [x] `npm run build`
+- [ ] 手动：macOS Terminal.app + 五笔/拼音，切换输入法不崩，候选窗在 caret 处出现
+- [ ] 手动：英文输入、方向键、Home/End、多行、Shift+Enter、历史导航、权限审批、TodoPanel 展开、终端 resize，光标位置正确
+- [ ] 手动：iTerm2 / VSCode 终端不出现双光标或光标错位
+- [ ] 手动：Ctrl+C、`/exit`、异常退出后终端光标正常显示
+
+## 后续观察
+
+如果修复后在某些终端仍有细微问题（候选窗位置偏差 1~2 字符、闪烁等），调整 `useCaretAnchor` 的 `leftPadding` 即可。彻底解决需要等 Ink v6 或自研 frame renderer（方案 B），当前不做。

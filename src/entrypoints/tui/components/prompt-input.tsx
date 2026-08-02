@@ -12,7 +12,7 @@
  * - 自动高度（1~6 行）
  */
 
-import React, { useState, useCallback, useRef } from "react";
+import React, { useState, useCallback, useRef, useEffect } from "react";
 import { Box, Text, useInput } from "ink";
 import { containsMouseEvents } from "../../shared/mouse-events.js";
 
@@ -27,6 +27,11 @@ type Props = {
   readonly width: number;
   /** 提交消息回调 */
   readonly onSubmit: (text: string) => void;
+  /**
+   * 上报 caret 在 PromptInput 内部的行/列位置（0-based）。
+   * v0.17：用于 useCaretAnchor 把物理光标停到 caret 处，修复 macOS Terminal.app + IME 崩溃。
+   */
+  readonly onCaretMove?: (caret: { line: number; col: number; linesCount: number }) => void;
 };
 
 const MAX_VISIBLE_LINES = 6;
@@ -68,7 +73,7 @@ function isSlashCommand(text: string): string | null {
   return match ? match[1]! : null;
 }
 
-export function PromptInput({ disabled, permissionActive, history, width, onSubmit }: Props) {
+export function PromptInput({ disabled, permissionActive, history, width, onSubmit, onCaretMove }: Props) {
   const [text, setText] = useState("");
   const [cursor, setCursor] = useState(0);
   /** 历史导航：-1 = 正在编辑新文本，>=0 = 浏览历史 */
@@ -287,6 +292,19 @@ export function PromptInput({ disabled, permissionActive, history, width, onSubm
       displayLines.push({ text: "", cursorCol: -1 });
     }
   }
+
+  // v0.17：把 caret 位置上报给父组件，用于物理光标停放（修复 macOS Terminal.app + IME 崩溃）。
+  // displayLines 是实际渲染的行，caret 可能在任意一行；用 useEffect 保证在 render 后上报。
+  const caretLineIdx = displayLines.findIndex((l) => l.cursorCol >= 0);
+  useEffect(() => {
+    if (!onCaretMove) return;
+    if (caretLineIdx < 0) return;
+    onCaretMove({
+      line: caretLineIdx,
+      col: displayLines[caretLineIdx]!.cursorCol,
+      linesCount: displayLineCount,
+    });
+  }, [caretLineIdx, caretLineIdx >= 0 ? displayLines[caretLineIdx]?.cursorCol : -1, displayLineCount, onCaretMove]);
 
   return (
     <Box flexDirection="column" borderStyle="single" paddingX={1} width={width}>

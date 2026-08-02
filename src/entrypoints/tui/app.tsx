@@ -15,11 +15,12 @@
  */
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Box, Text, useInput } from "ink";
+import { Box, Text, useInput, useStdout } from "ink";
 import type { AgentRuntime } from "../../runtime/agent-runtime.js";
 import type { TuiInteractionPort } from "./index.js";
 import { useUiEvents } from "./hooks/use-ui-events.js";
 import { useTerminalSize } from "./hooks/use-terminal-size.js";
+import { useCaretAnchor } from "./hooks/use-caret-anchor.js";
 import {
   applyEvent,
   createInitialState,
@@ -47,6 +48,10 @@ type AppProps = {
 export function App({ runtime, port, onExit }: AppProps) {
   const { columns, rows } = useTerminalSize();
   const { stdin } = useStdin();
+  const { stdout } = useStdout();
+
+  // v0.17：记录输入框 caret 的屏幕位置，传给 useCaretAnchor 修复 IME 崩溃。
+  const [caret, setCaret] = useState<{ line: number; col: number; linesCount: number } | null>(null);
 
   // 启用鼠标追踪（滚轮支持）
   useEffect(() => {
@@ -276,12 +281,32 @@ export function App({ runtime, port, onExit }: AppProps) {
   const spinnerHeight = state.spinner.active || hasRunningTool || state.currentMode === "plan" ? 1 : 0;
   // TodoPanel: header + each todo item
   const todoHeight = state.todos.length > 0 ? state.todos.length + 1 : 0;
-  // PromptInput: 3 lines minimum + 2 borders
-  const promptHeight = 5;
-  const messageListHeight = Math.max(3, rows - spinnerHeight - todoHeight - promptHeight - 1);
 
   const permissionActive = state.messages.some(
     (m) => m.kind === "permission" && !m.permissionResolved,
+  );
+
+  // PromptInput 实际高度：
+  //   正常：2 边框 + 3 最小行（或 caret.linesCount 中较大者）
+  //   权限框：1 行 + 2 边框 = 3
+  // caret?.linesCount 由 PromptInput 上报；未上报时用最小值 5。
+  const promptHeight = permissionActive
+    ? 3
+    : 2 + Math.max(3, caret?.linesCount ?? 3);
+  const messageListHeight = Math.max(3, rows - spinnerHeight - todoHeight - promptHeight - 1);
+
+  // v0.17：把物理光标停在输入框 caret 位置，修复 macOS Terminal.app + IME 崩溃。
+  // PromptInput 外层 Box paddingX=1 + 单边框 = 左偏移 2 列；行内 "❯ " 前缀 2 列。
+  useCaretAnchor(
+    {
+      rows,
+      promptHeight,
+      caretLine: caret?.line ?? 0,
+      caretCol: caret?.col ?? 0,
+      leftPadding: 4,
+      hidden: permissionActive || state.spinner.active || !caret,
+    },
+    stdout,
   );
 
   return (
@@ -322,6 +347,7 @@ export function App({ runtime, port, onExit }: AppProps) {
           history={state.inputHistory}
           width={columns - 2}
           onSubmit={handleSubmit}
+          onCaretMove={setCaret}
         />
       </Box>
     </Box>
