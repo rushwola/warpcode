@@ -1,0 +1,82 @@
+{
+  "name": "warpcode",
+  "displayName": "Warpcode",
+  "description": "A from-scratch local coding agent harness, as a VSCode extension.",
+  "version": "0.18.0",
+  "publisher": "rushwola",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other",
+    "Machine Learning",
+    "Chat"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist-vscode/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "warpcode.openChat",
+        "title": "Warpcode: Open Chat",
+        "category": "Warpcode"
+      },
+      {
+        "command": "warpcode.reload",
+        "title": "Warpcode: Reload Session",
+        "category": "Warpcode"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "warpcode-sidebar",
+          "title": "Warpcode",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "warpcode-sidebar": [
+        {
+          "type": "webview",
+          "id": "warpcode.chatView",
+          "name": "Chat",
+          "retainContextWhenHidden": true
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Warpcode",
+      "properties": {
+        "warpcode.model": {
+          "type": "string",
+          "default": "",
+          "description": "Model name (e.g. deepseek-chat, gpt-4o)."
+        },
+        "warpcode.baseUrl": {
+          "type": "string",
+          "default": "",
+          "description": "OpenAI-compatible API base URL (e.g. https://api.deepseek.com/v1)."
+        },
+        "warpcode.provider": {
+          "type": "string",
+          "default": "openai-compatible",
+          "enum": ["openai-compatible"],
+          "description": "LLM provider."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node ../scripts/build-vscode.mjs production",
+    "watch": "node ../scripts/build-vscode.mjs watch",
+    "package": "vsce package --no-dependencies -o warpcode.vsix"
+  },
+  "devDependencies": {
+    "@types/vscode": "^1.85.0"
+  }
+}

@@ -1,0 +1,11 @@
+.vscode/**
+src/**
+test/**
+docs/**
+examples/**
+node_modules/**
+!.vscode/tasks.json
+!.vscode/launch.json
+**/*.map
+**/*.ts
+!dist-vscode/**
