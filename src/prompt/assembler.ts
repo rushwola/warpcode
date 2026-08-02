@@ -20,8 +20,10 @@
  */
 
 import type { LlmMessage, LlmToolDefinition } from "../llm/provider.js";
+import type { PermissionMode } from "../permissions/types.js";
 import type { ToolRegistry } from "../tools/registry.js";
 import { prepareForInference } from "../working-memory/context.js";
+import { injectPlanModeNotice } from "../working-memory/plan-mode/inject.js";
 import { injectTodoState } from "../working-memory/todo/inject.js";
 import type { TodoItem } from "../working-memory/todo/types.js";
 import type { ModelInput } from "./types.js";
@@ -48,6 +50,12 @@ export interface AssembleModelInputOptions {
   tools: ToolRegistry;
   /** 当前 todo state（从 RunningSession 获取） */
   todos: TodoItem[];
+  /**
+   * 当前权限模式（从 PermissionGate 获取）。
+   *
+   * 为 "plan" 时在 messages 末尾追加 Plan Mode 只读约束提示。
+   */
+  mode: PermissionMode;
 }
 
 /**
@@ -63,6 +71,15 @@ export interface AssembleModelInputOptions {
 export function assembleModelInput(
   options: AssembleModelInputOptions,
 ): ModelInput {
+  /**
+   * 记录本轮注入了哪些动态段，仅用于调试/诊断，不影响 messages 内容。
+   *
+   * 调用方（run-agent）可以通过 ModelInput.meta.injectedDynamicSections 知道：
+   * - "todo"：本轮注入了待办清单
+   * - "plan-mode"：本轮注入了 Plan Mode 只读约束
+   *
+   * 用途：debug 日志、TUI 状态展示、测试断言。
+   */
   const injectedDynamicSections: string[] = [];
 
   // 1. 拼接 system prompt + 历史消息
@@ -85,17 +102,27 @@ export function assembleModelInput(
     );
   }
 
-  // 3. 动态注入 todo state
+  // 3. 动态注入 todo state（追加一条 system 消息，提示当前待办清单）
   let messages = contextResult.messages;
   if (options.todos.length > 0) {
     messages = injectTodoState(messages, options.todos);
     injectedDynamicSections.push("todo");
   }
 
+  // 3.5 v0.16.1：Plan Mode 下在末尾追加只读约束提示。
+  // 放在 todo 之后，使其成为模型回答前看到的最后一条 system 消息；
+  // 运行时 PermissionGate 的 plan 短路是安全网，prompt 是行为引导，二者配合。
+  if (options.mode === "plan") {
+    messages = injectPlanModeNotice(messages);
+    injectedDynamicSections.push("plan-mode");
+  }
+
   // 4. 导出工具 schema
   const llmTools: LlmToolDefinition[] = options.tools.toLlmToolDefinitions();
 
-  // 5. 返回组装结果（meta 中包含裁剪元信息，调用方决定是否通知 UI）
+  // 5. 返回组装结果
+  // meta.injectedDynamicSections 记录本轮注入了哪些动态段（"todo" / "plan-mode"），
+  // 供 run-agent 调试日志、TUI 状态展示和测试断言使用，不影响 messages 内容。
   return {
     messages,
     tools: llmTools,

@@ -9,6 +9,7 @@ import type {
   LlmToolResultContent,
 } from "../llm/provider.js";
 import type { HookExecutionLog } from "../hooks/types.js";
+import type { PermissionMode } from "../permissions/types.js";
 
 /**
  * session log 中的一行事件。
@@ -41,6 +42,18 @@ export type SessionLogEvent =
       /** v0.14：Hook 执行审计事件，不进入 LLM 上下文。 */
       type: "hook_execution";
       execution: HookExecutionLog;
+    }
+  | {
+      /**
+       * v0.16.1：权限模式切换事件（进入/退出 Plan Mode 等）。
+       *
+       * 不进入 LLM 上下文，只用于 resume 时恢复 PermissionGate 模式，
+       * 以及 replay 时展示模式切换标记。恢复时取最后一条该事件的 `to`。
+       */
+      type: "permission_mode_change";
+      from: PermissionMode;
+      to: PermissionMode;
+      reason: string;
     };
 
 /**

@@ -114,6 +114,15 @@ export async function runReplaySession(
         console.log();
         break;
       }
+
+      case "permission_mode_change": {
+        // v0.16.1：回放时展示权限模式切换（进入/退出 Plan Mode）。
+        const arrow = `${event.from} → ${event.to}`;
+        const label = event.to === "plan" ? "⏸ enter Plan Mode" : "▶ exit Plan Mode";
+        console.log(`  🔒 ${label}  (${arrow}, ${event.reason})`);
+        console.log();
+        break;
+      }
     }
   }
 

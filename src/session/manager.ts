@@ -7,6 +7,8 @@ import {
 } from "../persistence/session-metadata.js";
 import { openSessionLog, createSessionLog } from "../persistence/session-log.js";
 import { readSessionEvents, rebuildMessages } from "../persistence/session-reader.js";
+import type { SessionLogEvent } from "../persistence/session-log.js";
+import type { PermissionMode } from "../permissions/types.js";
 import { extractTodosFromMessages, isAllCompleted } from "../working-memory/todo/extract.js";
 import type { AppDependencies } from "../runtime/bootstrap.js";
 import { RunningSession } from "./running-session.js";
@@ -41,6 +43,13 @@ export type SessionPreparationResult = {
   initialMessages: ReturnType<typeof rebuildMessages>;
   /** 运行时会话上下文，封装 turnCount 和 usage 统计 */
   runningSession: RunningSession;
+  /**
+   * v0.16.1：resume 时从 session log 恢复的权限模式。
+   *
+   * 取最后一条 permission_mode_change 事件的 `to`；没有该事件时为 undefined，
+   * 表示沿用 bootstrap 的初始模式（default）。
+   */
+  restoredMode?: PermissionMode;
 };
 
 /**
@@ -140,11 +149,32 @@ export async function prepareResumeSession(
     initialTodos,  // v0.9：传入恢复的 todo state
   );
 
+  // v0.16.1：扫描权限模式切换事件，恢复到最后一次切换后的模式。
+  // 模式切换事件不进入 LLM 上下文（rebuildMessages 只取 message 事件），
+  // 因此必须从完整 events 中单独提取。最新事件获胜。
+  const restoredMode = extractLastPermissionMode(events);
+
   return {
     sessionLog,
     initialMessages,
     runningSession,
+    restoredMode,
   };
+}
+
+/**
+ * 从 session 事件序列中提取最后一次权限模式切换的目标模式。
+ *
+ * 没有任何模式切换事件时返回 undefined，调用方据此沿用初始模式。
+ */
+function extractLastPermissionMode(events: SessionLogEvent[]): PermissionMode | undefined {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i];
+    if (event.type === "permission_mode_change") {
+      return event.to;
+    }
+  }
+  return undefined;
 }
 
 /**

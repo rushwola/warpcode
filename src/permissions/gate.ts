@@ -43,11 +43,57 @@ const EDIT_TOOLS = new Set(["edit_file", "write_file"]);
  * ```
  */
 export class PermissionGate {
-  constructor(private readonly policy: PermissionPolicy) {}
+  /**
+   * 当前生效的权限模式。
+   *
+   * 策略对象 policy 在构造时传入，其 mode 是初始值；运行时可通过 setMode / 模式切换工具
+   * （enter_plan_mode、/plan 等）改变，因此这里复制到可变字段，而不是直接 mutate policy。
+   */
+  private mode: PermissionMode;
 
-  /** 当前 Runtime 的权限模式，供 Hook 信任门等安全流程判断是否能询问用户。 */
+  /**
+   * 进入 Plan Mode 之前用户所处的模式。
+   *
+   * Plan Mode 是“收窄权限”的临时态：用户可能从 default 进入，也可能从 acceptEdits 进入。
+   * 退出（计划被批准）时必须恢复到原来的模式，而不是写死回 default。
+   */
+  private prePlanMode: PermissionMode | null = null;
+
+  constructor(private readonly policy: PermissionPolicy) {
+    this.mode = policy.mode;
+  }
+
+  /** 当前 Runtime 的权限模式，供 Hook 信任门、agent loop 等判断当前状态。 */
   getMode(): PermissionMode {
-    return this.policy.mode;
+    return this.mode;
+  }
+
+  /**
+   * 运行时切换权限模式（供 /plan、/normal 斜杠命令和 enter_plan_mode 工具调用）。
+   *
+   * 切到 plan 时记住之前的模式，供批准计划后恢复。从 plan 切到其他模式（例如 /normal 强制退出）
+   * 时清空 prePlanMode，避免下次进入 plan 时恢复到陈旧状态。
+   */
+  setMode(mode: PermissionMode): void {
+    if (mode === "plan" && this.mode !== "plan") {
+      this.prePlanMode = this.mode;
+    } else if (mode !== "plan") {
+      this.prePlanMode = null;
+    }
+    this.mode = mode;
+  }
+
+  /**
+   * 计划被批准后恢复进入 Plan Mode 之前的模式。
+   *
+   * 返回恢复后的模式，供调用方写 session log / 发射 modeChanged 事件。
+   * 如果因为异常没有记录到前置模式，兜底恢复到 default。
+   */
+  restorePrePlanMode(): PermissionMode {
+    const restored = this.prePlanMode ?? "default";
+    this.prePlanMode = null;
+    this.mode = restored;
+    return restored;
   }
 
   /**
@@ -82,6 +128,27 @@ export class PermissionGate {
     }
 
     /**
+     * v0.16.1 Plan Mode 早期短路：非只读工具直接拒绝。
+     *
+     * 放在 dangerous bash 短路之后、rule/mode 处理之前，和 dangerous bash 同级——
+     * 任何模式切换逻辑（applyMode）都无法把它降级为 allow。只读工具（read_file、
+     * list_files、glob、grep、update_todo、enter_plan_mode、exit_plan_mode）以及
+     * 上面已放行的只读 bash 命令不受影响，保证模型仍能自由探索。
+     *
+     * exit_plan_mode 本身是只读工具，这里不会被拦；它在 checkPreparedAction 阶段
+     * 走正常 confirm，触发用户审批。
+     */
+    if (this.mode === "plan" && !input.isReadOnly) {
+      return {
+        behavior: "deny",
+        message:
+          "Plan Mode is active. You may only use read-only tools to explore and plan. " +
+          "Call exit_plan_mode to submit your plan for approval before making any changes.",
+        decisionReason: "tool_call_denied_plan_mode",
+      };
+    }
+
+    /**
      * 先查找显式规则。
      *
      * 如果配置中已经声明某个工具应该 allow / confirm / deny，就优先使用配置规则。
@@ -96,7 +163,7 @@ export class PermissionGate {
     /** 当前 PermissionMode 会进一步解释基础行为，例如 dontAsk 会把 confirm 转成 deny。 */
     const behavior = applyMode({
       behavior: baseBehavior,
-      mode: this.policy.mode,
+      mode: this.mode,
       toolName: input.toolName,
       rule,
     });
@@ -119,7 +186,7 @@ export class PermissionGate {
      * - 在普通 rule/mode 处理之前短路，防止 bypassPermissions 将其降级为 allow。
      */
     if (prompt.toolName === "write_memory") {
-      if (this.policy.mode === "dontAsk") {
+      if (this.mode === "dontAsk") {
         return {
           behavior: "deny",
           message:
@@ -136,13 +203,31 @@ export class PermissionGate {
     }
 
     /**
+     * v0.16.1 Plan Mode 下，只有 exit_plan_mode 能进入 prepared 确认流程。
+     *
+     * 这是 checkToolCall 阶段 plan 短路的双重保险：正常情况下非只读工具在工具调用级
+     * 就已被拒绝，走不到这里；但对于未来可能新增的 isReadOnly=true 却实现了 prepare 的工具，
+     * 这里确保除了提交计划本身，Plan Mode 不允许任何带副作用的 prepared action 被确认。
+     * exit_plan_mode 落到下面的正常流程，最终得到 confirm 决策触发用户审批。
+     */
+    if (this.mode === "plan" && prompt.toolName !== "exit_plan_mode") {
+      return {
+        behavior: "deny",
+        message:
+          "Plan Mode is active. Only read-only tools are allowed. " +
+          "Call exit_plan_mode to submit your plan for approval before making changes.",
+        decisionReason: "prepared_action_denied_plan_mode",
+      };
+    }
+
+    /**
      * bash 命令在 prepared 阶段再做一次风险处置。
      *
      * - dangerous → deny（与 checkToolCall 对齐，双重保险）。
      * - network_or_external → 更严格：dontAsk 下直接 deny，否则强制 confirm，
      *   且不被 bypassPermissions 自动放行——避免模型借 bash 偷偷联网。
      */
-    const riskOverride = checkBashRisk(prompt.toolName, prompt.command, this.policy.mode);
+    const riskOverride = checkBashRisk(prompt.toolName, prompt.command, this.mode);
     if (riskOverride) {
       return riskOverride;
     }
@@ -152,7 +237,7 @@ export class PermissionGate {
     const baseBehavior = rule?.behavior ?? "confirm";
     const behavior = applyMode({
       behavior: baseBehavior,
-      mode: this.policy.mode,
+      mode: this.mode,
       toolName: prompt.toolName,
       rule,
     });

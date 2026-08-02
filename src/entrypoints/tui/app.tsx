@@ -75,6 +75,8 @@ export function App({ runtime, port, onExit }: AppProps) {
         usage: runtime.getUsage(),
         todos: runtime.getTodos(),
         activeSkill: runtime.getActiveSkillName(),
+        // v0.16.1：resume 后若仍处于 plan 模式，UI 立即显示指示器。
+        currentMode: runtime.getPermissionMode(),
         initialMessages,
       });
     },
@@ -192,6 +194,20 @@ export function App({ runtime, port, onExit }: AppProps) {
             return;
           }
         }
+        // v0.16.1：/normal 切回默认模式。
+        if (text === "/normal") {
+          port.sendInput({ type: "set_mode", mode: "default" });
+          return;
+        }
+        // /plan 进入只读规划模式；/plan <text> 先进入模式再发送用户消息。
+        if (text === "/plan" || text.startsWith("/plan ")) {
+          port.sendInput({ type: "set_mode", mode: "plan" });
+          const rest = text.slice("/plan".length).trim();
+          if (rest) {
+            port.sendInput({ type: "user_message", text: rest });
+          }
+          return;
+        }
       }
       port.sendInput({ type: "user_message", text });
     },
@@ -212,7 +228,8 @@ export function App({ runtime, port, onExit }: AppProps) {
 
   // 计算高度
   const hasRunningTool = state.messages.some((m) => m.kind === "tool" && m.toolStatus === "running");
-  const spinnerHeight = state.spinner.active || hasRunningTool ? 1 : 0;
+  // v0.16.1：Plan Mode 时空闲也显示一行只读指示器，需要预留高度。
+  const spinnerHeight = state.spinner.active || hasRunningTool || state.currentMode === "plan" ? 1 : 0;
   // TodoPanel: header + each todo item
   const todoHeight = state.todos.length > 0 ? state.todos.length + 1 : 0;
   // PromptInput: 3 lines minimum + 2 borders
@@ -245,6 +262,7 @@ export function App({ runtime, port, onExit }: AppProps) {
           usage={state.usage}
           todos={state.todos}
           activeSkill={state.activeSkill}
+          currentMode={state.currentMode}
           width={columns - 2}
         />
       </Box>

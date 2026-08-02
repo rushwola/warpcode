@@ -177,6 +177,45 @@ function MessageRow({
     case "permission": {
       const p = msg.permissionPrompt;
       if (!p) return null;
+
+      // v0.16.1：exit_plan_mode 的计划审批卡片，展示计划全文 + Todo 步骤。
+      if (p.toolName === "exit_plan_mode") {
+        const todos = p.todos ?? [];
+        return (
+          <Box flexDirection="column" width={contentWidth}>
+            <Text dimColor>{"─".repeat(Math.min(contentWidth, 50))}</Text>
+            <Text color="blue" bold>📋 Plan to Implement</Text>
+            {p.plan?.split("\n").map((line, i) => (
+              <Text key={i} wrap="wrap">{line}</Text>
+            ))}
+            {todos.length > 0 && (
+              <Box flexDirection="column" marginTop={1}>
+                <Text bold>Tasks:</Text>
+                {todos.map((t, i) => {
+                  const marker = t.status === "in_progress" ? "●" : "○";
+                  const color = t.status === "completed" ? "green" : undefined;
+                  return (
+                    <Text key={i} color={color}>
+                      {"  "}{marker} {t.content}
+                    </Text>
+                  );
+                })}
+              </Box>
+            )}
+            {msg.permissionResolved ? (
+              <Text color={msg.permissionApproved ? "green" : "red"} bold>
+                {msg.permissionApproved
+                  ? "  ✓ Plan approved — executing"
+                  : "  ✗ Plan rejected — revise and resubmit"}
+              </Text>
+            ) : (
+              <Text color="blue" bold>  [A] Approve &amp; Execute  [D] Reject</Text>
+            )}
+            <Text dimColor>{"─".repeat(Math.min(contentWidth, 50))}</Text>
+          </Box>
+        );
+      }
+
       const title = p.kind === "hook_trust"
         ? "🔗 Hook Trust Required"
         : `⚠️ Permission Required: ${p.toolName}`;

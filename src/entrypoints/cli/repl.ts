@@ -217,6 +217,25 @@ async function askPermission(
   if (request.query) console.log(`Query: ${request.query}`);
   if (request.url) console.log(`URL: ${request.url}`);
 
+  // v0.16.1：exit_plan_mode 提交计划时，打印计划全文和结构化 Todo 步骤。
+  if (request.toolName === "exit_plan_mode") {
+    if (request.plan) {
+      console.log("\nPlan:");
+      console.log(request.plan);
+    }
+    if (request.todos && request.todos.length > 0) {
+      console.log("\nTasks:");
+      for (const t of request.todos) {
+        const marker = t.status === "in_progress" ? "●" : t.status === "completed" ? "✓" : "○";
+        console.log(`  ${marker} ${t.content}`);
+      }
+    }
+    const answer = (await rl.question("\nApprove plan and execute? [y/N] "))
+      .trim()
+      .toLowerCase();
+    return answer === "y" || answer === "yes";
+  }
+
   const target = request.path ? ` for ${request.path}` : "";
   const answer = (await rl.question(`Approve ${request.toolName}${target}? [y/N] `))
     .trim()
@@ -237,6 +256,8 @@ async function askPermission(
 export async function runCliRuntime(runtime: AgentRuntime): Promise<void> {
   const rl = createInterface({ input, output });
   let memoryGitignoreChecked = false;
+  // v0.16.1：跟踪当前权限模式，用于 readline prompt 前缀和进入 plan 的提示。
+  let currentMode = runtime.getPermissionMode();
 
   // ─── 订阅 runtime 事件，把它们渲染到终端 ─────────────────
   runtime.events.on("textDelta", (text) => {
@@ -340,6 +361,20 @@ export async function runCliRuntime(runtime: AgentRuntime): Promise<void> {
     process.stdout.write("\n");
   });
 
+  // v0.16.1：权限模式切换（/plan、enter/exit_plan_mode 工具）。
+  // 进入 plan 给出明确提示；从 plan 退出（无论计划批准还是 /normal）也提示一次。
+  let wasPlan = currentMode === "plan";
+  runtime.events.on("modeChanged", (mode) => {
+    const enteringPlan = mode === "plan";
+    if (enteringPlan && !wasPlan) {
+      console.log("[Plan Mode] Read-only exploration enabled. Use /normal to cancel.");
+    } else if (!enteringPlan && wasPlan) {
+      console.log("[Plan Mode] Exited. Changes are now allowed.");
+    }
+    wasPlan = enteringPlan;
+    currentMode = mode;
+  });
+
   // ─── 启动 banner ────────────────────────────────────────
   // Resume 场景下，展示恢复的历史消息和 todo
   const initialMessages = runtime.getMessages();
@@ -353,18 +388,33 @@ export async function runCliRuntime(runtime: AgentRuntime): Promise<void> {
   console.log("LoopForge");
   console.log("A from-scratch local coding agent harness.");
   console.log("");
-  console.log("Type your message. Use /exit to quit, /clear to reset history, or /skill list for skills.");
+  console.log("Type your message. Use /exit to quit, /clear to reset history, /plan for read-only planning, or /skill list for skills.");
   console.log("");
 
   // ─── 主循环 ─────────────────────────────────────────────
   try {
     while (true) {
-      const userInput = (await rl.question("> ")).trim();
+      const promptPrefix = currentMode === "plan" ? "(plan) > " : "> ";
+      const userInput = (await rl.question(promptPrefix)).trim();
 
       if (!userInput) continue;
 
       if (userInput === "/exit") {
         return;
+      }
+
+      // v0.16.1：/normal 切回默认模式；/plan 进入只读规划，/plan <text> 进入并发送消息。
+      if (userInput === "/normal") {
+        runtime.setPermissionMode("default", "user_command");
+        continue;
+      }
+      if (userInput === "/plan" || userInput.startsWith("/plan ")) {
+        runtime.setPermissionMode("plan", "user_command");
+        const rest = userInput.slice("/plan".length).trim();
+        if (rest) {
+          await runtime.sendUserMessage(rest);
+        }
+        continue;
       }
 
       if (userInput === "/clear") {

@@ -122,6 +122,10 @@ export function summarizeToolInputForUi(
       const skillName = typeof raw.name === "string" ? raw.name : "";
       return skillName;
     }
+    case "enter_plan_mode":
+      return "enter plan mode";
+    case "exit_plan_mode":
+      return "submit plan";
     default: {
       // 未知工具：提取常见字段作为 fallback
       const parts: string[] = [];
@@ -364,16 +368,29 @@ export class RuntimeToUiAdapter {
 
     // ─── 工具调用开始 → tool_started + status_changed(tooling) ──
     // 记录工具调用的开始时间、名称、输入，供 toolResult 时计算耗时
+    // enter_plan_mode / exit_plan_mode 不显示工具状态行：
+    // - enter_plan_mode 的效果由状态行 "⏸ Plan Mode" 体现
+    // - exit_plan_mode 的效果由权限审批卡片体现，再显示工具状态行是重复噪音
     on("toolCall", (toolCall) => {
       this.toolStartTimes.set(toolCall.id, Date.now());
       this.toolNames.set(toolCall.id, toolCall.name);
       this.toolInputs.set(toolCall.id, toolCall.input);
-      this.port.emit({
-        type: "tool_started",
-        toolCallId: toolCall.id,
-        name: toolCall.name,
-        summary: summarizeToolInputForUi(toolCall.name, toolCall.input),
-      });
+
+      // enter_plan_mode / exit_plan_mode 的 UI 由模式指示器和审批卡片体现，不显示工具状态行。
+      // update_todo 是内部状态工具，TodoPanel 已展示 todo 列表，工具结果不需要显示。
+      const isInternalTool =
+        toolCall.name === "enter_plan_mode" ||
+        toolCall.name === "exit_plan_mode" ||
+        toolCall.name === "update_todo";
+
+      if (!isInternalTool) {
+        this.port.emit({
+          type: "tool_started",
+          toolCallId: toolCall.id,
+          name: toolCall.name,
+          summary: summarizeToolInputForUi(toolCall.name, toolCall.input),
+        });
+      }
       this.port.emit({ type: "status_changed", status: "tooling" });
     });
 
@@ -390,26 +407,35 @@ export class RuntimeToUiAdapter {
       this.toolNames.delete(toolResult.toolCallId);
       this.toolInputs.delete(toolResult.toolCallId);
 
-      if (toolResult.isError) {
-        this.port.emit({
-          type: "tool_failed",
-          toolCallId: toolResult.toolCallId,
-          name: toolName,
-          error: extractToolError(toolResult.content),
-          durationMs,
-        });
-      } else {
-        this.port.emit({
-          type: "tool_succeeded",
-          toolCallId: toolResult.toolCallId,
-          name: toolName,
-          summary: summarizeToolResultForUi(
-            toolName,
-            toolResult.content,
-            toolResult.metadata as Record<string, unknown> | undefined,
-          ),
-          durationMs,
-        });
+      // enter_plan_mode / exit_plan_mode / update_todo 不显示工具状态行
+      // （由模式指示器、审批卡片和 TodoPanel 体现）
+      const isInternalTool =
+        toolName === "enter_plan_mode" ||
+        toolName === "exit_plan_mode" ||
+        toolName === "update_todo";
+
+      if (!isInternalTool) {
+        if (toolResult.isError) {
+          this.port.emit({
+            type: "tool_failed",
+            toolCallId: toolResult.toolCallId,
+            name: toolName,
+            error: extractToolError(toolResult.content),
+            durationMs,
+          });
+        } else {
+          this.port.emit({
+            type: "tool_succeeded",
+            toolCallId: toolResult.toolCallId,
+            name: toolName,
+            summary: summarizeToolResultForUi(
+              toolName,
+              toolResult.content,
+              toolResult.metadata as Record<string, unknown> | undefined,
+            ),
+            durationMs,
+          });
+        }
       }
 
       // 检测 metadata 中的副作用事件（memory/skill）并转为对应 UiEvent
@@ -500,6 +526,12 @@ export class RuntimeToUiAdapter {
     on("hookExecuted", (result) => {
       this.port.emit({ type: "hook_executed", result });
     });
+
+    // ─── v0.16.1 Plan Mode：权限模式切换 ────────────────
+    // 覆盖 /plan、/normal 命令和 enter/exit_plan_mode 工具两条路径，统一转发给 UI。
+    on("modeChanged", (mode) => {
+      this.port.emit({ type: "mode_changed", mode });
+    });
   }
 
   /**
@@ -579,6 +611,13 @@ export class RuntimeToUiAdapter {
         case "interrupt": {
           // Ctrl+C 或 /exit → 结束消费循环
           return;
+        }
+
+        case "set_mode": {
+          // /plan、/normal 命令切换权限模式；runtime 内部发射 modeChanged，
+          // 再由 bindRuntimeEvents 转回 mode_changed UiEvent 更新 UI。
+          this.runtime.setPermissionMode(event.mode, "user_command");
+          break;
         }
       }
     }

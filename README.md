@@ -95,7 +95,7 @@ npm run typecheck
 - `npm test`：以 watch 模式运行测试。
 - `npm test -- --run`：单次运行全部测试，适合提交前验证。
 - `npm run typecheck`：执行 TypeScript 类型检查。
-- `npm run dev -- tui -- --cwd /Users/rushwola/code_space/test01` : 指定tui并且指定工作目录
+- `npm run dev -- --cwd /Users/rushwola/code_space/test01` : 指定tui并且指定工作目录
 
 ### TUI 快捷键
 
@@ -117,6 +117,46 @@ TUI 模式下支持以下快捷键：
 | 鼠标滚轮 | 滚动消息 |
 
 斜杠命令：`/exit`（退出）、`/clear`（清空对话）、`/skill list`（列出技能）、`/skill <name>`（加载技能）、`/skill unload`（卸载技能）。
+
+### Plan Mode（规划模式）
+
+Plan Mode 是只读规划模式，适合"先想清楚再动手"的大任务（重构、多文件改动、新功能）。进入后 agent 只能读取和搜索代码，不能编辑文件或执行写操作。
+
+**使用方式：**
+
+```bash
+# 方式 1：先进入 Plan Mode，再描述任务
+npm run dev
+> /plan 帮我重构整个 auth 模块
+
+# 方式 2：在普通对话中用 /plan 命令切换
+> /plan
+```
+
+**Plan Mode 的工作流程：**
+
+1. Agent 用只读工具（read_file、glob、grep、list_files）探索代码库
+2. Agent 用 `update_todo` 列出分步计划
+3. Agent 调用 `exit_plan_mode` 提交计划摘要
+4. TUI 显示计划审批卡片（计划全文 + Todo 步骤）
+5. 用户按 `A` 批准或 `D` 拒绝
+6. 批准后自动退出 Plan Mode，agent 按 Todo 逐项执行
+7. 拒绝后留在 Plan Mode，agent 修改计划重新提交
+
+**手动切换模式：**
+
+| 命令 | 作用 |
+|------|------|
+| `/plan` | 进入 Plan Mode（只读规划） |
+| `/plan <任务描述>` | 进入 Plan Mode 并立即发送任务 |
+| `/normal` | 手动退出 Plan Mode，回到正常模式（不需要审批） |
+
+**状态指示：** Plan Mode 激活时，Spinner 行显示 `⏸ Plan Mode — read-only`，可以随时确认自己处于只读模式。
+
+**注意：**
+- Plan Mode 是 session 级别的，新建会话默认回到 normal 模式
+- Resume 会话时恢复之前的模式状态
+- Plan Mode 下模型也可以主动调用 `enter_plan_mode` 工具进入规划模式
 
 ## 本地配置
 

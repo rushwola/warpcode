@@ -13,7 +13,7 @@ import type {
 } from "../llm/provider.js";
 import type { PrepareForInferenceResult } from "../working-memory/context.js";
 import type { TodoItem } from "../working-memory/todo/types.js";
-import type { PermissionPrompt } from "../permissions/types.js";
+import type { PermissionMode, PermissionPrompt } from "../permissions/types.js";
 import type { LoadedProjectInstructions } from "../memory/instructions/types.js";
 import type { AgentStopReason } from "../agent/run-agent.js";
 import type { HookExecutionResult } from "../hooks/types.js";
@@ -29,6 +29,7 @@ export type {
   PrepareForInferenceResult,
   TodoItem,
   PermissionPrompt,
+  PermissionMode,
   AgentStopReason,
   HookExecutionResult,
   MemoryEntry,
@@ -101,6 +102,14 @@ export interface RuntimeEvents extends Record<string, unknown[]> {
 
   /** v0.14：单个 Hook 执行完成；用于 CLI/TUI 观察，不参与内核控制流。 */
   hookExecuted: [result: HookExecutionResult];
+
+  /**
+   * v0.16.1：权限模式切换（进入/退出 Plan Mode）。
+   *
+   * 触发来源包括 /plan、/normal 斜杠命令、enter_plan_mode/exit_plan_mode 工具。
+   * UI 层据此更新状态栏指示器；reason 标记来源（user_command / tool_call / plan_approved）。
+   */
+  modeChanged: [mode: PermissionMode, previous: PermissionMode, reason: string];
 }
 
 /**
@@ -122,4 +131,6 @@ export type CreateRuntimeOptions = {
 export interface SessionPreparationResult {
   runningSession: import("../session/running-session.js").RunningSession;
   initialMessages: LlmMessage[];
+  /** v0.16.1：resume 时恢复的权限模式（无模式切换事件时为 undefined）。 */
+  restoredMode?: PermissionMode;
 }

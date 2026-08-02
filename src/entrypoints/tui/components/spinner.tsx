@@ -15,18 +15,20 @@ import { Box, Text } from "ink";
 import type { TuiAppState } from "../state.js";
 import { SPINNER_FRAMES, formatElapsed, formatTokens, truncate } from "../format.js";
 import { getTodoStats } from "../format.js";
+import type { PermissionMode } from "../../../runtime/types.js";
 
 type Props = {
   readonly spinner: TuiAppState["spinner"];
   readonly usage: TuiAppState["usage"];
   readonly todos: TuiAppState["todos"];
   readonly activeSkill: string | null;
+  readonly currentMode: PermissionMode;
   readonly width: number;
 };
 
 const FRAME_INTERVAL_MS = 80; // ~12fps
 
-export function Spinner({ spinner, usage, todos, activeSkill, width }: Props) {
+export function Spinner({ spinner, usage, todos, activeSkill, currentMode, width }: Props) {
   const [frame, setFrame] = useState(0);
   const [completionMsg, setCompletionMsg] = useState<string | null>(null);
 
@@ -59,8 +61,16 @@ export function Spinner({ spinner, usage, todos, activeSkill, width }: Props) {
     );
   }
 
-  // 非活动状态不显示
+  // 非活动状态：spinner 不显示，但 Plan Mode 指示器常驻，
+  // 让用户在 agent 空闲（等待输入）时也能看到自己处于只读规划模式。
   if (!spinner.active || !spinner.verb) {
+    if (currentMode === "plan") {
+      return (
+        <Box>
+          <Text color="blue" dimColor>⏸ Plan Mode — read-only</Text>
+        </Box>
+      );
+    }
     return null;
   }
 
@@ -73,6 +83,10 @@ export function Spinner({ spinner, usage, todos, activeSkill, width }: Props) {
   else if (elapsed > 10000) color = "yellow";
 
   const parts: string[] = [];
+  // v0.16.1：Plan Mode 时在状态行最前面显示蓝灰色指示器（参考 Claude Code）。
+  if (currentMode === "plan") {
+    parts.push("⏸ Plan Mode ·");
+  }
   parts.push(`${frameChar} ${spinner.verb}…`);
   parts.push(` · ${formatElapsed(elapsed)}`);
   parts.push(` · ${formatTokens(usage.totalTokens)} tok`);

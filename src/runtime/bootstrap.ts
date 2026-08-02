@@ -18,6 +18,8 @@ import { updateTodoTool } from "../working-memory/todo/tool.js";
 import { writeMemoryTool } from "../tools/write-memory.js";
 import { createSkillTool } from "../tools/skill-tool.js";
 import { createSubagentTool } from "../tools/subagent-tool.js";
+import { createEnterPlanModeTool } from "../tools/enter-plan-mode.js";
+import { createExitPlanModeTool } from "../tools/exit-plan-mode.js";
 import { SkillRegistry } from "../memory/skills/registry.js";
 import { registerAllBundledSkills } from "../memory/skills/bundled/registry.js";
 import { discoverProjectSkills } from "../memory/skills/project/discover.js";
@@ -291,6 +293,13 @@ export async function createAppDependencies(
   if (process.env.LOOPFORGE_DISABLE_TODO !== "1") {
     tools.register(updateTodoTool);
   }
+
+  // ─── v0.16.1 Plan Mode：只读规划工具 ────────────────────────────────
+  // enter_plan_mode 切到 plan（只读），exit_plan_mode 提交计划经用户批准后退出。
+  // 两个工具通过闭包共享同一个 permissionGate；exit 读取 sessionState.todos 展示步骤。
+  // 始终注册：即使禁用 todo，模型仍可用 plan 文本提交计划（步骤列表为空）。
+  tools.register(createEnterPlanModeTool(permissionGate));
+  tools.register(createExitPlanModeTool(permissionGate));
 
   // ─── 第七步：网络工具按需注册 ─────────────────────────────────────────
   // 设计决策：默认不启用网络能力，用户必须显式配置 LOOPFORGE_WEB_SEARCH_PROVIDER。

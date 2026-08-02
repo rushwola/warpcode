@@ -35,6 +35,7 @@ import type {
 import { buildStaticSystemPrompt } from "../prompt/system-prompt.js";
 import { TypedEventEmitter } from "./typed-emitter.js";
 import type { RuntimeEvents, SessionPreparationResult } from "./types.js";
+import type { PermissionMode } from "../permissions/types.js";
 
 /**
  * 单个 agent 会话的 runtime 实例。
@@ -75,6 +76,13 @@ export class AgentRuntime {
     this.history = [...(sessionResult.initialMessages ?? [])];
     this.staticSystemMessage = deps.staticSystemMessage;
     this.hasAutoNamed = this.history.length > 0;
+
+    // v0.16.1：resume 时把 PermissionGate 恢复到上次记录的模式。
+    // 这里不发射 modeChanged（此时 UI 尚未订阅）；入口层在初始化时通过
+    // getPermissionMode() 读取当前模式来 seed UI 状态。
+    if (sessionResult.restoredMode) {
+      this.deps.toolExecutor.permissionGate.setMode(sessionResult.restoredMode);
+    }
   }
 
   // ─── 状态查询方法 ─────────────────────────────────────────
@@ -161,6 +169,49 @@ export class AgentRuntime {
     this.deps.skillRegistry.unload();
     this.rebuildStaticSystemMessage();
     this.events.emit("skillUnloaded");
+  }
+
+  // ─── v0.16.1：权限模式切换（Plan Mode） ──────────────────
+
+  /**
+   * 获取当前权限模式。
+   *
+   * 供入口层在初始化时 seed UI（例如 resume 后仍处于 plan 模式时显示指示器）。
+   */
+  getPermissionMode(): PermissionMode {
+    return this.deps.toolExecutor.permissionGate.getMode();
+  }
+
+  /**
+   * 切换权限模式（/plan、/normal 等用户命令调用）。
+   *
+   * 与工具触发的模式切换共用同一出口：写 session log + 发射 modeChanged 事件，
+   * 保证 UI 状态栏和持久化状态始终一致。模式切换是同步的内存操作，session log
+   * 写入异步进行（失败不阻塞切换，与工具记录语义一致）。
+   */
+  setPermissionMode(mode: PermissionMode, reason = "user_command"): void {
+    const previous = this.deps.toolExecutor.permissionGate.getMode();
+    if (previous === mode) return;
+
+    this.deps.toolExecutor.permissionGate.setMode(mode);
+    void this.runningSession.recordModeChange(previous, mode, reason);
+    this.events.emit("modeChanged", mode, previous, reason);
+  }
+
+  /**
+   * 处理工具返回的模式变更 metadata（enter_plan_mode / exit_plan_mode）。
+   *
+   * 工具已经调用 gate.setMode/restorePrePlanMode 完成了实际切换；这里只负责
+   * 在 Runtime 边界补记 session log 并发射事件，使工具层不感知 Runtime/UI，
+   * 与 skill 工具的 metadata 回传模式一致。
+   */
+  private applyToolModeChange(change: {
+    from: PermissionMode;
+    to: PermissionMode;
+    reason: string;
+  }): void {
+    void this.runningSession.recordModeChange(change.from, change.to, change.reason);
+    this.events.emit("modeChanged", change.to, change.from, change.reason);
   }
 
   // ─── 操作方法 ─────────────────────────────────────────────
@@ -332,6 +383,13 @@ export class AgentRuntime {
               } else {
                 this.events.emit("skillUnloaded");
               }
+            }
+
+            // v0.16.1：enter/exit_plan_mode 工具在 run/commit 中已切换 gate 模式，
+            // 这里在 Runtime 边界补记 session log 并发射 modeChanged 事件。
+            const modeChange = readPlanModeChange(toolResult.metadata);
+            if (modeChange) {
+              this.applyToolModeChange(modeChange);
             }
           },
           onUsage: (usage) => this.events.emit("usage", usage),
@@ -566,6 +624,39 @@ function readSkillChange(
     return { kind: "loaded", name: metadata.name };
   }
   return null;
+}
+
+/**
+ * 识别 enter/exit_plan_mode 工具写入的模式变更 metadata。
+ *
+ * 严格校验字段类型，避免其他工具碰巧带了同名字段误触发模式切换事件。
+ * 合法的 PermissionMode 取值由 gate/types 定义，这里只做字符串白名单校验。
+ */
+const PERMISSION_MODES = new Set([
+  "default",
+  "dontAsk",
+  "acceptEdits",
+  "bypassPermissions",
+  "plan",
+]);
+function readPlanModeChange(
+  metadata: Record<string, unknown> | undefined,
+): { from: PermissionMode; to: PermissionMode; reason: string } | null {
+  if (!metadata || metadata.kind !== "plan_mode_change") return null;
+  const { from, to, reason } = metadata;
+  if (
+    typeof from !== "string" ||
+    typeof to !== "string" ||
+    !PERMISSION_MODES.has(from) ||
+    !PERMISSION_MODES.has(to)
+  ) {
+    return null;
+  }
+  return {
+    from: from as PermissionMode,
+    to: to as PermissionMode,
+    reason: typeof reason === "string" ? reason : "tool_call",
+  };
 }
 
 /**

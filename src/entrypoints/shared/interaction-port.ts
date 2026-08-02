@@ -21,6 +21,7 @@ import type {
   LlmUsage,
   TodoItem,
   PermissionPrompt,
+  PermissionMode,
   HookExecutionResult,
   MemoryEntry,
 } from "../../runtime/types.js";
@@ -93,7 +94,10 @@ export type UiEvent =
   | { type: "skill_loaded"; name: string }
   | { type: "skill_unloaded" }
   | { type: "memory_saved"; entry: MemoryEntry }
-  | { type: "hook_executed"; result: HookExecutionResult };
+  | { type: "hook_executed"; result: HookExecutionResult }
+
+  // ─── v0.16.1 Plan Mode：权限模式切换 ─────────────
+  | { type: "mode_changed"; mode: PermissionMode };
 
 /**
  * 用户输入事件：入口层产生，runtime 消费。
@@ -108,6 +112,7 @@ export type UserInputEvent =
       command: "clear" | "exit" | "skill_list" | "skill_unload";
     }
   | { type: "load_skill"; name: string }
+  | { type: "set_mode"; mode: PermissionMode }
   | { type: "interrupt" };
 
 /**

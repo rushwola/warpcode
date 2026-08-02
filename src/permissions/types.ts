@@ -24,7 +24,16 @@ export type PermissionMode =
   /** 自动接受文件编辑确认：edit_file / write_file 可跳过确认，但不能绕过硬安全检查。 */
   | "acceptEdits"
   /** YOLO 类模式：普通确认可自动放行，但仍不能绕过 workspace / 敏感路径等硬安全边界。 */
-  | "bypassPermissions";
+  | "bypassPermissions"
+  /**
+   * v0.16.1 Plan Mode（只读规划）：所有非只读工具在权限检查链最前端被短路拒绝，
+   * 只有 read_file / list_files / glob / grep / update_todo 等只读工具可执行。
+   * 模型通过 exit_plan_mode 提交计划、经用户批准后才会恢复到进入 plan 之前的模式。
+   *
+   * Plan Mode 与 acceptEdits / bypassPermissions 是同一层面的“当前权限模式”，
+   * 不是独立的 AgentMode——用户在同一个模式切换器里循环切换。
+   */
+  | "plan";
 
 export type PermissionRule = {
   /** 工具名，例如 read_file、edit_file、write_file、bash。 */
@@ -154,6 +163,24 @@ export type PermissionPrompt = {
   url?: string;
   /** v0.6.2：bash 命令的风险等级，供 CLI 展示和 session log 记录；非 bash 工具留空。 */
   riskLevel?: BashRiskLevel;
+  /**
+   * v0.16.1 Plan Mode：exit_plan_mode 提交的计划摘要全文。
+   *
+   * 计划内容完全通过工具参数传递（随对话历史持久化），不写磁盘文件。
+   * UI 层据此渲染“📋 Plan to Implement”审批卡片。
+   */
+  plan?: string;
+  /**
+   * v0.16.1 Plan Mode：exit_plan_mode 提交计划时携带的结构化 Todo 步骤。
+   *
+   * 这里使用与 SessionTodoItem 一致的中立内联结构（content/status/activeForm），
+   * 而不是从 todo/ 模块导入，避免 permissions 层反向依赖业务模块。
+   */
+  todos?: Array<{
+    content: string;
+    status: "pending" | "in_progress" | "completed";
+    activeForm: string;
+  }>;
 };
 
 export type PermissionPromptResult = {

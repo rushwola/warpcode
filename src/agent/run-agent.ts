@@ -325,6 +325,8 @@ async function runOneModelTurn(input: {
     contextWindowSize,
     tools: config.tools,
     todos: currentTodos,
+    // v0.16.1：把当前权限模式透传给 assembler，plan 模式下追加只读约束提示。
+    mode: config.toolExecutor.permissionGate.getMode(),
   });
 
   // 触发裁剪回调，让 CLI/UI 层决定是否给用户展示提示。

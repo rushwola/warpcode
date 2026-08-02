@@ -13,7 +13,7 @@ import type {
 } from "../shared/interaction-port.js";
 import type { LlmUsage } from "../../runtime/types.js";
 import type { TodoItem } from "../../runtime/types.js";
-import type { PermissionPrompt } from "../../runtime/types.js";
+import type { PermissionPrompt, PermissionMode } from "../../runtime/types.js";
 import type { AgentStopReason } from "../../runtime/types.js";
 import type { HookExecutionResult } from "../../runtime/types.js";
 
@@ -63,6 +63,12 @@ export interface TuiAppState {
   /** 技能（供 spinner 行显示） */
   activeSkill: string | null;
 
+  /**
+   * v0.16.1：当前权限模式。
+   * 为 "plan" 时 spinner 行显示 Plan Mode 指示器；其他模式不显示额外标记。
+   */
+  currentMode: PermissionMode;
+
   /** Spinner 动画状态 */
   spinner: SpinnerState;
 
@@ -91,6 +97,7 @@ export function createInitialState(params?: {
   usage?: LlmUsage;
   todos?: TodoItem[];
   activeSkill?: string | null;
+  currentMode?: PermissionMode;
   initialMessages?: Message[];
 }): TuiAppState {
   return {
@@ -100,6 +107,7 @@ export function createInitialState(params?: {
     messages: params?.initialMessages ?? [],
     todos: params?.todos ?? [],
     activeSkill: params?.activeSkill ?? null,
+    currentMode: params?.currentMode ?? "default",
     spinner: { active: false, verb: "", startTime: 0 },
     scrollOffset: 0,
     pendingNewMessages: 0,
@@ -302,6 +310,32 @@ export function applyEvent(state: TuiAppState, event: UiEvent): TuiAppState {
 
     case "skill_unloaded":
       return { ...state, activeSkill: null };
+
+    // v0.16.1：权限模式切换。更新 spinner 指示器，并在消息流中插入一条提示，
+    // 让用户明确看到“进入/退出 Plan Mode”的状态变化。
+    case "mode_changed": {
+      const notice: Message =
+        event.mode === "plan"
+          ? {
+              id: nextId(state),
+              kind: "notice",
+              content: "⏸ Plan Mode — read-only exploration. Exit by approving the plan (/normal to cancel).",
+            }
+          : state.currentMode === "plan"
+            ? {
+                id: nextId(state),
+                kind: "notice",
+                content: "▶ Left Plan Mode — changes are now allowed.",
+              }
+            : { id: nextId(state), kind: "notice", content: "" };
+      const messages = notice.content ? [...state.messages, notice] : state.messages;
+      return {
+        ...state,
+        seq: notice.content ? state.seq + 1 : state.seq,
+        currentMode: event.mode,
+        messages,
+      };
+    }
 
     case "memory_saved": {
       const msg: Message = {

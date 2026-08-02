@@ -1,5 +1,6 @@
 import type { LlmMessage, LlmToolCallContent, LlmToolResultContent, LlmUsage } from "../llm/provider.js";
 import type { HookExecutionLog } from "../hooks/types.js";
+import type { PermissionMode } from "../permissions/types.js";
 import type { TodoItem } from "../working-memory/todo/types.js";
 import { writeSessionMetadata } from "../persistence/session-metadata.js";
 import type { SessionLog } from "../persistence/session-log.js";
@@ -162,6 +163,17 @@ export class RunningSession {
    */
   async recordHookExecution(execution: HookExecutionLog): Promise<void> {
     await this.sessionLog.write({ type: "hook_execution", execution });
+  }
+
+  /**
+   * v0.16.1：记录一次权限模式切换（进入/退出 Plan Mode 等）。
+   *
+   * 这类事件不属于对话消息，resume 时由 manager 扫描最后一条 permission_mode_change
+   * 的 `to` 来恢复 PermissionGate 模式。reason 标记切换来源（user_command / tool_call /
+   * plan_approved），便于 replay 展示和审计。
+   */
+  async recordModeChange(from: PermissionMode, to: PermissionMode, reason: string): Promise<void> {
+    await this.sessionLog.write({ type: "permission_mode_change", from, to, reason });
   }
 
   // ========================================================================
