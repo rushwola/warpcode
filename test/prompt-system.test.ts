@@ -17,12 +17,12 @@ describe("buildStaticSystemPrompt", () => {
     expect(msg.content[0].type).toBe("text");
   });
 
-  it("contains AgentLoom identity text", () => {
+  it("contains Warpcode identity text", () => {
     const tools = new ToolRegistry();
     const msg = buildStaticSystemPrompt({ tools, workspaceRoot: TEST_WORKSPACE, projectInstructions: null, memory: null });
     const text = msg.content[0].type === "text" ? msg.content[0].text : "";
 
-    expect(text).toContain("You are AgentLoom");
+    expect(text).toContain("You are Warpcode");
   });
 
   it("contains workspace root path", () => {

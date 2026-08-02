@@ -4,7 +4,7 @@ import { getProductDescription, productName } from "../src/utils/product.js";
 
 describe("product metadata", () => {
   it("exposes the product name", () => {
-    expect(productName).toBe("AgentLoom");
+    expect(productName).toBe("Warpcode");
   });
 
   it("describes the project", () => {

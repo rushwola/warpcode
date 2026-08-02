@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to AgentLoom are documented in this file.
+All notable changes to Warpcode are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to semantic versioning for the npm `warpcode` package. Pre-1.0 versions may still make breaking changes between minor versions; beta releases (`-beta.x`) are explicitly unsupported snapshots for early testing.
 
@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [0.17.0-beta.0]
 
-This is the first publicly testable release of AgentLoom. Earlier v0.1~v0.16.1 were development iterations building the harness from scratch; this changelog summarizes their cumulative scope rather than listing every individual change.
+This is the first publicly testable release of Warpcode. Earlier v0.1~v0.16.1 were development iterations building the harness from scratch; this changelog summarizes their cumulative scope rather than listing every individual change.
 
 ### Added — harness capabilities (cumulative v0.1~v0.16.1)
 
@@ -48,10 +48,10 @@ This is the first publicly testable release of AgentLoom. Earlier v0.1~v0.16.1 w
 
 ### Changed in v0.17.0-beta.0
 
-- Project renamed from LoopForge to **AgentLoom** (npm name `loopforge` was already taken by an unrelated project)
+- Project renamed from LoopForge to **Warpcode** (npm name `loopforge` was already taken by an unrelated project)
 - All environment variables renamed: `LOOPFORGE_*` → `AGENT_LOOM_*`
 - Config directory renamed: `.loopforge/` → `.agentloom/` (project-level) and `~/.loopforge/` → `~/.agentloom/` (global)
-- Code identifiers renamed: `LoopForgeError` → `AgentLoomError`, `LoopForgeEnv` → `AgentLoomEnv`, `productName = "AgentLoom"`
+- Code identifiers renamed: `LoopForgeError` → `AgentLoomError`, `LoopForgeEnv` → `AgentLoomEnv`, `productName = "Warpcode"`
 - The `ShellProvider` interface gained `toShellPath()` / `toHostPath()` for host↔shell path translation; the existing POSIX provider implements them as identity
 - Several high-frequency errors (missing env vars, unsupported provider, shell not found, web search misconfig) now include a `hint` field
 

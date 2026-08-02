@@ -1,4 +1,4 @@
-# AgentLoom
+# Warpcode
 
 [![Node](https://img.shields.io/badge/node-%3E%3D22-brightgreen)](https://nodejs.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -7,7 +7,7 @@
 
 > A from-scratch, local coding agent harness — no LangChain, no managed runtime. Read the source and understand how every part of a coding agent works.
 
-**AgentLoom** 是一个用 TypeScript 从零实现的本地编程智能体运行时。它不是聊天机器人，也不是对现成 agent 框架的封装，而是把 Claude Code / opencode 这类工具背后的核心机制（agent loop、tool use、权限系统、上下文管理、session、memory、skills、hooks、subagent）全部亲手实现一遍，目标是成为**可读、可改、可二次构建**的 coding agent harness 参考实现。
+**Warpcode** 是一个用 TypeScript 从零实现的本地编程智能体运行时。它不是聊天机器人，也不是对现成 agent 框架的封装，而是把 Claude Code / opencode 这类工具背后的核心机制（agent loop、tool use、权限系统、上下文管理、session、memory、skills、hooks、subagent）全部亲手实现一遍，目标是成为**可读、可改、可二次构建**的 coding agent harness 参考实现。
 
 ---
 
@@ -41,7 +41,7 @@ AGENT_LOOM_MODEL=your-model-name
 AGENT_LOOM_BASE_URL=https://your-openai-compatible-endpoint/v1
 ```
 
-AgentLoom 使用 **OpenAI-compatible** 协议，可对接任何兼容该协议的模型服务（OpenAI、DeepSeek、Moonshot、本地 vLLM/Ollama 等）。
+Warpcode 使用 **OpenAI-compatible** 协议，可对接任何兼容该协议的模型服务（OpenAI、DeepSeek、Moonshot、本地 vLLM/Ollama 等）。
 
 ### 3. 启动
 
@@ -177,7 +177,7 @@ npm run dev -- session replay <session-id>
 
 ## 项目架构
 
-AgentLoom 采用三层架构：
+Warpcode 采用三层架构：
 
 ```
 ┌──────────────────────────────────────────┐

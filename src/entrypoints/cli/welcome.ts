@@ -6,7 +6,7 @@
  *   2. 全局 marker `~/.agentloom/welcomed` 不存在（这台机器上从未展示过欢迎）
  *
  * 只要在这台机器上成功展示过一次欢迎，就写 marker 文件，后续项目都不再展示——
- * 欢迎信息是给"第一次听说 AgentLoom"的用户的，不是每个项目都要读一遍。
+ * 欢迎信息是给"第一次听说 Warpcode"的用户的，不是每个项目都要读一遍。
  */
 
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";

@@ -1,10 +1,10 @@
-# Contributing to AgentLoom
+# Contributing to Warpcode
 
-感谢考虑贡献！AgentLoom 是一个学习型开源项目——我们欢迎各种形式的帮助，但请先读一下这份指南。
+感谢考虑贡献！Warpcode 是一个学习型开源项目——我们欢迎各种形式的帮助，但请先读一下这份指南。
 
 ## 项目定位
 
-AgentLoom 从零手写一个 coding agent harness，**刻意不使用** LangChain、LlamaIndex、AutoGen、CrewAI、SDK tool runner 等 agent 框架。模型 SDK 只作为 API 通信层；agent loop、tool execution、permissions、context management、memory、skills、hooks、subagent 等核心机制都在本仓库中自行实现。
+Warpcode 从零手写一个 coding agent harness，**刻意不使用** LangChain、LlamaIndex、AutoGen、CrewAI、SDK tool runner 等 agent 框架。模型 SDK 只作为 API 通信层；agent loop、tool execution、permissions、context management、memory、skills、hooks、subagent 等核心机制都在本仓库中自行实现。
 
 如果你的 PR 引入了这类框架来实现核心 harness 行为，它不会被合并。详见 [docs/philosophy.md](docs/philosophy.md)。
 

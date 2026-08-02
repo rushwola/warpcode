@@ -1,6 +1,6 @@
 import { VERSION } from "../version.js";
 
-export const productName = "AgentLoom";
+export const productName = "Warpcode";
 
 export const productVersion = VERSION;
 
@@ -11,7 +11,7 @@ export function getProductDescription(): string {
   return "A from-scratch local coding agent harness.";
 }
 
-/** 拼 HTTP User-Agent 头，例如 `AgentLoom/0.17.0-beta.0 (+https://github.com/rushwola/agent-loom)`。 */
+/** 拼 HTTP User-Agent 头，例如 `Warpcode/0.17.0-beta.0 (+https://github.com/rushwola/agent-loom)`。 */
 export function userAgent(): string {
   return `${productName}/${productVersion} (+${repositoryUrl})`;
 }
