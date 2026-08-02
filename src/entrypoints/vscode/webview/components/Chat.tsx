@@ -8,6 +8,7 @@ import type { PermissionPrompt, PermissionMode } from "../../../../runtime/types
 // components/ → webview/ → vscode/ → entrypoints/ → src/ → runtime/types
 import type { ChatMessage, ToolInvocation } from "./types.js";
 import { ToolCard } from "./ToolCard.js";
+import { renderMarkdown } from "../lib/markdown.js";
 
 declare function acquireVsCodeApi(): {
   postMessage(msg: unknown): void;
@@ -47,12 +48,36 @@ export function Chat(props: Props) {
 
   const onKeyDown = useCallback(
     (e: KeyboardEvent) => {
+      // Slash commands: /clear, /mode <name>, /help
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
         e.preventDefault();
+        const trimmed = input.trim();
+        if (trimmed.startsWith("/")) {
+          const [cmd, ...rest] = trimmed.slice(1).split(/\s+/);
+          switch (cmd) {
+            case "clear":
+              onClear();
+              setInput("");
+              return;
+            case "mode":
+              if (rest[0]) {
+                onChangeMode(rest[0] as PermissionMode);
+              }
+              setInput("");
+              return;
+            case "help":
+              window.open("https://github.com/rushwola/agent-loom", "_blank");
+              setInput("");
+              return;
+            default:
+              // fall through to send as text
+              break;
+          }
+        }
         submit();
       }
     },
-    [submit],
+    [submit, onClear, onChangeMode],
   );
 
   return h(Fragment, null, [
@@ -97,7 +122,9 @@ export function Chat(props: Props) {
       h("textarea", {
         key: "ta",
         value: input,
-        placeholder: permission ? "Waiting for your approval..." : "Ask anything... (Enter to send, Shift+Enter for newline)",
+        placeholder: permission
+          ? "Waiting for your approval..."
+          : "Ask anything... (Enter to send, Shift+Enter for newline, / for commands)",
         onInput: (e: Event) => setInput((e.target as HTMLTextAreaElement).value),
         onKeyDown,
         disabled: !!permission,
@@ -126,7 +153,12 @@ function renderMessage(m: ChatMessage) {
   }
   return h("div", { key: m.id, class: "msg assistant" }, [
     h("div", { class: "role" }, "Warpcode"),
-    m.text ? h("div", { class: "delta" }, m.text) : null,
+    m.text
+      ? h("div", {
+          class: "md",
+          dangerouslySetInnerHTML: { __html: renderMarkdown(m.text) },
+        })
+      : null,
     ...m.tools.map((t) => h(ToolCard, { key: t.toolCallId, tool: t })),
   ]);
 }
@@ -142,14 +174,24 @@ function PermissionBox(props: {
       prompt.toolName ? `Allow ${prompt.toolName}?` : "Permission required"),
     h("div", { style: "margin-bottom:6px;font-size:12px" }, prompt.message),
     prompt.command
-      ? h("pre", { style: "margin:4px 0" }, prompt.command)
+      ? h("pre", { class: "diff", style: "margin:4px 0" }, prompt.command)
       : null,
     prompt.diff
-      ? h("pre", { style: "margin:4px 0;max-height:200px;overflow:auto" }, prompt.diff)
+      ? h("pre", { class: "diff", style: "margin:4px 0;max-height:240px;overflow:auto" },
+          prompt.diff.split("\n").map((line, i) => {
+            let cls = "ctx";
+            if (line.startsWith("+")) cls = "add";
+            else if (line.startsWith("-")) cls = "del";
+            else if (line.startsWith("@@")) cls = "hunk";
+            return h("div", { key: i, class: `diff-line ${cls}` }, line);
+          }))
       : null,
-    h("div", null, [
+    prompt.path
+      ? h("div", { style: "font-size:11px;opacity:0.7;margin:4px 0" }, prompt.path)
+      : null,
+    h("div", { style: "margin-top:8px;display:flex;gap:6px;" }, [
       h("button", { onClick: onApprove }, "Approve"),
-      h("button", { class: "secondary", onClick: onDeny, style: "margin-left:6px" }, "Deny"),
+      h("button", { class: "secondary", onClick: onDeny }, "Deny"),
     ]),
   ]);
 }

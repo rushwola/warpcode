@@ -62,6 +62,7 @@ export type WebviewToHostMessage =
   | { type: "clear" }
   | { type: "set_mode"; mode: PermissionMode }
   | { type: "open_file"; path: string; line?: number }
+  | { type: "show_terminal" }
   | { type: "save_config"; model: string; baseUrl: string; apiKey: string };
 
 export class VscodeRuntimeHost {

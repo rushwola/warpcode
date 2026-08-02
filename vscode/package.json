@@ -16,7 +16,7 @@
   "activationEvents": [
     "onStartupFinished"
   ],
-  "main": "./dist-vscode/extension.js",
+  "main": "./dist/extension.js",
   "contributes": {
     "commands": [
       {

@@ -1,11 +1,15 @@
 .vscode/**
+.vscode-test/**
 src/**
 test/**
 docs/**
 examples/**
+temp/**
 node_modules/**
-!.vscode/tasks.json
-!.vscode/launch.json
 **/*.map
 **/*.ts
 !dist-vscode/**
+.gitignore
+tsconfig.json
+tsconfig.*.json
+vite.config.*

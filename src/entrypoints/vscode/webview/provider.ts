@@ -7,6 +7,7 @@
 
 import * as vscode from "vscode";
 import { ensureEnv, isConfigured } from "../config.js";
+import { BashPseudoTerminal } from "../bash-pty.js";
 import {
   VscodeRuntimeHost,
   type HostToWebviewMessage,
@@ -16,6 +17,8 @@ import {
 export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
   private view: vscode.WebviewView | undefined;
   private host: VscodeRuntimeHost | undefined;
+  private bashTerminal: vscode.Terminal | undefined;
+  private bashPty: BashPseudoTerminal | undefined;
 
   constructor(
     private readonly extensionUri: vscode.Uri,
@@ -64,6 +67,16 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
     }
     const cwd =
       vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? process.cwd();
+
+    // Set up a PseudoTerminal that tees bash output into the VSCode Terminal
+    // panel. The BashPseudoTerminal constructor also wraps getShellProvider()
+    // so bash tool commands are visible as they run.
+    this.bashPty = new BashPseudoTerminal(cwd);
+    this.bashTerminal = vscode.window.createTerminal({
+      name: "Warpcode",
+      pty: this.bashPty,
+    });
+
     this.host = new VscodeRuntimeHost(cwd, (msg) => {
       this.view?.webview.postMessage(msg);
     });
@@ -90,6 +103,10 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
           opts.selection = new vscode.Range(msg.line, 0, msg.line, 0);
         }
         await vscode.window.showTextDocument(uri, opts);
+        return;
+      }
+      case "show_terminal": {
+        this.bashTerminal?.show(true);
         return;
       }
       case "send_message":
@@ -178,7 +195,24 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
     .setup { padding: 12px; }
     .setup input { width: 100%; margin-bottom: 8px; background: var(--input-bg); color: var(--input-fg); border: 1px solid var(--input-border); padding: 5px 8px; border-radius: 3px; }
     .error-banner { color: var(--error); padding: 6px 12px; font-size: 12px; }
-    .delta { white-space: pre-wrap; }
+    .delta, .md p { white-space: pre-wrap; margin: 0 0 8px; line-height: 1.5; }
+    .md h1, .md h2, .md h3, .md h4 { margin: 12px 0 6px; }
+    .md h1 { font-size: 15px; } .md h2 { font-size: 14px; } .md h3 { font-size: 13px; }
+    .md ul, .md ol { margin: 4px 0 8px 20px; padding: 0; }
+    .md li { margin: 2px 0; }
+    .md blockquote { border-left: 3px solid var(--vscode-textBlockQuote-border); padding-left: 8px; opacity: 0.85; margin: 4px 0; }
+    .md a { color: var(--vscode-textLink-foreground); }
+    .md pre.code { background: var(--tool-bg); padding: 8px; border-radius: 4px; overflow-x: auto; margin: 6px 0; }
+    .md code { font-family: var(--vscode-editor-font-family); font-size: 12px; background: var(--tool-bg); padding: 1px 4px; border-radius: 2px; }
+    .md pre.code code { background: none; padding: 0; }
+    .md strong { font-weight: 600; }
+    .md em { font-style: italic; }
+    pre.diff { background: var(--tool-bg); padding: 6px 8px; border-radius: 3px; font-family: var(--vscode-editor-font-family); font-size: 12px; margin: 4px 0; }
+    .diff-line { white-space: pre; }
+    .diff-line.add { color: var(--vscode-gitDecoration-addedResourceForeground); }
+    .diff-line.del { color: var(--vscode-gitDecoration-deletedResourceForeground); }
+    .diff-line.hunk { color: var(--vscode-textBlockQuote-border); font-weight: 600; }
+    button + button { margin-left: 6px; }
   </style>
 </head>
 <body>

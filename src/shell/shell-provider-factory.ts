@@ -26,9 +26,19 @@ export type { ShellType } from "./shell-provider.js";
 
 let cached: ShellProvider | undefined;
 
-/** 重置工厂缓存；仅供测试使用。 */
+/** 重置工厂缓存；仅供测试和 VSCode 扩展注入自定义 provider 使用。 */
 export function resetShellProviderCache(): void {
   cached = undefined;
+}
+
+/**
+ * 显式设置一个 ShellProvider 实例（覆盖自动探测）。
+ *
+ * v0.18 VSCode 扩展使用：注入一个把输出 tee 到 PseudoTerminal 的包装 provider，
+ * 让 bash 命令在 VSCode 终端面板可见。普通 CLI/TUI 不调用此函数。
+ */
+export function setShellProvider(provider: ShellProvider): void {
+  cached = provider;
 }
 
 function resolveShellOverride(): ShellType | "auto" {

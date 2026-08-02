@@ -17,13 +17,15 @@ const root = path.resolve(__dirname, "..");
 
 const isWatch = process.argv[2] === "watch";
 
+const outDir = path.join(root, "vscode", "dist");
+
 const hostOptions = {
   entryPoints: [path.join(root, "src/entrypoints/vscode/extension.ts")],
   bundle: true,
   format: "cjs",
   platform: "node",
   target: "node18",
-  outfile: path.join(root, "dist-vscode/extension.js"),
+  outfile: path.join(outDir, "extension.js"),
   external: ["vscode"],
   sourcemap: true,
   logLevel: "info",
@@ -35,7 +37,7 @@ const webviewOptions = {
   format: "iife",
   platform: "browser",
   target: "es2020",
-  outfile: path.join(root, "dist-vscode/webview.js"),
+  outfile: path.join(outDir, "webview.js"),
   sourcemap: true,
   logLevel: "info",
   define: {
