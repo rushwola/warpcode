@@ -12,6 +12,7 @@
 import { runCliRuntime } from "../repl.js";
 import { createRuntime } from "../../../runtime/index.js";
 import { runTuiRuntime } from "../../tui/index.js";
+import { shouldForceCliForTerminal, terminalFallbackMessage } from "../../terminal-compat.js";
 
 /**
  * 恢复指定会话并启动 REPL/TUI。
@@ -29,6 +30,11 @@ export async function runResumeSession(
     cwd,
     resumeSessionId: sessionId,
   });
-  const runRuntime = tui ? runTuiRuntime : runCliRuntime;
+  let effectiveTui = tui;
+  if (tui && shouldForceCliForTerminal()) {
+    process.stderr.write(terminalFallbackMessage());
+    effectiveTui = false;
+  }
+  const runRuntime = effectiveTui ? runTuiRuntime : runCliRuntime;
   await runRuntime(runtime);
 }

@@ -53,20 +53,9 @@ export function App({ runtime, port, onExit }: AppProps) {
   // v0.17：记录输入框 caret 的屏幕位置，传给 useCaretAnchor 修复 IME 崩溃。
   const [caret, setCaret] = useState<{ line: number; col: number; linesCount: number } | null>(null);
 
-  // 启用鼠标追踪（滚轮支持）。
-  // v0.17：macOS Terminal.app 下，1002（按钮事件+拖拽）疑似与 IME 冲突导致闪退，
-  // 只启用 1000（点击）和 1006（SGR 编码），跳过 1002。滚轮在 SGR 下仍可工作。
+  // 启用鼠标追踪（滚轮支持）
   useEffect(() => {
     if (!stdin || !stdin.isTTY) return;
-    const isAppleTerminal =
-      process.platform === "darwin" && process.env.TERM_PROGRAM === "Apple_Terminal";
-    if (isAppleTerminal) {
-      // 1000 = 点击/按钮，1006 = SGR 编码；不启用 1002（按钮+移动）
-      stdin.write("\x1b[?1000h\x1b[?1006h");
-      return () => {
-        stdin.write("\x1b[?1006l\x1b[?1000l");
-      };
-    }
     stdin.write(ENABLE_MOUSE);
     return () => {
       stdin.write(DISABLE_MOUSE);

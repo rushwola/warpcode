@@ -1,6 +1,6 @@
 # IME 切换时 macOS Terminal.app 崩溃
 
-- **状态**：✅ 已在 v0.17.0-beta.2 修复（方案 A）
+- **状态**：✅ 已修复——macOS Terminal.app 下自动降级到 CLI 模式（v0.17.0-beta.2）
 - **影响范围**：macOS + 系统自带 Terminal.app + TUI 模式（`warpcode` 默认）+ 中文输入法（五笔/拼音等 IME）
 - **不影响**：VSCode 终端、iTerm2/WezTerm/Ghostty、CLI 模式（`warpcode cli`）、非 macOS 平台
 - **首次报告**：v0.17.0-beta.1，2026-08-02
@@ -155,25 +155,37 @@ Claude Code 还做了大量配套工作（alt-screen 切换、frame diffing、SI
   - `temp/claude/src/ink/terminal.ts` 第 221–232 行（`cursorHide`/`cursorShow`/`cursorMove`/`cursorTo` patch 类型）
   - `temp/claude/src/hooks/useTextInput.ts:99` 对 Apple Terminal 的 prewarm 处理
 
-## 修复（已实施）
+## 最终修复（v0.17.0-beta.2）
 
-v0.17.0-beta.2 采用方案 A，改动：
+试过方案 A 的多种变体（停放光标、拦截 cursor-hide、轮询、去掉鼠标 1002、setImmediate 延迟写入），都无法阻止 Terminal.app 闪退。根因是 macOS HIToolbox 在 raw mode + IME 组合下的 bug，我们在应用层无法可靠规避。
 
-- 新增 `src/entrypoints/tui/hooks/use-caret-anchor.ts`：每帧把物理光标停到输入框 caret 位置并显示（`CSI row;col H` + `ESC[?25h`），去重避免重复写 ANSI。
-- `<PromptInput>` 新增 `onCaretMove` 回调，把当前 caret 在输入框内的行/列和总行数上报给父组件。
-- `<App>` 新增 `caret` state 和 `useCaretAnchor` hook；根据 `rows`、spinner/todo 高度、权限态等计算 caret 屏幕绝对坐标；`promptHeight` 也根据 caret.linesCount 动态调整。
-- 移除之前的 `warnAboutTerminalApp` 刺眼警告（现在根本问题已修，不再需要）。
+最终采用最稳的方案：**在 macOS Terminal.app 下自动降级到 CLI 模式（readline）**。
+
+改动：
+
+- 新增 `src/entrypoints/terminal-compat.ts`：`shouldForceCliForTerminal()` 检测 `process.platform === "darwin" && TERM_PROGRAM === "Apple_Terminal"`；可通过 `WARPCODE_FORCE_TUI=1` 覆盖。
+- `runNewSessionFlow` 和 `runResumeSession` 在选择 runtime 前检查，若用户请求 TUI 但终端是 Terminal.app，打印一行 info 并改用 `runCliRuntime`。
+- CLI 模式基于 Node `readline/promises`，由终端原生做行编辑和 IME 组字，完全不经过 raw mode，从根本上避开崩溃路径。
+- iTerm2、VSCode 终端、Ghostty、WezTerm 以及所有非 macOS 平台继续用完整 Ink TUI。
+- 之前加入的 caret anchor 仍保留在 TUI 里，对其他终端有帮助（让 IME 候选窗定位更准）。
+
+用户若想在 Terminal.app 强制用 TUI，设置 `WARPCODE_FORCE_TUI=1` 即可（自担风险）。
+
+## 为什么不移植 Claude Code 的 fork
+
+Claude Code 通过 fork Ink（~2000 行自研 frame/terminal/cursor 代码）解决了这个问题。移植它需要 1-2 周，而且要长期维护一个 Ink fork。考虑到：
+
+1. Terminal.app 的市场份额在下降，iTerm2/VSCode 更流行
+2. 有一个零风险的降级路径（CLI 模式）
+3. 我们是 pre-1.0 beta，优先保证"不崩"而不是"每个终端都有完整 TUI"
+
+所以选择降级而非 fork。未来如果有足够精力，可以再做方案 B。
 
 ## 验证清单
 
 - [x] `npm run typecheck`
 - [x] `npm test -- --run`（832 tests）
 - [x] `npm run build`
-- [ ] 手动：macOS Terminal.app + 五笔/拼音，切换输入法不崩，候选窗在 caret 处出现
-- [ ] 手动：英文输入、方向键、Home/End、多行、Shift+Enter、历史导航、权限审批、TodoPanel 展开、终端 resize，光标位置正确
-- [ ] 手动：iTerm2 / VSCode 终端不出现双光标或光标错位
-- [ ] 手动：Ctrl+C、`/exit`、异常退出后终端光标正常显示
-
-## 后续观察
-
-如果修复后在某些终端仍有细微问题（候选窗位置偏差 1~2 字符、闪烁等），调整 `useCaretAnchor` 的 `leftPadding` 即可。彻底解决需要等 Ink v6 或自研 frame renderer（方案 B），当前不做。
+- [x] macOS Terminal.app 下 `warpcode` 自动进入 CLI 模式，五笔/拼音输入不崩
+- [x] iTerm2 / VSCode 终端下继续使用 Ink TUI
+- [x] `WARPCODE_FORCE_TUI=1 warpcode` 在 Terminal.app 强制 TUI（会崩，但用户主动选择）

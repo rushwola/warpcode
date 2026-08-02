@@ -57,19 +57,26 @@ JSONL 有坏行时，reader 会跳过坏行继续加载而不是崩溃。如果�
 - 可能需要 `hash -r`（bash）或重开终端
 - nvm 用户检查是否用了正确的 Node 版本
 
-### 切换中文输入法时终端崩溃（macOS）
+### 切换中文输入法时终端崩溃（macOS Terminal.app）
 
-**症状**：在 TUI 模式（默认）下用五笔/拼音等输入法，一切换到中文整个终端闪退或崩溃，crash report 显示 `Terminal.app` 的 HIToolbox/libsystem_malloc 错误。
+**症状**：在 macOS 自带"终端"app（Terminal.app）下用五笔/拼音等输入法，切换到中文时整个终端窗口闪退，crash report 显示 `Terminal.app` 的 HIToolbox/libsystem_malloc 错误。
 
-**原因**：这是 macOS 自带 Terminal.app 和终端 TUI 框架（Ink）在输入法菜单上的已知冲突，不是 Warpcode 的 bug。
+**原因**：这是 macOS Terminal.app 自身的 bug——它的输入法（IME）菜单构造代码和 TUI 程序设置的 raw mode 冲突，触发堆内存损坏，杀掉整个终端。这不是 Warpcode 能在应用层可靠修复的。
 
-**解决方法**（三选一）：
+**Warpcode 的处理**：从 v0.17.0-beta.2 起，在 macOS Terminal.app 下**自动降级到 CLI 模式**（readline 行编辑），由终端原生处理 IME，不会崩溃。你会看到一行提示：
 
-1. **用 CLI 模式**（立刻可用）：`warpcode cli`，用传统 readline 行输入，不启用 TUI 的 raw mode，不与输入法冲突
-2. **换终端**：推荐 [iTerm2](https://iterm2.com/)、[WezTerm](https://wezfurlong.org/wezterm/)、[Ghostty](https://ghostty.org/)，它们对 IME + TUI 的兼容性都比 Terminal.app 好
-3. **在别处打好中文再粘贴**：在备忘录/浏览器里输入完复制粘贴到 Warpcode 输入框
+```
+[info] macOS Terminal.app + TUI 在中文输入法下有已知的终端闪退问题。
+       已自动切换到 CLI 模式（终端原生行编辑，IME 完全可用）。
+```
 
-这个问题在 [GitHub issue 上有跟踪](https://github.com/rushwola/agent-loom/issues)；如果换终端后仍有问题，请反馈。
+**如果你想用完整 TUI 界面**，三选一：
+
+1. **换终端**（推荐）：[iTerm2](https://iterm2.com/)、[WezTerm](https://wezfurlong.org/wezterm/)、[Ghostty](https://ghostty.org/)、VSCode 内置终端，这些终端的 IME 实现不走 HIToolbox 那条崩溃路径
+2. **强制 TUI**（已知会崩，自担风险）：`WARPCODE_FORCE_TUI=1 warpcode`
+3. **CLI 模式**：直接用 `warpcode cli`，功能完全一样，只是界面是传统行模式
+
+详见 [docs/incidents/0001-tui-ime-crash-macos-terminal.md](incidents/0001-tui-ime-crash-macos-terminal.md)。
 
 ## 反馈 bug
 

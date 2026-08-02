@@ -17,6 +17,7 @@ import { getLastSession } from "../../../session/manager.js";
 import type { SessionMetadata } from "../../../persistence/session-metadata.js";
 import { runTuiRuntime } from "../../tui/index.js";
 import { printWelcomeIfNeeded } from "../welcome.js";
+import { shouldForceCliForTerminal, terminalFallbackMessage } from "../../terminal-compat.js";
 
 /**
  * 交互式询问用户是否继续上次会话。
@@ -55,8 +56,11 @@ async function promptContinueLastSession(
  * 2. 继续 → 走 resume 流程（createRuntime with resumeSessionId）
  * 3. 不继续 → 走新建流程（createRuntime with sessionName）
  *
+ * v0.17：macOS Terminal.app 下 TUI + 中文 IME 会导致终端闪退，自动降级到 CLI。
+ *
  * @param name - 会话名（--name 参数）
  * @param cwd - 工作区根目录（--cwd 参数）
+ * @param tui - 是否优先使用 TUI；在 macOS Terminal.app 下会被强制降级到 CLI
  */
 export async function runNewSessionFlow(
   name: string | undefined,
@@ -64,7 +68,14 @@ export async function runNewSessionFlow(
   tui = false,
 ): Promise<void> {
   const effectiveCwd = cwd ?? process.cwd();
-  const runRuntime = tui ? runTuiRuntime : runCliRuntime;
+
+  let effectiveTui = tui;
+  if (tui && shouldForceCliForTerminal()) {
+    process.stderr.write(terminalFallbackMessage());
+    effectiveTui = false;
+  }
+
+  const runRuntime = effectiveTui ? runTuiRuntime : runCliRuntime;
 
   // 首次运行欢迎（只在这台机器上从未展示过、且本工作区还没有会话时展示一次）。
   // CLI/TUI 共用：欢迎是纯 stdout 文本，在 Ink 接管终端前打印即可。

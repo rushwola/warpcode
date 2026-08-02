@@ -16,42 +16,15 @@ import type {
 } from "../shared/interaction-port.js";
 import { App } from "./app.js";
 
-const HIDE_CURSOR = "\x1b[?25l";
-const SHOW_CURSOR = "\x1b[?25h";
-
 /**
- * v0.17：在 macOS Terminal.app 下拦截 Ink 对光标的隐藏。
+ * macOS Terminal.app 自动降级说明：
  *
- * 问题根因（见 docs/incidents/0001-tui-ime-crash-macos-terminal.md）：
- * Ink v5 在挂载时和每帧渲染时都会写 ESC[?25l 隐藏物理光标。macOS Terminal.app 的 IME
- * （五笔/拼音）在组字过程中依赖物理光标定位候选词窗口；光标被隐藏且持续被隐藏时，
- * HIToolbox 在创建 IME 菜单时触发 heap corruption 崩溃，整个 Terminal.app 闪退。
+ * 在 Terminal.app 下 TUI 模式 + 中文 IME 会导致终端闪退（HIToolbox bug），
+ * 因此在 session/new.ts 和 session/resume.ts 里自动降级到 CLI 模式。
+ * 详见 docs/incidents/0001-tui-ime-crash-macos-terminal.md。
  *
- * 修复：monkey-patch process.stdout.write，在 Terminal.app 下吞掉 HIDE_CURSOR 序列，
- * 让光标始终可见。useCaretAnchor 会把它停到输入框 caret 位置，IME 可以正常工作。
- * 其他终端（iTerm2/VSCode 等）不受影响。
+ * 以下函数保留为空操作，以便未来需要时可以重新启用 TUI 专用的 workaround。
  */
-function patchStdoutForTerminalApp(): () => void {
-  if (process.platform !== "darwin") return () => {};
-  if (process.env.TERM_PROGRAM !== "Apple_Terminal") return () => {};
-  if (!process.stdout.isTTY) return () => {};
-
-  const originalWrite = process.stdout.write.bind(process.stdout);
-  process.stdout.write = ((chunk: unknown, ...rest: unknown[]) => {
-    if (typeof chunk === "string" && chunk.includes(HIDE_CURSOR)) {
-      chunk = chunk.split(HIDE_CURSOR).join("");
-      if (!chunk) return true;
-    }
-    return originalWrite(chunk as string, ...(rest as []));
-  }) as typeof process.stdout.write;
-
-  // 立即显示光标并定位到屏幕底部（兜底）
-  originalWrite(SHOW_CURSOR);
-
-  return () => {
-    process.stdout.write = originalWrite;
-  };
-}
 
 /**
  * TUI 专用的 InteractionPort 实现。
@@ -166,7 +139,6 @@ export class TuiInteractionPort implements InteractionPort {
  * 4. 清理：unmount Ink → close runtime → close port
  */
 export async function runTuiRuntime(runtime: AgentRuntime): Promise<void> {
-  const restoreStdout = patchStdoutForTerminalApp();
   const port = new TuiInteractionPort();
   const adapter = new RuntimeToUiAdapter(runtime, port);
 
@@ -195,7 +167,6 @@ export async function runTuiRuntime(runtime: AgentRuntime): Promise<void> {
     if (unmount) {
       unmount();
     }
-    restoreStdout();
     await port.close();
     await runtime.close();
   }
