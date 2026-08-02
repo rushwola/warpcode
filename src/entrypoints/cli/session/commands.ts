@@ -19,12 +19,22 @@ export const SESSION_COMMAND = {
 export type SessionCommandType = typeof SESSION_COMMAND[keyof typeof SESSION_COMMAND];
 
 /**
+ * 顶层非 session 子命令。v0.17 加入 doctor；未来加 config/tool 等继续扩展。
+ * 这些命令不需要启动 agent runtime，纯输出后退出。
+ */
+export const TOP_LEVEL_COMMAND = {
+  DOCTOR: "doctor",
+} as const;
+
+export type TopLevelCommandType = typeof TOP_LEVEL_COMMAND[keyof typeof TOP_LEVEL_COMMAND];
+
+/**
  * session 子命令的 CLI 用法示例。
  *
  * 统一输出给用户的帮助信息，避免每个地方各写各的。
  */
 export const SESSION_CLI_USAGE = {
-  resume: "loopforge session resume <session-id>",
-  replay: "loopforge session replay <session-id>",
-  list: "loopforge session list",
+  resume: "agentloom session resume <session-id>",
+  replay: "agentloom session replay <session-id>",
+  list: "agentloom session list",
 } as const;

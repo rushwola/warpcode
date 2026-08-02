@@ -12,7 +12,7 @@ describe("BashShellProvider environment allowlist", () => {
       HOME: "/home/user",
       GH_TOKEN: "gho_test_token_123",
       GITHUB_TOKEN: "ghp_github_token_456",
-      LOOPFORGE_API_KEY: "secret-key-should-not-pass",
+      AGENT_LOOM_API_KEY: "secret-key-should-not-pass",
       OTHER_SECRET: "should-not-pass",
     };
 
@@ -24,7 +24,7 @@ describe("BashShellProvider environment allowlist", () => {
     expect(childEnv.GH_TOKEN).toBe("gho_test_token_123");
     expect(childEnv.GITHUB_TOKEN).toBe("ghp_github_token_456");
     // harness 自己的密钥不应透传
-    expect(childEnv.LOOPFORGE_API_KEY).toBeUndefined();
+    expect(childEnv.AGENT_LOOM_API_KEY).toBeUndefined();
     expect(childEnv.OTHER_SECRET).toBeUndefined();
   });
 

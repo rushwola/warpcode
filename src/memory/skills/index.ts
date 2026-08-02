@@ -19,11 +19,11 @@ export type {
 /** 技能正文大小限制和安全名称规则，供加载器与测试复用。 */
 export { MAX_SKILL_BODY_BYTES, SKILL_NAME_PATTERN } from "./types.js";
 
-/** 扫描并解析项目根目录下 `.loopforge/skills/<name>/SKILL.md`。 */
+/** 扫描并解析项目根目录下 `.agentloom/skills/<name>/SKILL.md`。 */
 export { discoverProjectSkills } from "./project/discover.js";
 
 /** Project Skill 发现结果：合法技能定义和不阻塞启动的警告列表。 */
 export type { ProjectSkillDiscoveryResult } from "./project/discover.js";
 
-/** 把 LoopForge 随程序发布的四个内置技能注册到指定注册表。 */
+/** 把 AgentLoom 随程序发布的四个内置技能注册到指定注册表。 */
 export { registerAllBundledSkills } from "./bundled/registry.js";

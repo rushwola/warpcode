@@ -137,7 +137,7 @@ export type AppDependencies = {
   /**
    * v0.12：启动时加载的项目本地经验记忆。
    *
-   * 只加载 `<workspace>/.loopforge/memory/`，会话期间不热重载。
+   * 只加载 `<workspace>/.agentloom/memory/`，会话期间不热重载。
    * null 表示禁用或没有合法记忆文件。
    */
   memory: import("../memory/episodic/types.js").LoadedMemory | null;
@@ -217,7 +217,7 @@ export async function createAppDependencies(
   // 方便在临时目录测试 agent 而不污染真实项目。
   const workspace = createWorkspace(cwd);
 
-  // 权限策略从 workspace 根目录下的 .loopforge/config.json 读取
+  // 权限策略从 workspace 根目录下的 .agentloom/config.json 读取
   // 动态 import 是为了避免循环依赖：permissions 可能依赖其他模块
   const { loadPermissionPolicy } = await import("../permissions/config.js");
   const permissionPolicy = await loadPermissionPolicy(workspace);
@@ -238,7 +238,7 @@ export async function createAppDependencies(
   const ghCaps = await detectGhCli(workspace);
 
   // ─── 第五步：初始化技能注册表 ──────────────────────────────────────
-  // 内置技能始终可用；项目技能只扫描工作区内 `.loopforge/skills/`，同名时覆盖内置。
+  // 内置技能始终可用；项目技能只扫描工作区内 `.agentloom/skills/`，同名时覆盖内置。
   // 项目目录损坏不影响 agent 启动，失败时保留 bundled-only 能力。
   const skillRegistry = new SkillRegistry();
   registerAllBundledSkills(skillRegistry);
@@ -273,7 +273,7 @@ export async function createAppDependencies(
 
   // v0.12 Auto-Memory：只有未禁用时才把 write_memory 暴露给模型。
   // write_memory 是 two-phase 写入工具，权限门会强制用户确认。
-  if (process.env.LOOPFORGE_DISABLE_MEMORY !== "1") {
+  if (process.env.AGENT_LOOM_DISABLE_MEMORY !== "1") {
     tools.register(writeMemoryTool);
   }
 
@@ -289,8 +289,8 @@ export async function createAppDependencies(
 
   // ─── 第六步：Todo 任务状态追踪工具 ──────────────────────────────────
   // v0.9 新增：update_todo 是 harness 内部状态工具（只修改内存），不涉及文件/网络。
-  // 可通过 LOOPFORGE_DISABLE_TODO=1 环境变量禁用。
-  if (process.env.LOOPFORGE_DISABLE_TODO !== "1") {
+  // 可通过 AGENT_LOOM_DISABLE_TODO=1 环境变量禁用。
+  if (process.env.AGENT_LOOM_DISABLE_TODO !== "1") {
     tools.register(updateTodoTool);
   }
 
@@ -302,7 +302,7 @@ export async function createAppDependencies(
   tools.register(createExitPlanModeTool(permissionGate));
 
   // ─── 第七步：网络工具按需注册 ─────────────────────────────────────────
-  // 设计决策：默认不启用网络能力，用户必须显式配置 LOOPFORGE_WEB_SEARCH_PROVIDER。
+  // 设计决策：默认不启用网络能力，用户必须显式配置 AGENT_LOOM_WEB_SEARCH_PROVIDER。
   // 这是安全默认：开箱即用的 Agent 不应该自动联网。
   if (env.webSearch) {
     // SearchProvider 抽象了具体搜索服务（Tavily / SearXNG / ...）
@@ -352,10 +352,10 @@ export async function createAppDependencies(
   }
 
   // ─── 第十步：加载经验记忆 ─────────────────────────────────────────
-  // v0.12：只扫描项目本地 `.loopforge/memory/`，启动时加载一次。
+  // v0.12：只扫描项目本地 `.agentloom/memory/`，启动时加载一次。
   // 加载失败不阻塞 agent 启动，回退到无记忆模式。
   let memory: import("../memory/episodic/types.js").LoadedMemory | null = null;
-  if (process.env.LOOPFORGE_DISABLE_MEMORY !== "1") {
+  if (process.env.AGENT_LOOM_DISABLE_MEMORY !== "1") {
     try {
       const { loadEpisodicMemory } = await import("../memory/episodic/load.js");
       memory = await loadEpisodicMemory(workspace.root);
@@ -368,6 +368,10 @@ export async function createAppDependencies(
   // v0.11/v0.12：所有静态段输入（tools、workspace.root、projectInstructions、memory）
   // 在 bootstrap 阶段已全部就绪，在这里一次性构建，整段会话复用。
   // CLI/agent 层直接消费 staticSystemMessage，不需要自己调 buildStaticSystemPrompt。
+  // shell provider 的 type 注入到 system prompt，让模型知道该用什么路径风格和命令语法。
+  // getShellProvider() 是幂等的（内部缓存），bash 工具后续调用拿到同一个实例。
+  const { getShellProvider } = await import("../shell/shell-provider-factory.js");
+  const shellProvider = getShellProvider();
   const { buildStaticSystemPrompt } = await import("../prompt/system-prompt.js");
   const staticSystemMessage = buildStaticSystemPrompt({
     tools,
@@ -376,6 +380,7 @@ export async function createAppDependencies(
     memory,
     skills: skillRegistry.list(),
     activeSkill: null,
+    shellType: shellProvider.type,
   });
 
   // ─── 第十二步：加载并校验项目 Hook ────────────────────────────────────

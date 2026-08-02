@@ -138,7 +138,7 @@ describe("workspace", () => {
 });
 
 async function createTempDir(): Promise<string> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "loopforge-workspace-"));
+  const dir = await mkdtemp(path.join(os.tmpdir(), "agentloom-workspace-"));
   tempDirs.push(dir);
   return dir;
 }

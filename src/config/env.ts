@@ -1,33 +1,76 @@
-import "dotenv/config";
-
-import { LoopForgeError } from "../utils/errors.js";
+/**
+ * 多级 .env 加载。
+ *
+ * 优先级（从高到低）：
+ *   1. 真实 shell 环境变量（process.env 已有值，永远不被文件覆盖）
+ *   2. <cwd>/.env（项目级配置）
+ *   3. ~/.agentloom/.env（用户全局配置，作为兜底）
+ *
+ * 全局安装（`npm install -g agent-loom`）后用户可能在任何目录敲 `loom`，
+ * 只找 <cwd>/.env 会导致没有项目级 .env 时启动失败。三级查找让用户可以把
+ * API Key 统一放在 ~/.agentloom/.env，同时项目级 .env 仍能覆盖。
+ *
+ * 不用 `import "dotenv/config"` 的原因：它只加载 <cwd>/.env，且不支持多文件合并。
+ * 这里改成 dotenv.parse + 手工合并，明确控制优先级。
+ *
+ * 注意：这段加载逻辑必须放在所有其他 import 之前执行（副作用 import 按源码顺序
+ * 同步执行），确保下游模块在首次读取 process.env 时已经拿到 .env 值。
+ */
+import dotenv from "dotenv";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { AgentLoomError } from "../utils/errors.js";
 import type { LlmProviderId } from "../llm/provider.js";
 import type { SearchProviderId } from "../web/search-provider.js";
+
+function parseEnvFile(path: string): Record<string, string> {
+  if (!existsSync(path)) return {};
+  try {
+    return dotenv.parse(readFileSync(path));
+  } catch {
+    // 读不到 / 解析失败的 .env 不应阻塞启动：当作该文件不存在，
+    // 让后续的必填校验给出清晰的"缺哪个变量"错误，而不是抛 IO 异常。
+    return {};
+  }
+}
+
+const globalEnvFile = parseEnvFile(join(homedir(), ".agentloom", ".env"));
+const projectEnvFile = parseEnvFile(join(process.cwd(), ".env"));
+// 项目级覆盖全局级；两者都不覆盖真实 shell 环境变量。
+for (const [key, value] of Object.entries({ ...globalEnvFile, ...projectEnvFile })) {
+  if (process.env[key] === undefined) {
+    process.env[key] = value;
+  }
+}
 
 /**
  * v0.1 阶段支持的默认 provider。
  *
  * 这里使用 OpenAI-compatible 协议作为默认值，而不是写死某个具体模型服务。
- * 这样 CLI 和 main loop 只理解 LoopForge 的统一配置，不关心底层模型服务是谁。
+ * 这样 CLI 和 main loop 只理解 AgentLoom 的统一配置，不关心底层模型服务是谁。
  */
 const DEFAULT_PROVIDER: LlmProviderId = "openai-compatible";
 
 /**
  * v0.1 不给模型名和 base URL 设具体默认值。
  *
- * 原因是 LoopForge 当前采用 provider-neutral 配置设计：项目不应该在核心配置层
+ * 原因是 AgentLoom 当前采用 provider-neutral 配置设计：项目不应该在核心配置层
  * 假设用户一定使用某个具体服务。用户需要在 `.env` 中显式声明实际模型和地址。
  */
 const REQUIRED_ENV_MESSAGE =
-  "Missing LoopForge LLM configuration. Please set LOOPFORGE_API_KEY, LOOPFORGE_MODEL, and LOOPFORGE_BASE_URL.";
+  "Missing AgentLoom LLM configuration. Please set AGENT_LOOM_API_KEY, AGENT_LOOM_MODEL, and AGENT_LOOM_BASE_URL.";
+
+const SETUP_HINT =
+  "Copy .env.example to .env and fill in AGENT_LOOM_API_KEY, AGENT_LOOM_MODEL, and AGENT_LOOM_BASE_URL. See docs/quickstart.md.";
 
 /**
- * LoopForge v0.1 运行时需要的 LLM 配置。
+ * AgentLoom v0.1 运行时需要的 LLM 配置。
  *
- * 这些字段都使用 `LOOPFORGE_*` 前缀，避免把 harness 的配置接口绑定到具体模型服务。
+ * 这些字段都使用 `AGENT_LOOM_*` 前缀，避免把 harness 的配置接口绑定到具体模型服务。
  * provider adapter 可以在内部把这些值映射到 SDK 需要的参数。
  */
-export type LoopForgeEnv = {
+export type AgentLoomEnv = {
   provider: LlmProviderId;
   apiKey: string;
   model: string;
@@ -37,7 +80,7 @@ export type LoopForgeEnv = {
    * 可选的网络检索配置。
    *
    * v0.6.1 起，web_search / web_fetch 是可选能力：只有配置了 webSearchProvider 才会启用
-   * 这两个工具。三个字段都使用 `LOOPFORGE_WEB_SEARCH_*` 前缀，和模型配置一样保持
+   * 这两个工具。三个字段都使用 `AGENT_LOOM_WEB_SEARCH_*` 前缀，和模型配置一样保持
    * provider-neutral，不让具体搜索服务细节泄漏到 harness 核心。
    */
   webSearch?: WebSearchEnv;
@@ -64,17 +107,17 @@ export type WebSearchEnv = {
 };
 
 /**
- * 从环境变量读取 LoopForge 配置。
+ * 从环境变量读取 AgentLoom 配置。
  *
  * 这里是配置读取的唯一入口。CLI、main loop、session log 等模块不应该直接访问
- * `process.env.LOOPFORGE_API_KEY`，否则会让配置细节泄漏到 harness 核心逻辑中。
+ * `process.env.AGENT_LOOM_API_KEY`，否则会让配置细节泄漏到 harness 核心逻辑中。
  */
-export function loadEnv(): LoopForgeEnv {
+export function loadEnv(): AgentLoomEnv {
   // 核心 LLM 配置：这四项是运行 agent 的最小必需条件
-  const provider = readProvider(process.env.LOOPFORGE_PROVIDER);
-  const apiKey = readRequiredEnv("LOOPFORGE_API_KEY");
-  const model = readRequiredEnv("LOOPFORGE_MODEL");
-  const baseUrl = readRequiredEnv("LOOPFORGE_BASE_URL");
+  const provider = readProvider(process.env.AGENT_LOOM_PROVIDER);
+  const apiKey = readRequiredEnv("AGENT_LOOM_API_KEY");
+  const model = readRequiredEnv("AGENT_LOOM_MODEL");
+  const baseUrl = readRequiredEnv("AGENT_LOOM_BASE_URL");
 
   // 可选：强制覆盖模型的 context window 大小（v0.8 Context Manager 使用）
   //
@@ -86,7 +129,7 @@ export function loadEnv(): LoopForgeEnv {
   //
   // 环境变量是字符串，需要用 parseInt 转成数字；空值 / 非数字统一转成 undefined，
   // 由下游 getContextWindowSize 走"根据模型名匹配"的默认路径。
-  const contextWindowStr = readOptionalEnv("LOOPFORGE_CONTEXT_WINDOW");
+  const contextWindowStr = readOptionalEnv("AGENT_LOOM_CONTEXT_WINDOW");
   const contextWindow = contextWindowStr
     ? parseInt(contextWindowStr, 10)
     : undefined;
@@ -114,8 +157,9 @@ function readProvider(value: string | undefined): LlmProviderId {
     return provider;
   }
 
-  throw new LoopForgeError(
-    `Unsupported LOOPFORGE_PROVIDER: ${provider}. Supported values: openai-compatible, custom.`,
+  throw new AgentLoomError(
+    `Unsupported AGENT_LOOM_PROVIDER: ${provider}. Supported values: openai-compatible, custom.`,
+    { hint: "Edit AGENT_LOOM_PROVIDER in your .env file (or remove it to use the default)." },
   );
 }
 
@@ -128,7 +172,9 @@ function readRequiredEnv(name: string): string {
   const value = process.env[name]?.trim();
 
   if (!value) {
-    throw new LoopForgeError(`${REQUIRED_ENV_MESSAGE} Missing: ${name}.`);
+    throw new AgentLoomError(`${REQUIRED_ENV_MESSAGE} Missing: ${name}.`, {
+      hint: SETUP_HINT,
+    });
   }
 
   return value;
@@ -146,36 +192,38 @@ function readOptionalEnv(name: string): string | undefined {
 /**
  * 读取可选的网络检索配置。
  *
- * 网络检索整体可选：未配置 LOOPFORGE_WEB_SEARCH_PROVIDER 时返回 undefined，CLI 据此
+ * 网络检索整体可选：未配置 AGENT_LOOM_WEB_SEARCH_PROVIDER 时返回 undefined，CLI 据此
  * 不注册 web_search / web_fetch 工具，保持开箱即用、零网络依赖。
  *
  * 一旦配置了 provider，就必须同时提供 API key——否则属于“配了一半”的错误配置，
  * 应尽早报明确错误，而不是等到真正调用搜索时才失败。
  */
 function readWebSearchEnv(): WebSearchEnv | undefined {
-  const provider = readOptionalEnv("LOOPFORGE_WEB_SEARCH_PROVIDER");
+  const provider = readOptionalEnv("AGENT_LOOM_WEB_SEARCH_PROVIDER");
 
   if (!provider) {
     return undefined;
   }
 
   if (provider !== "tavily" && provider !== "custom") {
-    throw new LoopForgeError(
-      `Unsupported LOOPFORGE_WEB_SEARCH_PROVIDER: ${provider}. Supported values: tavily, custom.`,
+    throw new AgentLoomError(
+      `Unsupported AGENT_LOOM_WEB_SEARCH_PROVIDER: ${provider}. Supported values: tavily, custom.`,
+      { hint: "Web search is optional — remove AGENT_LOOM_WEB_SEARCH_PROVIDER to disable it." },
     );
   }
 
-  const apiKey = readOptionalEnv("LOOPFORGE_WEB_SEARCH_API_KEY");
+  const apiKey = readOptionalEnv("AGENT_LOOM_WEB_SEARCH_API_KEY");
 
   if (!apiKey) {
-    throw new LoopForgeError(
-      "LOOPFORGE_WEB_SEARCH_PROVIDER is set but LOOPFORGE_WEB_SEARCH_API_KEY is missing.",
+    throw new AgentLoomError(
+      "AGENT_LOOM_WEB_SEARCH_PROVIDER is set but AGENT_LOOM_WEB_SEARCH_API_KEY is missing.",
+      { hint: "Set AGENT_LOOM_WEB_SEARCH_API_KEY, or remove AGENT_LOOM_WEB_SEARCH_PROVIDER to disable web search." },
     );
   }
 
   return {
     provider,
     apiKey,
-    baseUrl: readOptionalEnv("LOOPFORGE_WEB_SEARCH_BASE_URL"),
+    baseUrl: readOptionalEnv("AGENT_LOOM_WEB_SEARCH_BASE_URL"),
   };
 }

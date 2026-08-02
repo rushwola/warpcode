@@ -1,4 +1,4 @@
-import { LoopForgeError } from "../utils/errors.js";
+import { AgentLoomError } from "../utils/errors.js";
 import { DEFAULT_WEB_TIMEOUT_MS, MAX_WEB_SEARCH_RESULTS } from "../tools/limits.js";
 import type { SearchOptions, SearchProvider, SearchResult } from "./search-provider.js";
 
@@ -14,7 +14,7 @@ export type TavilySearchProviderOptions = {
 /**
  * Tavily 搜索 provider 适配器。
  *
- * 它把 Tavily 的专属请求 / 响应格式翻译成 LoopForge 统一的 SearchResult，
+ * 它把 Tavily 的专属请求 / 响应格式翻译成 AgentLoom 统一的 SearchResult，
  * 让上层工具完全不感知 Tavily 的字段约定。使用 Node 22 内置 fetch，不引入 HTTP 库。
  */
 export class TavilySearchProvider implements SearchProvider {
@@ -29,7 +29,7 @@ export class TavilySearchProvider implements SearchProvider {
   }
 
   async search(query: string, options?: SearchOptions): Promise<SearchResult[]> {
-    /** Tavily 的结果数量上限，受 LoopForge 统一上限约束。 */
+    /** Tavily 的结果数量上限，受 AgentLoom 统一上限约束。 */
     const maxResults = Math.min(options?.maxResults ?? MAX_WEB_SEARCH_RESULTS, MAX_WEB_SEARCH_RESULTS);
 
     /**
@@ -57,7 +57,7 @@ export class TavilySearchProvider implements SearchProvider {
       }
     }
 
-    throw new LoopForgeError(`Tavily search request failed: ${normalizeError(lastError)}`);
+    throw new AgentLoomError(`Tavily search request failed: ${normalizeError(lastError)}`);
   }
 
   /** 单次搜索请求；网络层失败抛 TavilyNetworkError，供上层决定是否重试。 */
@@ -93,7 +93,7 @@ export class TavilySearchProvider implements SearchProvider {
     } catch (error) {
       /** 超时单独报错，不重试（已经等满 timeout，再等一次意义不大）。 */
       if (error instanceof Error && error.name === "AbortError") {
-        throw new LoopForgeError(`Tavily search timed out after ${DEFAULT_WEB_TIMEOUT_MS}ms.`);
+        throw new AgentLoomError(`Tavily search timed out after ${DEFAULT_WEB_TIMEOUT_MS}ms.`);
       }
       /** 其余网络错误标记为可重试。 */
       throw new TavilyNetworkError(normalizeError(error));
@@ -102,7 +102,7 @@ export class TavilySearchProvider implements SearchProvider {
     }
 
     if (!response.ok) {
-      throw new LoopForgeError(`Tavily search failed with HTTP ${response.status}.`);
+      throw new AgentLoomError(`Tavily search failed with HTTP ${response.status}.`);
     }
 
     const data = (await response.json()) as TavilyResponse;

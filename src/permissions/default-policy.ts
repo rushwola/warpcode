@@ -3,7 +3,7 @@ import type { PermissionPolicy, ResolvedPermissionRule } from "./types.js";
 /**
  * v0.5 的内置默认权限策略。
  *
- * 没有 `.loopforge/config.json` 时使用这份策略，保证 LoopForge 开箱即用且默认安全。
+ * 没有 `.agentloom/config.json` 时使用这份策略，保证 AgentLoom 开箱即用且默认安全。
  */
 const DEFAULT_RULES: ResolvedPermissionRule[] = [
   { tool: "read_file", behavior: "allow", source: "default" },

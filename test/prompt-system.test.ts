@@ -17,12 +17,12 @@ describe("buildStaticSystemPrompt", () => {
     expect(msg.content[0].type).toBe("text");
   });
 
-  it("contains LoopForge identity text", () => {
+  it("contains AgentLoom identity text", () => {
     const tools = new ToolRegistry();
     const msg = buildStaticSystemPrompt({ tools, workspaceRoot: TEST_WORKSPACE, projectInstructions: null, memory: null });
     const text = msg.content[0].type === "text" ? msg.content[0].text : "";
 
-    expect(text).toContain("You are LoopForge");
+    expect(text).toContain("You are AgentLoom");
   });
 
   it("contains workspace root path", () => {
@@ -107,7 +107,7 @@ describe("buildStaticSystemPrompt", () => {
     const memory: LoadedMemory = {
       entries: [
         {
-          path: "/test/.loopforge/memory/feedback/testing.md",
+          path: "/test/.agentloom/memory/feedback/testing.md",
           type: "feedback",
           slug: "testing",
           createdAt: "2026-07-01T00:00:00Z",

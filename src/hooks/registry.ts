@@ -18,8 +18,8 @@ import type {
  *
  * 两类来源分开存储：
  *
- * - project：来自 `.loopforge/hooks.json`，可能执行仓库提供的命令，需要信任门；
- * - runtime：由 LoopForge 代码注册的 callback，不属于项目命令配置。
+ * - project：来自 `.agentloom/hooks.json`，可能执行仓库提供的命令，需要信任门；
+ * - runtime：由 AgentLoom 代码注册的 callback，不属于项目命令配置。
  */
 export class HookRegistry {
   /** 项目配置中的 Hook，执行顺序与 hooks.json 中的声明顺序一致。 */

@@ -8,7 +8,7 @@
 export const DEFAULT_IGNORED_DIRECTORY_NAMES = new Set([
   ".git",
   "node_modules",
-  ".loopforge",
+  ".agentloom",
   "dist",
   "coverage",
 ]);

@@ -72,9 +72,9 @@ export type SessionLog = {
 /**
  * 默认 session 日志目录。
  *
- * 放在项目工作区的 `.loopforge/sessions/` 下，便于后续做项目级 session 管理。
+ * 放在项目工作区的 `.agentloom/sessions/` 下，便于后续做项目级 session 管理。
  */
-const DEFAULT_SESSION_DIR = path.join(".loopforge", "sessions");
+const DEFAULT_SESSION_DIR = path.join(".agentloom", "sessions");
 
 /**
  * 创建一个新的 JSONL session log。

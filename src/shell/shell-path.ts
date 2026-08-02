@@ -1,7 +1,7 @@
 import { accessSync, constants as fsConstants } from "node:fs";
 import path from "node:path";
 
-import { LoopForgeError } from "../utils/errors.js";
+import { AgentLoomError } from "../utils/errors.js";
 
 /**
  * 探测可用的 shell 可执行文件路径。
@@ -65,8 +65,14 @@ export function detectShellPath(): string {
     return "/bin/sh";
   }
 
-  throw new LoopForgeError(
+  throw new AgentLoomError(
     "No supported shell (bash/zsh) found. The bash tool needs a POSIX shell; on Windows install Git Bash or WSL.",
+    {
+      hint:
+        process.platform === "win32"
+          ? "Install Git for Windows (https://git-scm.com) or WSL2 (wsl --install), then restart your terminal."
+          : "Install bash or zsh using your system package manager (apt install bash, brew install bash, etc.).",
+    },
   );
 }
 

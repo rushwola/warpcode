@@ -1,4 +1,5 @@
-import { LoopForgeError } from "../utils/errors.js";
+import { AgentLoomError } from "../utils/errors.js";
+import { userAgent } from "../utils/product.js";
 import { DEFAULT_WEB_TIMEOUT_MS, MAX_WEB_FETCH_BYTES } from "./limits.js";
 import type { ApprovalStatus, JsonSchema, PreparedToolAction, ToolDefinition, ToolResult } from "./types.js";
 
@@ -67,22 +68,22 @@ export const webFetchTool: ToolDefinition<WebFetchInput> = {
  */
 function parseWebFetchInput(input: WebFetchInput): string {
   if (typeof input.url !== "string" || input.url.trim() === "") {
-    throw new LoopForgeError("web_fetch requires a non-empty string url.");
+    throw new AgentLoomError("web_fetch requires a non-empty string url.");
   }
 
   let parsed: URL;
   try {
     parsed = new URL(input.url.trim());
   } catch {
-    throw new LoopForgeError(`web_fetch received an invalid URL: ${input.url}`);
+    throw new AgentLoomError(`web_fetch received an invalid URL: ${input.url}`);
   }
 
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new LoopForgeError("web_fetch only supports http(s) URLs.");
+    throw new AgentLoomError("web_fetch only supports http(s) URLs.");
   }
 
   if (parsed.username || parsed.password) {
-    throw new LoopForgeError("web_fetch does not allow URLs with embedded credentials.");
+    throw new AgentLoomError("web_fetch does not allow URLs with embedded credentials.");
   }
 
   /** 统一升级到 https，降低明文传输风险。 */
@@ -109,7 +110,7 @@ async function runWebFetch(url: string): Promise<ToolResult> {
        */
       redirect: "manual",
       signal: controller.signal,
-      headers: { "user-agent": "LoopForge/0.6.1 (+https://github.com/loopforge)" },
+      headers: { "user-agent": userAgent() },
     });
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {

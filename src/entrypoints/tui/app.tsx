@@ -35,6 +35,8 @@ import { PromptInput } from "./components/prompt-input.js";
 import { TodoPanel } from "./components/todo-panel.js";
 import { parseMouseEvents, containsMouseEvents, ENABLE_MOUSE, DISABLE_MOUSE } from "../shared/mouse-events.js";
 import { useStdin } from "ink";
+import { HELP_TEXT } from "../shared/help-text.js";
+import type { PermissionMode } from "../../permissions/types.js";
 
 type AppProps = {
   readonly runtime: AgentRuntime;
@@ -58,11 +60,29 @@ export function App({ runtime, port, onExit }: AppProps) {
   const [state, dispatch] = React.useReducer(
     (
       prev: ReturnType<typeof createInitialState>,
-      event: UiEvent | { type: "__clear" } | { type: "__scroll"; delta: number } | { type: "__scroll_bottom" },
+      event:
+        | UiEvent
+        | { type: "__clear" }
+        | { type: "__scroll"; delta: number }
+        | { type: "__scroll_bottom" }
+        | { type: "__notice"; content: string },
     ) => {
       if (event.type === "__clear") return clearMessages(prev);
       if (event.type === "__scroll") return scrollChat(prev, event.delta);
       if (event.type === "__scroll_bottom") return scrollToBottom(prev);
+      if (event.type === "__notice") {
+        // 本地 notice 消息：/help 等命令输出直接追加到消息流，不经过 runtime。
+        // id 用时间戳+随机后缀，避免和 server 侧 id 冲突。
+        const id = `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        return {
+          ...prev,
+          seq: prev.seq + 1,
+          messages: [
+            ...prev.messages,
+            { id, kind: "notice" as const, content: event.content },
+          ],
+        };
+      }
       return applyEvent(prev, event);
     },
     undefined,
@@ -172,6 +192,30 @@ export function App({ runtime, port, onExit }: AppProps) {
       if (text.startsWith("/")) {
         if (text === "/exit") {
           onExit();
+          return;
+        }
+        if (text === "/help") {
+          dispatch({ type: "__notice", content: HELP_TEXT });
+          return;
+        }
+        // 通用 /mode <name>：和 /plan、/normal 同一层，允许切到所有权限模式。
+        if (text === "/mode" || text.startsWith("/mode ")) {
+          const target = text.slice("/mode".length).trim();
+          const valid: PermissionMode[] = [
+            "default",
+            "acceptEdits",
+            "plan",
+            "bypassPermissions",
+            "dontAsk",
+          ];
+          if (!target || !(valid as string[]).includes(target)) {
+            dispatch({
+              type: "__notice",
+              content: `Usage: /mode <${valid.join("|")}>`,
+            });
+          } else {
+            port.sendInput({ type: "set_mode", mode: target as PermissionMode });
+          }
           return;
         }
         if (text === "/clear") {

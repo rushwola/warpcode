@@ -53,7 +53,7 @@ export type HookEvent = (typeof HOOK_EVENTS)[number];
 export type HookExecutionMode = "rejecting" | "observing";
 
 /**
- * 用户可在 `.loopforge/hooks.json` 中声明的命令 Hook。
+ * 用户可在 `.agentloom/hooks.json` 中声明的命令 Hook。
  *
  * 这里只保存要运行的固定命令和超时时间。生命周期上下文不会插值进 `command`，
  * 而是以 JSON 写入子进程 stdin，避免路径、bash 命令或模型输入形成二次 shell injection。
@@ -68,9 +68,9 @@ export type CommandHookConfig = {
 };
 
 /**
- * 由 LoopForge 代码在运行时注册的进程内 callback Hook。
+ * 由 AgentLoom 代码在运行时注册的进程内 callback Hook。
  *
- * callback 不允许写进 `.loopforge/hooks.json`：JSON 不能携带函数，实现也不能从项目目录
+ * callback 不允许写进 `.agentloom/hooks.json`：JSON 不能携带函数，实现也不能从项目目录
  * 动态加载任意 JavaScript。它主要为未来的内置校验或测试提供和 command Hook 相同的
  * 生命周期接口。
  */
@@ -114,7 +114,7 @@ export type HookMatcher = {
   hooks: CommandHookConfig[];
 };
 
-/** `.loopforge/hooks.json` 经过严格校验后的内存结构。 */
+/** `.agentloom/hooks.json` 经过严格校验后的内存结构。 */
 export type HooksConfig = {
   /** 每种事件都可省略；省略表示该生命周期边界没有项目 Hook。 */
   hooks?: Partial<Record<HookEvent, HookMatcher[]>>;

@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
-import { LoopForgeError } from "../utils/errors.js";
+import { AgentLoomError } from "../utils/errors.js";
 import type { Workspace } from "../workspace/types.js";
 import { DEFAULT_PERMISSION_POLICY } from "./default-policy.js";
 import type {
@@ -14,7 +14,7 @@ import type {
   ResolvedPermissionRule,
 } from "./types.js";
 
-const CONFIG_PATH = ".loopforge/config.json";
+const CONFIG_PATH = ".agentloom/config.json";
 
 /**
  * 读取项目级权限配置，并生成当前运行时实际使用的 PermissionPolicy。
@@ -33,9 +33,9 @@ export async function loadPermissionPolicy(workspace: Workspace): Promise<Permis
   const configPath = path.join(workspace.root, CONFIG_PATH);
 
   /**
-   * 尝试读取 .loopforge/config.json。
+   * 尝试读取 .agentloom/config.json。
    *
-   * 配置文件不存在是正常情况：LoopForge 应该使用安全默认策略并保持开箱即用。其他读取错误
+   * 配置文件不存在是正常情况：AgentLoom 应该使用安全默认策略并保持开箱即用。其他读取错误
    * 例如权限不足、路径异常等不能吞掉，否则用户会误以为配置正常加载。
    */
   const rawConfig = await readFile(configPath, "utf8").catch((error: unknown) => {
@@ -108,7 +108,7 @@ function parseConfigJson(rawConfig: string): unknown {
     return JSON.parse(rawConfig) as unknown;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    throw new LoopForgeError(`Invalid .loopforge/config.json: ${message}`);
+    throw new AgentLoomError(`Invalid .agentloom/config.json: ${message}`);
   }
 }
 
@@ -119,13 +119,13 @@ function readPermissionConfig(config: unknown): PermissionConfig | undefined {
    * 例如 `{ "permissions": { ... } }`。如果顶层是数组、字符串或 null，说明配置文件形态错误。
    */
   if (!isRecord(config)) {
-    throw new LoopForgeError("Invalid .loopforge/config.json: expected a JSON object.");
+    throw new AgentLoomError("Invalid .agentloom/config.json: expected a JSON object.");
   }
 
   /**
    * permissions 字段是可选的。
    *
-   * 这样 `.loopforge/config.json` 后续可以同时承载其他配置；如果没有 permissions，就表示权限
+   * 这样 `.agentloom/config.json` 后续可以同时承载其他配置；如果没有 permissions，就表示权限
    * 系统未配置，调用方会回退到默认权限策略。
    */
   const permissions = config.permissions;
@@ -136,7 +136,7 @@ function readPermissionConfig(config: unknown): PermissionConfig | undefined {
 
   /** permissions 一旦出现，就必须是 object，避免用户写了配置但结构不生效。 */
   if (!isRecord(permissions)) {
-    throw new LoopForgeError("Invalid permissions config: expected permissions to be an object.");
+    throw new AgentLoomError("Invalid permissions config: expected permissions to be an object.");
   }
 
   return {
@@ -153,7 +153,7 @@ function readModes(value: unknown): PermissionConfig["modes"] {
   }
 
   if (!isRecord(value)) {
-    throw new LoopForgeError("Invalid permissions.modes: expected an object.");
+    throw new AgentLoomError("Invalid permissions.modes: expected an object.");
   }
 
   const modes: PermissionConfig["modes"] = {};
@@ -173,7 +173,7 @@ function readModes(value: unknown): PermissionConfig["modes"] {
 
 function readModeConfig(value: unknown, mode: PermissionMode): PermissionModeConfig {
   if (!isRecord(value)) {
-    throw new LoopForgeError(`Invalid permissions.modes.${mode}: expected an object.`);
+    throw new AgentLoomError(`Invalid permissions.modes.${mode}: expected an object.`);
   }
 
   return {
@@ -190,7 +190,7 @@ function readMode(value: unknown, fieldName: string): PermissionMode | undefined
     return value;
   }
 
-  throw new LoopForgeError(`Invalid ${fieldName}: ${String(value)}.`);
+  throw new AgentLoomError(`Invalid ${fieldName}: ${String(value)}.`);
 }
 
 function readRules(value: unknown, fieldName: string): PermissionRule[] | undefined {
@@ -199,7 +199,7 @@ function readRules(value: unknown, fieldName: string): PermissionRule[] | undefi
   }
 
   if (!Array.isArray(value)) {
-    throw new LoopForgeError(`Invalid ${fieldName}: expected an array.`);
+    throw new AgentLoomError(`Invalid ${fieldName}: expected an array.`);
   }
 
   return value.map((rule, index) => readRule(rule, `${fieldName}[${index}]`));
@@ -207,18 +207,18 @@ function readRules(value: unknown, fieldName: string): PermissionRule[] | undefi
 
 function readRule(value: unknown, fieldName: string): PermissionRule {
   if (!isRecord(value)) {
-    throw new LoopForgeError(`Invalid ${fieldName}: expected an object.`);
+    throw new AgentLoomError(`Invalid ${fieldName}: expected an object.`);
   }
 
   if (typeof value.tool !== "string" || value.tool.trim() === "") {
-    throw new LoopForgeError(`Invalid ${fieldName}.tool: expected a non-empty string.`);
+    throw new AgentLoomError(`Invalid ${fieldName}.tool: expected a non-empty string.`);
   }
 
   const behavior = readBehavior(value.behavior, fieldName);
   const pattern = value.pattern;
 
   if (pattern !== undefined && typeof pattern !== "string") {
-    throw new LoopForgeError(`Invalid ${fieldName}.pattern: expected a string.`);
+    throw new AgentLoomError(`Invalid ${fieldName}.pattern: expected a string.`);
   }
 
   return {
@@ -233,7 +233,7 @@ function readBehavior(value: unknown, fieldName: string): PermissionBehavior {
     return value;
   }
 
-  throw new LoopForgeError(`Invalid ${fieldName}.behavior: ${String(value)}.`);
+  throw new AgentLoomError(`Invalid ${fieldName}.behavior: ${String(value)}.`);
 }
 
 function cloneDefaultPolicy(): PermissionPolicy {

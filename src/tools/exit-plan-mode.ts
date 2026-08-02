@@ -19,7 +19,7 @@
  * - 与 enter_plan_mode 一样通过工厂闭包捕获 PermissionGate。
  */
 
-import { LoopForgeError } from "../utils/errors.js";
+import { AgentLoomError } from "../utils/errors.js";
 import type { PermissionGate } from "../permissions/gate.js";
 import type { SessionTodoItem } from "../session/state-types.js";
 import type {
@@ -72,12 +72,12 @@ export function createExitPlanModeTool(gate: PermissionGate): ToolDefinition<Exi
       // 模型参数来自工具调用，属于不可信输入：运行时校验非空字符串。
       const plan = typeof input.plan === "string" ? input.plan.trim() : "";
       if (plan.length === 0) {
-        throw new LoopForgeError("exit_plan_mode requires a non-empty `plan` string.");
+        throw new AgentLoomError("exit_plan_mode requires a non-empty `plan` string.");
       }
 
       // 不在 plan 模式时调用是逻辑错误：直接抛错，ToolExecutor 会转成错误 tool_result 回灌。
       if (gate.getMode() !== "plan") {
-        throw new LoopForgeError(
+        throw new AgentLoomError(
           "exit_plan_mode can only be called while in Plan Mode. Call enter_plan_mode first.",
         );
       }

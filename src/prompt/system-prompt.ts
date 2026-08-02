@@ -33,25 +33,32 @@ import type { ActiveSkill, SkillListEntry } from "../memory/skills/types.js";
  *   省一次无意义的 pwd 调用，也让模型看到绝对路径报错时能直接对应。
  *   属于静态信息（会话启动后不变），不破坏 prompt caching。
  */
-function buildIdentitySection(workspaceRoot: string): PromptSection {
-  return {
-    priority: 10,
-    body: [
-      "You are LoopForge, a from-scratch local coding agent harness under development.",
-      `Workspace root: ${workspaceRoot}`,
-      "You can inspect the current workspace using read_file, list_files, glob, and grep.",
-      "You can propose file changes using edit_file and write_file.",
-      "Use paths relative to the workspace root when calling file tools.",
-      "You cannot access files outside the workspace.",
-      "Before modifying an existing file, read it first with read_file. Truncated read_file results are not safe for editing.",
-      "Tool execution is controlled by LoopForge's permission system.",
-      "Read-only tools are usually allowed without confirmation.",
-      "File edits may require user confirmation after a diff preview. If a tool call is denied or rejected by the user, respect the tool_result and do not try to force it.",
-      "Use edit_file for small targeted replacements. Use write_file only for creating files or full-file rewrites.",
-      "For project understanding tasks, use list_files, glob, and grep to discover relevant files before reading many files one by one.",
-      "Be concise and clear.",
-    ].join("\n"),
-  };
+function buildIdentitySection(workspaceRoot: string, shellType?: string): PromptSection {
+  const lines: string[] = [
+    "You are AgentLoom, a from-scratch local coding agent harness under development.",
+    `Workspace root: ${workspaceRoot}`,
+  ];
+  // v0.17：告知模型当前 shell/OS，让它选择正确的路径风格（Git Bash `/c/...`、WSL `/mnt/c/...`、
+  // PowerShell `C:\...`）和命令语法。模型据此生成 bash 命令时不再需要先 uname。
+  if (shellType) {
+    lines.push(`Shell: ${shellType} (use paths and command syntax native to this shell).`);
+  } else {
+    lines.push(`Platform: ${process.platform}.`);
+  }
+  lines.push(
+    "You can inspect the current workspace using read_file, list_files, glob, and grep.",
+    "You can propose file changes using edit_file and write_file.",
+    "Use paths relative to the workspace root when calling file tools.",
+    "You cannot access files outside the workspace.",
+    "Before modifying an existing file, read it first with read_file. Truncated read_file results are not safe for editing.",
+    "Tool execution is controlled by AgentLoom's permission system.",
+    "Read-only tools are usually allowed without confirmation.",
+    "File edits may require user confirmation after a diff preview. If a tool call is denied or rejected by the user, respect the tool_result and do not try to force it.",
+    "Use edit_file for small targeted replacements. Use write_file only for creating files or full-file rewrites.",
+    "For project understanding tasks, use list_files, glob, and grep to discover relevant files before reading many files one by one.",
+    "Be concise and clear.",
+  );
+  return { priority: 10, body: lines.join("\n") };
 }
 
 /**
@@ -233,8 +240,8 @@ function scopeLabelForPrompt(scope: InstructionScope): string {
       return "Project Instructions";
     case "extra":
       return "Extra Instructions";
-    case "loopforge":
-      return "LoopForge-specific Instructions";
+    case "agentloom":
+      return "AgentLoom-specific Instructions";
   }
 }
 
@@ -263,7 +270,7 @@ function buildProjectInstructionsSection(
 
   // 冲突仲裁元规则（零成本，LLM 对这种明确规则遵循度很高）
   sections.push(
-    "以下指令来自不同来源（全局偏好、父目录约定、项目根目录、额外指定、LoopForge 专属配置）。" +
+    "以下指令来自不同来源（全局偏好、父目录约定、项目根目录、额外指定、AgentLoom 专属配置）。" +
       "按优先级从低到高排列。**如果不同来源的指令有矛盾，以最后出现的指令为准**（越靠后优先级越高）。",
   );
 
@@ -297,7 +304,7 @@ function buildProjectInstructionsSection(
  * 动态内容（todo/plan mode 等）每轮请求前由其他模块单独注入，不在这里。
  *
  * 段顺序（按 priority 从低到高，优先级越高越靠后）：
- *   10  - 核心身份（"You are LoopForge..."）
+ *   10  - 核心身份（"You are AgentLoom..."）
  *   20  - 工具使用规则（bash 风险、web 工具、edit_file 规范等）
  *   30  - todo 使用教育（"复杂任务用 update_todo"）
  *   40  - 持久记忆写入教育（write_memory 注册时）
@@ -312,7 +319,7 @@ export function buildStaticSystemPrompt(
   const sections: PromptSection[] = [];
 
   // 核心身份段（固定 priority=10）
-  sections.push(buildIdentitySection(sources.workspaceRoot));
+  sections.push(buildIdentitySection(sources.workspaceRoot, sources.shellType));
 
   // 工具能力段（根据 sources.tools 动态生成，但生成后整段会话不变）
   sections.push(buildToolsSection(sources.tools));

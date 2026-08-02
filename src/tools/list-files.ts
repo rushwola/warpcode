@@ -1,4 +1,4 @@
-import { LoopForgeError } from "../utils/errors.js";
+import { AgentLoomError } from "../utils/errors.js";
 import { MAX_LIST_ENTRIES } from "./limits.js";
 import type { JsonSchema, ToolDefinition, ToolResult } from "./types.js";
 
@@ -93,7 +93,7 @@ export const listFilesTool: ToolDefinition<ListFilesInput> = {
 
 function parseListFilesInput(input: ListFilesInput): Required<ListFilesInput> {
   if (input.path !== undefined && (typeof input.path !== "string" || input.path.trim() === "")) {
-    throw new LoopForgeError("list_files path must be a non-empty string when provided.");
+    throw new AgentLoomError("list_files path must be a non-empty string when provided.");
   }
 
   return {

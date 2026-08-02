@@ -49,7 +49,7 @@ function isUpdateTodoCall(
  * 主动退出），内存清空，下次 session resume 时怎么知道上次任务做到哪了？
  *
  * v0.9 的持久化方案是"不单独写 todo 文件"——因为 agent 工作期间每次调用 update_todo，
- * tool_call 都被自动写进了 session log（.loopforge/sessions/*.jsonl）。resume 时
+ * tool_call 都被自动写进了 session log（.agentloom/sessions/*.jsonl）。resume 时
  * rebuildMessages() 已经把 session log 里的 message 事件重建成 LlmMessage[] 了，
  * 所以只要反向扫描这个数组，找到模型"最后一次"调用 update_todo 传了什么 items，
  * 就能把 todo state 完整恢复出来。

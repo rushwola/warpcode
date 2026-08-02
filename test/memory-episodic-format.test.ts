@@ -5,7 +5,7 @@ import type { LoadedMemory, MemoryEntry } from "../src/memory/episodic/types.js"
 
 function entry(overrides: Partial<MemoryEntry> = {}): MemoryEntry {
   return {
-    path: "/project/.loopforge/memory/feedback/testing.md",
+    path: "/project/.agentloom/memory/feedback/testing.md",
     type: "feedback",
     slug: "testing",
     createdAt: "2026-07-01T00:00:00.000Z",

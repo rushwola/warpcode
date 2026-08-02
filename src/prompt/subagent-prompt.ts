@@ -14,7 +14,7 @@ export function buildSubagentSystemPrompt(
 ): LlmMessage {
   const toolNames = tools.list().map((tool) => tool.name).join(", ");
   const body = [
-    "You are a read-only code exploration sub-agent inside LoopForge.",
+    "You are a read-only code exploration sub-agent inside AgentLoom.",
     `Workspace root: ${workspaceRoot}`,
     `Available tools: ${toolNames}`,
     "Use paths relative to the workspace root.",

@@ -25,6 +25,9 @@ import type {
   LoadedMemory,
 } from "../../runtime/types.js";
 import type { AgentRuntime } from "../../runtime/index.js";
+import { AgentLoomError } from "../../utils/errors.js";
+import { HELP_TEXT } from "../shared/help-text.js";
+import type { PermissionMode } from "../../permissions/types.js";
 
 // ─── 纯展示辅助函数 ──────────────────────────────────────────────
 
@@ -72,7 +75,7 @@ function renderTodoUpdate(todos: TodoItem[]): void {
 function renderInstructionsBanner(
   instructions: LoadedProjectInstructions | null,
 ): void {
-  if (process.env.LOOPFORGE_DISABLE_PROJECT_INSTRUCTIONS === "1") return;
+  if (process.env.AGENT_LOOM_DISABLE_PROJECT_INSTRUCTIONS === "1") return;
 
   if (instructions && instructions.instructions.length > 0) {
     console.log("\n📋 Loaded project instructions:");
@@ -100,7 +103,7 @@ function renderInstructionsBanner(
       "\n📋 No project instructions found (AGENTS.md / CLAUDE.md / .cursorrules).",
     );
     console.log(
-      "   Tip: create AGENTS.md in your project root to tell LoopForge about project conventions.",
+      "   Tip: create AGENTS.md in your project root to tell AgentLoom about project conventions.",
     );
     console.log("");
   }
@@ -108,11 +111,11 @@ function renderInstructionsBanner(
 
 /** v0.12：展示启动时加载的项目本地经验记忆。 */
 function renderMemoryBanner(memory: LoadedMemory | null): void {
-  if (process.env.LOOPFORGE_DISABLE_MEMORY === "1" || !memory) return;
+  if (process.env.AGENT_LOOM_DISABLE_MEMORY === "1" || !memory) return;
 
   const sizeKB = (memory.totalBytes / 1000).toFixed(1);
   console.log(
-    `📋 Loaded memory: ${memory.entries.length} files (${sizeKB} KB) from .loopforge/memory/`,
+    `📋 Loaded memory: ${memory.entries.length} files (${sizeKB} KB) from .agentloom/memory/`,
   );
   if (memory.wasTruncated) {
     console.log(
@@ -142,10 +145,10 @@ async function warnIfMemoryIsNotIgnored(workspaceRoot: string): Promise<void> {
       .map((line) => line.trim())
       .some(
         (line) =>
-          line === ".loopforge" ||
-          line === ".loopforge/" ||
-          line === ".loopforge/memory" ||
-          line === ".loopforge/memory/",
+          line === ".agentloom" ||
+          line === ".agentloom/" ||
+          line === ".agentloom/memory" ||
+          line === ".agentloom/memory/",
       );
     if (ignored) return;
   } catch {
@@ -153,9 +156,9 @@ async function warnIfMemoryIsNotIgnored(workspaceRoot: string): Promise<void> {
   }
 
   console.log(
-    "\n⚠️  .loopforge/memory/ is not ignored by git. " +
+    "\n⚠️  .agentloom/memory/ is not ignored by git. " +
       "Memory may contain personal preferences or sensitive context.\n" +
-      "   Consider adding `.loopforge/` to the project .gitignore.\n",
+      "   Consider adding `.agentloom/` to the project .gitignore.\n",
   );
 }
 
@@ -320,7 +323,7 @@ export async function runCliRuntime(runtime: AgentRuntime): Promise<void> {
   });
 
   runtime.events.on("hookExecuted", (result) => {
-    const shouldShow = process.env.LOOPFORGE_DEBUG === "1" || result.rejected || result.error;
+    const shouldShow = process.env.AGENT_LOOM_DEBUG === "1" || result.rejected || result.error;
     if (!shouldShow) return;
 
     const status = result.rejected ? "rejected" : result.error ? "failed" : "ok";
@@ -348,9 +351,17 @@ export async function runCliRuntime(runtime: AgentRuntime): Promise<void> {
     })();
   });
 
-  runtime.events.on("error", (message) => {
+  runtime.events.on("error", (error: unknown) => {
     console.log("Agent stopped because the model provider returned an error.");
-    console.log(message);
+    if (error instanceof Error) {
+      console.log(error.message);
+      // AgentLoomError 携带 hint 时，用暗色追加一行"怎么办"。
+      if (error instanceof AgentLoomError && error.hint) {
+        console.log(`\x1b[2m  hint: ${error.hint}\x1b[0m`);
+      }
+    } else {
+      console.log(String(error));
+    }
   });
 
   runtime.events.on("turnComplete", (result) => {
@@ -385,7 +396,7 @@ export async function runCliRuntime(runtime: AgentRuntime): Promise<void> {
   renderInstructionsBanner(runtime.getProjectInstructions());
   renderMemoryBanner(runtime.getMemory());
 
-  console.log("LoopForge");
+  console.log("AgentLoom");
   console.log("A from-scratch local coding agent harness.");
   console.log("");
   console.log("Type your message. Use /exit to quit, /clear to reset history, /plan for read-only planning, or /skill list for skills.");
@@ -401,6 +412,23 @@ export async function runCliRuntime(runtime: AgentRuntime): Promise<void> {
 
       if (userInput === "/exit") {
         return;
+      }
+
+      if (userInput === "/help") {
+        console.log(HELP_TEXT);
+        continue;
+      }
+
+      // 通用 /mode <name>：和 /plan、/normal 同一层，但允许切到 acceptEdits/bypassPermissions/dontAsk
+      if (userInput === "/mode" || userInput.startsWith("/mode ")) {
+        const target = userInput.slice("/mode".length).trim();
+        const valid = ["default", "acceptEdits", "plan", "bypassPermissions", "dontAsk"];
+        if (!target || !valid.includes(target)) {
+          console.log(`Usage: /mode <${valid.join("|")}>`);
+          continue;
+        }
+        runtime.setPermissionMode(target as PermissionMode, "user_command");
+        continue;
       }
 
       // v0.16.1：/normal 切回默认模式；/plan 进入只读规划，/plan <text> 进入并发送消息。

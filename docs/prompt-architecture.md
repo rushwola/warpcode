@@ -1,6 +1,8 @@
-# LoopForge 提示词架构
+> 对应版本：v0.17
 
-本文档规定 LoopForge 中各类提示词的放置位置和分工，作为实现新工具、新阶段功能时的参考。目标是：**在保持模型遵循度的前提下，避免 system prompt 膨胀、减少 token 浪费、保持提示词可维护。**
+# AgentLoom 提示词架构
+
+本文档规定 AgentLoom 中各类提示词的放置位置和分工，作为实现新工具、新阶段功能时的参考。目标是：**在保持模型遵循度的前提下，避免 system prompt 膨胀、减少 token 浪费、保持提示词可维护。**
 
 ## 核心原则：就近放置
 
@@ -10,7 +12,7 @@
 
 ## 三种提示词载体
 
-LoopForge 的提示词通过三种载体发给模型，它们各有分工。
+AgentLoom 的提示词通过三种载体发给模型，它们各有分工。
 
 ### 1. System Prompt（全局系统提示）
 
@@ -22,7 +24,7 @@ LoopForge 的提示词通过三种载体发给模型，它们各有分工。
 - 距离最远：离具体决策点（调用工具）最远，被遵循的概率最低
 
 **放什么**：
-- Agent 身份和核心行为准则（"你是 LoopForge，一个本地编程 agent"）
+- Agent 身份和核心行为准则（"你是 AgentLoom，一个本地编程 agent"）
 - 跨工具的通用规则（"路径是相对于 workspace root 的"、"无法访问 workspace 外的文件"、"被拒绝的命令不要重试"）
 - 工具能力概览（"你有 read_file/edit_file/bash 等工具"）——具体用法不在这里说
 
@@ -133,7 +135,7 @@ bashTool.description = "Run shell commands. Remember: paths are relative to work
 
 ## 消息顺序与缓存影响
 
-理解提示词放置位置，也要理解 prompt caching 的影响。LoopForge 调用模型时 messages 的顺序是：
+理解提示词放置位置，也要理解 prompt caching 的影响。AgentLoom 调用模型时 messages 的顺序是：
 
 ```
 [0] System Prompt（稳定，构建一次）              ← 前缀缓存命中

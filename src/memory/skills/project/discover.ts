@@ -17,21 +17,21 @@ import {
 export interface ProjectSkillDiscoveryResult {
   /** 可以安全注册到 SkillRegistry 的项目技能。 */
   skills: SkillDefinition[];
-  /** 被跳过技能的可读原因；这些错误不会阻止 LoopForge 启动。 */
+  /** 被跳过技能的可读原因；这些错误不会阻止 AgentLoom 启动。 */
   warnings: string[];
 }
 
 /**
- * 扫描项目根目录下的 `.loopforge/skills/<name>/SKILL.md`。
+ * 扫描项目根目录下的 `.agentloom/skills/<name>/SKILL.md`。
  *
  * 发现流程分为两级错误处理：
  *
- * 1. 根路径错误：`.loopforge` 或 `skills` 是符号链接/普通文件时直接抛错。
+ * 1. 根路径错误：`.agentloom` 或 `skills` 是符号链接/普通文件时直接抛错。
  *    这说明整个扫描边界不可信，由 bootstrap 捕获后降级为 bundled-only。
  * 2. 单个技能错误：某个技能缺少 SKILL.md、使用符号链接或 frontmatter 非法时，
  *    只把原因加入 warnings 并继续扫描，不让一份坏文件拖垮其他团队技能。
  *
- * v0.13 只扫描当前 workspace，不向父目录或 `~/.loopforge/skills/` 级联，
+ * v0.13 只扫描当前 workspace，不向父目录或 `~/.agentloom/skills/` 级联，
  * 保证技能来源和覆盖关系简单、可预测。
  *
  * @param workspaceRoot - 当前工作区根目录的绝对路径
@@ -41,9 +41,9 @@ export async function discoverProjectSkills(
   workspaceRoot: string,
 ): Promise<ProjectSkillDiscoveryResult> {
   // 所有 Project Skill 都必须位于这个固定目录；技能名只用于拼接下一层目录。
-  const skillsRoot = join(workspaceRoot, ".loopforge", "skills");
+  const skillsRoot = join(workspaceRoot, ".agentloom", "skills");
 
-  // 在 readdir 前检查根路径链，防止 `.loopforge` 或 `skills` 通过 symlink
+  // 在 readdir 前检查根路径链，防止 `.agentloom` 或 `skills` 通过 symlink
   // 把扫描重定向到 workspace 外部。目录不存在属于正常情况，不会在这里报错。
   await assertSafeSkillsRoot(workspaceRoot);
 
@@ -52,7 +52,7 @@ export async function discoverProjectSkills(
     // withFileTypes=true 直接取得 Dirent，后续可先过滤非目录项，避免对每个条目额外 stat。
     entries = await readdir(skillsRoot, { withFileTypes: true, encoding: "utf8" });
   } catch (error) {
-    // 用户尚未创建 `.loopforge/skills/` 是最常见的正常情况，应返回空目录而不是警告。
+    // 用户尚未创建 `.agentloom/skills/` 是最常见的正常情况，应返回空目录而不是警告。
     if (isNotFoundError(error)) return { skills: [], warnings: [] };
 
     // 权限错误、I/O 错误等无法安全降级为“没有技能”，交给 bootstrap 统一记录根级警告。

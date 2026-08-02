@@ -1,5 +1,5 @@
 /**
- * LoopForge 内部统一的搜索抽象。
+ * AgentLoom 内部统一的搜索抽象。
  *
  * 这一层的作用和 src/llm/provider.ts 完全同构：harness 只依赖这里定义的统一接口和数据结构，
  * 不关心底层是 Tavily / Brave / SerpAPI。各家搜索服务返回的 JSON 字段名和嵌套层级都不同，

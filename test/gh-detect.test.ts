@@ -14,7 +14,7 @@ afterEach(async () => {
 });
 
 async function createTempDir(): Promise<string> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "loopforge-gh-detect-"));
+  const dir = await mkdtemp(path.join(os.tmpdir(), "agentloom-gh-detect-"));
   tempDirs.push(dir);
   return dir;
 }

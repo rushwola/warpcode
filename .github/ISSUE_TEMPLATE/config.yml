@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+links:
+  - name: Frequently asked questions
+    url: https://github.com/rushwola/agent-loom/blob/main/docs/faq.md
+    about: Check the FAQ before opening an issue
+  - name: Troubleshooting
+    url: https://github.com/rushwola/agent-loom/blob/main/docs/troubleshooting.md
+    about: Common errors and fixes
+  - name: Security vulnerability
+    url: https://github.com/rushwola/agent-loom/blob/main/docs/security.md#报告安全漏洞
+    about: Please do NOT file public issues for security bugs

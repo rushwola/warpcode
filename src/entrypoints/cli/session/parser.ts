@@ -11,13 +11,14 @@
  */
 
 import path from "node:path";
-import { SESSION_COMMAND, type SessionCommandType } from "./commands.js";
+import { SESSION_COMMAND, TOP_LEVEL_COMMAND, type SessionCommandType } from "./commands.js";
 
 export type SessionSubcommand =
   | { type: typeof SESSION_COMMAND.NEW; name?: string; cwd: string; tui: boolean }
   | { type: typeof SESSION_COMMAND.LIST; cwd: string; tui: boolean }
   | { type: typeof SESSION_COMMAND.RESUME; sessionId?: string; cwd: string; tui: boolean }
-  | { type: typeof SESSION_COMMAND.REPLAY; sessionId?: string; cwd: string; tui: boolean };
+  | { type: typeof SESSION_COMMAND.REPLAY; sessionId?: string; cwd: string; tui: boolean }
+  | { type: typeof TOP_LEVEL_COMMAND.DOCTOR; cwd: string; json: boolean; skipNetwork: boolean };
 
 /**
  * 解析 session 子命令。
@@ -72,6 +73,14 @@ export function parseSessionSubcommand(args: string[]): SessionSubcommand {
   }
 
   const resolvedCwd = cwd ? path.resolve(cwd) : process.cwd();
+
+  // `doctor` 子命令：启动自检，不进入交互。
+  // 支持 `--json`（结构化输出，供 issue 粘贴）和 `--skip-network`（离线环境）。
+  if (remaining[0] === "doctor") {
+    const json = remaining.includes("--json");
+    const skipNetwork = remaining.includes("--skip-network");
+    return { type: TOP_LEVEL_COMMAND.DOCTOR, cwd: resolvedCwd, json, skipNetwork };
+  }
 
   // `tui` 子命令：显式 TUI 模式
   if (remaining[0] === "tui") {

@@ -4,7 +4,7 @@
  * slug 最终进入文件路径，必须使用严格白名单防止路径穿越。
  */
 
-import { LoopForgeError } from "../../utils/errors.js";
+import { AgentLoomError } from "../../utils/errors.js";
 import type { MemoryType } from "./types.js";
 
 /** v0.12 支持的全部记忆类型。 */
@@ -25,18 +25,18 @@ export const VALID_MEMORY_TYPES: readonly MemoryType[] = [
  */
 export function validateSlug(raw: unknown): string {
   if (typeof raw !== "string") {
-    throw new LoopForgeError("Memory slug must be a string.");
+    throw new AgentLoomError("Memory slug must be a string.");
   }
 
   const slug = raw.trim();
   if (slug.length === 0) {
-    throw new LoopForgeError("Memory slug must not be empty.");
+    throw new AgentLoomError("Memory slug must not be empty.");
   }
   if (slug.length > 100) {
-    throw new LoopForgeError("Memory slug must not exceed 100 characters.");
+    throw new AgentLoomError("Memory slug must not exceed 100 characters.");
   }
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
-    throw new LoopForgeError(
+    throw new AgentLoomError(
       "Memory slug must be kebab-case using lowercase letters, numbers, and single hyphens only. Path separators and dots are not allowed.",
     );
   }
@@ -50,7 +50,7 @@ export function validateMemoryType(raw: unknown): MemoryType {
     typeof raw !== "string" ||
     !VALID_MEMORY_TYPES.includes(raw as MemoryType)
   ) {
-    throw new LoopForgeError(
+    throw new AgentLoomError(
       `Memory type must be one of: ${VALID_MEMORY_TYPES.join(", ")}.`,
     );
   }

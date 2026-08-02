@@ -1,5 +1,5 @@
 import { truncateUtf8 } from "../episodic/size.js";
-import { LoopForgeError } from "../../utils/errors.js";
+import { AgentLoomError } from "../../utils/errors.js";
 import {
   MAX_SKILL_BODY_BYTES,
   SKILL_NAME_PATTERN,
@@ -29,7 +29,7 @@ export class SkillRegistry {
 
     const existing = this.skills.get(skill.name);
     if (existing && !(existing.source === "built-in" && skill.source === "project")) {
-      throw new LoopForgeError(
+      throw new AgentLoomError(
         `Skill already registered from ${existing.source}: ${skill.name}`,
       );
     }
@@ -90,13 +90,13 @@ export class SkillRegistry {
   async load(name: string, args = ""): Promise<ActiveSkill> {
     const skill = this.skills.get(name);
     if (!skill) {
-      throw new LoopForgeError(`Skill not found: ${name}`);
+      throw new AgentLoomError(`Skill not found: ${name}`);
     }
 
     // getPrompt() 可能涉及异步读取或未来的参数展开，因此正文只在真正激活时取得。
     const prompt = await skill.getPrompt(args);
     if (typeof prompt !== "string" || prompt.trim().length === 0) {
-      throw new LoopForgeError(`Skill prompt is empty: ${name}`);
+      throw new AgentLoomError(`Skill prompt is empty: ${name}`);
     }
 
     // 以 UTF-8 字节数而非 JS 字符数限制正文，并保证不会截断 Unicode code point。
@@ -137,11 +137,11 @@ export class SkillRegistry {
 function assertValidSkillDefinition(skill: SkillDefinition): void {
   // 技能名会用于 CLI/tool 参数和项目目录名，限制为 kebab-case 可同时阻止路径穿越。
   if (!SKILL_NAME_PATTERN.test(skill.name)) {
-    throw new LoopForgeError(`Invalid skill name: ${skill.name}`);
+    throw new AgentLoomError(`Invalid skill name: ${skill.name}`);
   }
 
   // 描述属于渐进披露第一层；缺失时模型和用户都无法判断技能用途。
   if (!skill.description.trim()) {
-    throw new LoopForgeError(`Skill description is required: ${skill.name}`);
+    throw new AgentLoomError(`Skill description is required: ${skill.name}`);
   }
 }

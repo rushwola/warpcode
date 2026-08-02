@@ -1,4 +1,4 @@
-import { LoopForgeError } from "../utils/errors.js";
+import { AgentLoomError } from "../utils/errors.js";
 import { MAX_GLOB_MATCHES } from "./limits.js";
 import type { JsonSchema, ToolDefinition, ToolResult } from "./types.js";
 
@@ -106,7 +106,7 @@ export function compileGlobPattern(pattern: string): RegExp {
 
 function parseGlobInput(input: GlobInput): GlobInput {
   if (typeof input.pattern !== "string" || input.pattern.trim() === "") {
-    throw new LoopForgeError("glob requires a non-empty string pattern.");
+    throw new AgentLoomError("glob requires a non-empty string pattern.");
   }
 
   return {
@@ -116,7 +116,7 @@ function parseGlobInput(input: GlobInput): GlobInput {
 
 function validateGlobPattern(pattern: string): void {
   if (/[?\[\]{}]/u.test(pattern)) {
-    throw new LoopForgeError("glob only supports * and ** patterns in v0.3.");
+    throw new AgentLoomError("glob only supports * and ** patterns in v0.3.");
   }
 }
 

@@ -2,7 +2,7 @@
 
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
-import { LoopForgeError } from "../../utils/errors.js";
+import { AgentLoomError } from "../../utils/errors.js";
 
 /**
  * 断言已存在的 memory 路径组件不是符号链接。
@@ -13,7 +13,7 @@ export async function assertSafeMemoryDirectories(
   workspaceRoot: string,
   type?: string,
 ): Promise<void> {
-  const components = [".loopforge", "memory", ...(type ? [type] : [])];
+  const components = [".agentloom", "memory", ...(type ? [type] : [])];
   let current = workspaceRoot;
 
   for (const component of components) {
@@ -21,12 +21,12 @@ export async function assertSafeMemoryDirectories(
     try {
       const info = await lstat(current);
       if (info.isSymbolicLink()) {
-        throw new LoopForgeError(
+        throw new AgentLoomError(
           `Memory path must not contain symbolic links: ${current}`,
         );
       }
       if (!info.isDirectory()) {
-        throw new LoopForgeError(`Memory path is not a directory: ${current}`);
+        throw new AgentLoomError(`Memory path is not a directory: ${current}`);
       }
     } catch (err) {
       if (isNotFoundError(err)) return;
@@ -40,10 +40,10 @@ export async function assertSafeMemoryFile(path: string): Promise<void> {
   try {
     const info = await lstat(path);
     if (info.isSymbolicLink()) {
-      throw new LoopForgeError(`Memory file must not be a symbolic link: ${path}`);
+      throw new AgentLoomError(`Memory file must not be a symbolic link: ${path}`);
     }
     if (!info.isFile()) {
-      throw new LoopForgeError(`Memory target is not a regular file: ${path}`);
+      throw new AgentLoomError(`Memory target is not a regular file: ${path}`);
     }
   } catch (err) {
     if (isNotFoundError(err)) return;

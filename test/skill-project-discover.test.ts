@@ -7,7 +7,7 @@ import { SkillRegistry } from "../src/memory/skills/registry.js";
 
 const roots: string[] = [];
 async function workspace(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "loopforge-skill-"));
+  const root = await mkdtemp(join(tmpdir(), "agentloom-skill-"));
   roots.push(root);
   return root;
 }
@@ -23,8 +23,8 @@ describe("discoverProjectSkills", () => {
 
   it("loads valid skills and skips malformed siblings", async () => {
     const root = await workspace();
-    const valid = join(root, ".loopforge", "skills", "my-rules");
-    const broken = join(root, ".loopforge", "skills", "broken");
+    const valid = join(root, ".agentloom", "skills", "my-rules");
+    const broken = join(root, ".agentloom", "skills", "broken");
     await mkdir(valid, { recursive: true });
     await mkdir(broken, { recursive: true });
     await writeFile(join(valid, "SKILL.md"), `---\ndescription: Team rules\n---\n${"界".repeat(6000)}`);
@@ -43,7 +43,7 @@ describe("discoverProjectSkills", () => {
 
   it("skips a symlinked skill file with a warning", async () => {
     const root = await workspace();
-    const directory = join(root, ".loopforge", "skills", "linked");
+    const directory = join(root, ".agentloom", "skills", "linked");
     const outside = join(root, "outside.md");
     await mkdir(directory, { recursive: true });
     await writeFile(outside, "---\ndescription: linked\n---\nbody");

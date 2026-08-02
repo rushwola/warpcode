@@ -16,6 +16,7 @@ import { createRuntime } from "../../../runtime/index.js";
 import { getLastSession } from "../../../session/manager.js";
 import type { SessionMetadata } from "../../../persistence/session-metadata.js";
 import { runTuiRuntime } from "../../tui/index.js";
+import { printWelcomeIfNeeded } from "../welcome.js";
 
 /**
  * 交互式询问用户是否继续上次会话。
@@ -64,6 +65,10 @@ export async function runNewSessionFlow(
 ): Promise<void> {
   const effectiveCwd = cwd ?? process.cwd();
   const runRuntime = tui ? runTuiRuntime : runCliRuntime;
+
+  // 首次运行欢迎（只在这台机器上从未展示过、且本工作区还没有会话时展示一次）。
+  // CLI/TUI 共用：欢迎是纯 stdout 文本，在 Ink 接管终端前打印即可。
+  printWelcomeIfNeeded(effectiveCwd);
 
   // 如果用户没有指定名字，检测最近会话并询问是否继续
   const lastSession = await getLastSession(effectiveCwd);

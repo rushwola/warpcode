@@ -50,7 +50,7 @@ export type PermissionModeConfig = {
 };
 
 /**
- * `.loopforge/config.json` 配置文件中 permissions 字段的类型定义。
+ * `.agentloom/config.json` 配置文件中 permissions 字段的类型定义。
  *
  * 对应配置文件结构：
  * ```json
@@ -77,13 +77,13 @@ export type PermissionConfig = {
 /**
  * 运行时规则的来源。
  *
- * - `config`：来自用户在 `.loopforge/config.json` 中为当前 mode 配置的规则。
- * - `default`：来自 LoopForge 内置默认策略的兜底规则。
+ * - `config`：来自用户在 `.agentloom/config.json` 中为当前 mode 配置的规则。
+ * - `default`：来自 AgentLoom 内置默认策略的兜底规则。
  */
 export type PermissionRuleSource = "config" | "default";
 
 export type ResolvedPermissionRule = PermissionRule & {
-  /** 规则来源：用户配置文件，或 LoopForge 内置默认策略。 */
+  /** 规则来源：用户配置文件，或 AgentLoom 内置默认策略。 */
   source: PermissionRuleSource;
   /** 如果规则来自配置文件，记录它属于哪个 PermissionMode 分组。 */
   sourceMode?: PermissionMode;

@@ -20,7 +20,7 @@ import {
   type WriteMemoryParams,
   type WriteMemoryResult,
 } from "./types.js";
-import { LoopForgeError } from "../../utils/errors.js";
+import { AgentLoomError } from "../../utils/errors.js";
 
 /**
  * 写入（或覆盖）一条记忆并维护 MEMORY.md 索引。
@@ -36,12 +36,12 @@ export async function writeMemoryFile(
   const slug = validateSlug(params.slug);
 
   if (Buffer.byteLength(params.content, "utf8") > MAX_MEMORY_FILE_SIZE) {
-    throw new LoopForgeError(
+    throw new AgentLoomError(
       `Memory content exceeds ${MAX_MEMORY_FILE_SIZE} byte limit.`,
     );
   }
 
-  const memoryRoot = join(params.workspaceRoot, ".loopforge", "memory");
+  const memoryRoot = join(params.workspaceRoot, ".agentloom", "memory");
   const typeDir = join(memoryRoot, type);
   const filePath = join(typeDir, `${slug}.md`);
   const indexPath = join(memoryRoot, "MEMORY.md");
@@ -113,7 +113,7 @@ async function updateIndex(
     existingLines = raw.split("\n").filter((l) => l.trim() !== "");
   } catch {
     // 索引文件不存在，从头创建
-    existingLines = ["# LoopForge Memory Index", ""];
+    existingLines = ["# AgentLoom Memory Index", ""];
   }
 
   // 按 type+slug 匹配已有的行，覆盖或追加

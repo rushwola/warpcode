@@ -8,10 +8,10 @@ describe("LLM provider-neutral message helpers", () => {
       role: "assistant",
       content: [
         { type: "text", text: "Hello" },
-        { type: "text", text: ", LoopForge" },
+        { type: "text", text: ", AgentLoom" },
       ],
     };
 
-    expect(getMessageText(message)).toBe("Hello, LoopForge");
+    expect(getMessageText(message)).toBe("Hello, AgentLoom");
   });
 });

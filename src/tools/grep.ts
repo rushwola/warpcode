@@ -1,4 +1,4 @@
-import { LoopForgeError } from "../utils/errors.js";
+import { AgentLoomError } from "../utils/errors.js";
 import { compileGlobPattern } from "./glob.js";
 import { MAX_GREP_MATCHES } from "./limits.js";
 import type { JsonSchema, ToolDefinition, ToolResult } from "./types.js";
@@ -59,7 +59,7 @@ export const grepTool: ToolDefinition<GrepInput> = {
     /**
      * grep 的搜索表达式使用 JavaScript RegExp。
      *
-     * 如果模型传入非法正则，compileSearchPattern 会抛出 LoopForgeError，随后 ToolExecutor
+     * 如果模型传入非法正则，compileSearchPattern 会抛出 AgentLoomError，随后 ToolExecutor
      * 会把它转换成 error tool_result 回灌给模型，而不是让进程崩溃。
      */
     const pattern = compileSearchPattern(parsed.pattern);
@@ -207,17 +207,17 @@ export const grepTool: ToolDefinition<GrepInput> = {
 function parseGrepInput(input: GrepInput): Required<Pick<GrepInput, "pattern" | "path">> & Pick<GrepInput, "include"> {
   /** pattern 是 grep 的核心参数，必须是非空字符串，否则没有可执行的搜索语义。 */
   if (typeof input.pattern !== "string" || input.pattern.trim() === "") {
-    throw new LoopForgeError("grep requires a non-empty string pattern.");
+    throw new AgentLoomError("grep requires a non-empty string pattern.");
   }
 
   /** path 可选；如果提供，就必须是非空字符串，避免把空路径当成隐式 root 造成歧义。 */
   if (input.path !== undefined && (typeof input.path !== "string" || input.path.trim() === "")) {
-    throw new LoopForgeError("grep path must be a non-empty string when provided.");
+    throw new AgentLoomError("grep path must be a non-empty string when provided.");
   }
 
   /** include 可选；如果提供，就必须是非空字符串，后续会按最小 glob 语法编译。 */
   if (input.include !== undefined && (typeof input.include !== "string" || input.include.trim() === "")) {
-    throw new LoopForgeError("grep include must be a non-empty string when provided.");
+    throw new AgentLoomError("grep include must be a non-empty string when provided.");
   }
 
   return {
@@ -233,7 +233,7 @@ function compileSearchPattern(pattern: string): RegExp {
     return new RegExp(pattern, "u");
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    throw new LoopForgeError(`Invalid grep pattern: ${message}`);
+    throw new AgentLoomError(`Invalid grep pattern: ${message}`);
   }
 }
 

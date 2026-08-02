@@ -50,7 +50,7 @@ export interface PromptSection {
    * 值越大越靠后（LLM 注意力越高）。
    *
    * 约定值：
-   * - 10  核心身份（"You are LoopForge..."）
+   * - 10  核心身份（"You are AgentLoom..."）
    * - 20  工具使用规则（bash 风险、web 安全、edit 规范）
    * - 30  Todo 使用教育
    * - 40  持久记忆写入教育
@@ -90,6 +90,13 @@ export interface SystemPromptSources {
   skills?: SkillListEntry[];
   /** v0.13：当前激活技能的完整正文；未激活时为 null。 */
   activeSkill?: ActiveSkill | null;
+  /**
+   * v0.17：当前 shell 类型（bash / git-bash / wsl / powershell）。
+   *
+   * 静态注入到 identity 段，让模型知道该用什么路径风格和命令语法。
+   * 属于静态信息（会话期间 shell 不会变），不破坏 prompt caching。
+   */
+  shellType?: string;
   // 未来扩展，加字段即可，不碰核心组装逻辑：
   // mode: AgentMode;                               // v0.15.1
 }

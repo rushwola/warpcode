@@ -14,7 +14,7 @@ function makeInst(
 describe("detectConflicts", () => {
   it("detects package manager conflict between global and project", () => {
     const instructions: LoadedInstruction[] = [
-      makeInst("global", "Use npm for all dependencies", "/home/user/.loopforge/AGENTS.md"),
+      makeInst("global", "Use npm for all dependencies", "/home/user/.agentloom/AGENTS.md"),
       makeInst("project", "This project uses pnpm. Install with pnpm install.", "/project/AGENTS.md"),
     ];
 

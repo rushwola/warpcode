@@ -5,7 +5,7 @@ import path from "node:path";
  * 会话元数据类型。
  *
  * 存储会话的摘要信息，包括模型、起止时间、轮数、token 使用量等。
- * 独立存储在 `.loopforge/sessions/{id}.meta.json`，无需扫描整个 JSONL 即可快速获取。
+ * 独立存储在 `.agentloom/sessions/{id}.meta.json`，无需扫描整个 JSONL 即可快速获取。
  */
 export type SessionMetadata = {
   id: string;
@@ -26,7 +26,7 @@ export type SessionMetadata = {
 /**
  * 会话日志目录（与 session-log.ts 保持一致）。
  */
-const DEFAULT_SESSION_DIR = path.join(".loopforge", "sessions");
+const DEFAULT_SESSION_DIR = path.join(".agentloom", "sessions");
 
 /**
  * 获取会话目录路径。

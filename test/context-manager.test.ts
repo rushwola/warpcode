@@ -85,7 +85,7 @@ describe("groupMessagesByApiRound", () => {
     const messages: LlmMessage[] = [
       {
         role: "system",
-        content: [{ type: "text", text: "You are LoopForge." }],
+        content: [{ type: "text", text: "You are AgentLoom." }],
       },
     ];
     const groups = groupMessagesByApiRound(messages);

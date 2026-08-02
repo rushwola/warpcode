@@ -1,0 +1,28 @@
+name: Feature request
+description: Suggest an idea or a new capability
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / motivation
+      description: What are you trying to do that you can't today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How do you think it should work?
+    validations:
+      required: true
+  - type: dropdown
+    id: contribute
+    attributes:
+      label: Are you willing to contribute?
+      options:
+        - "Yes, I'd like to implement this"
+        - "Maybe, if someone guides me"
+        - "No, just suggesting"
+    validations:
+      required: true

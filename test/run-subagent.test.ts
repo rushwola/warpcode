@@ -51,7 +51,7 @@ function createParentTools(): ToolRegistry {
 }
 
 async function createRoot(): Promise<string> {
-  const root = await mkdtemp(path.join(os.tmpdir(), "loopforge-subagent-"));
+  const root = await mkdtemp(path.join(os.tmpdir(), "agentloom-subagent-"));
   tempDirs.push(root);
   return root;
 }

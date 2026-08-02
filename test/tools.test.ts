@@ -49,7 +49,7 @@ describe("tool registry", () => {
 describe("tool executor", () => {
   it("executes read_file and returns an LLM tool result", async () => {
     const root = await createTempDir();
-    await writeFile(path.join(root, "README.md"), "LoopForge README", "utf8");
+    await writeFile(path.join(root, "README.md"), "AgentLoom README", "utf8");
 
     const executor = createToolExecutor();
     const toolCall = createToolCall("read_file", { path: "README.md" });
@@ -59,11 +59,11 @@ describe("tool executor", () => {
     ).resolves.toEqual({
       type: "tool_result",
       toolCallId: "call_1",
-      content: "LoopForge README",
+      content: "AgentLoom README",
       isError: undefined,
       metadata: {
         path: "README.md",
-        sizeBytes: "LoopForge README".length,
+        sizeBytes: "AgentLoom README".length,
         truncated: false,
       },
     });
@@ -201,7 +201,7 @@ describe("edit_file", () => {
 
     await executor.execute(createToolCall("read_file", { path: "README.md" }), context);
     const result = await executor.execute(
-      createToolCall("edit_file", { path: "README.md", oldString: "world", newString: "LoopForge" }),
+      createToolCall("edit_file", { path: "README.md", oldString: "world", newString: "AgentLoom" }),
       context,
     );
 
@@ -209,7 +209,7 @@ describe("edit_file", () => {
       isError: undefined,
       metadata: { path: "README.md", approvalStatus: "approved" },
     });
-    await expect(context.businessContext.workspace.readFile("README.md")).resolves.toBe("hello LoopForge");
+    await expect(context.businessContext.workspace.readFile("README.md")).resolves.toBe("hello AgentLoom");
   });
 
   it("rejects edits before read_file", async () => {
@@ -219,7 +219,7 @@ describe("edit_file", () => {
 
     await expect(
       executor.execute(
-        createToolCall("edit_file", { path: "README.md", oldString: "world", newString: "LoopForge" }),
+        createToolCall("edit_file", { path: "README.md", oldString: "world", newString: "AgentLoom" }),
         createToolContext(root),
       ),
     ).resolves.toMatchObject({
@@ -236,7 +236,7 @@ describe("edit_file", () => {
 
     await executor.execute(createToolCall("read_file", { path: "README.md" }), context);
     const result = await executor.execute(
-      createToolCall("edit_file", { path: "README.md", oldString: "world", newString: "LoopForge" }),
+      createToolCall("edit_file", { path: "README.md", oldString: "world", newString: "AgentLoom" }),
       context,
     );
 
@@ -258,7 +258,7 @@ describe("edit_file", () => {
 
     await expect(
       executor.execute(
-        createToolCall("edit_file", { path: "README.md", oldString: "user", newString: "LoopForge" }),
+        createToolCall("edit_file", { path: "README.md", oldString: "user", newString: "AgentLoom" }),
         context,
       ),
     ).resolves.toMatchObject({
@@ -648,24 +648,24 @@ describe("bash", () => {
     expect(result.metadata).toMatchObject({ riskLevel: "workspace_write" });
   });
 
-  it("does not expose LOOPFORGE_* secrets to the command (env allowlist)", async () => {
+  it("does not expose AGENT_LOOM_* secrets to the command (env allowlist)", async () => {
     const root = await createTempDir();
     const executor = createToolExecutor();
-    process.env.LOOPFORGE_API_KEY = "super-secret-test-key";
+    process.env.AGENT_LOOM_API_KEY = "super-secret-test-key";
 
     try {
       const result = await executor.execute(
         createToolCall("bash", {
-          command: node("process.stdout.write(String(process.env.LOOPFORGE_API_KEY))"),
+          command: node("process.stdout.write(String(process.env.AGENT_LOOM_API_KEY))"),
         }),
         createToolContext(root),
       );
 
-      // 白名单生效：子进程读不到 LOOPFORGE_API_KEY，打印出 undefined
+      // 白名单生效：子进程读不到 AGENT_LOOM_API_KEY，打印出 undefined
       expect(result.content).toContain("undefined");
       expect(result.content).not.toContain("super-secret-test-key");
     } finally {
-      delete process.env.LOOPFORGE_API_KEY;
+      delete process.env.AGENT_LOOM_API_KEY;
     }
   });
 
@@ -749,7 +749,7 @@ function createToolCall(name: string, input: unknown): LlmToolCallContent {
 }
 
 async function createTempDir(): Promise<string> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "loopforge-tools-"));
+  const dir = await mkdtemp(path.join(os.tmpdir(), "agentloom-tools-"));
   tempDirs.push(dir);
   return dir;
 }

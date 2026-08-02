@@ -68,7 +68,7 @@ export function getContextWindowSize(
   // （比如实际是 200K 却按 128K 算 → 白白损失 72K 空间）
   console.warn(
     `[context-window] 模型 "${model}" 未在已知列表中，使用默认值 ${DEFAULT_CONTEXT_WINDOW} tokens。` +
-    ` 如果实际大小不是这个值，请设置 LOOPFORGE_CONTEXT_WINDOW 环境变量。`,
+    ` 如果实际大小不是这个值，请设置 AGENT_LOOM_CONTEXT_WINDOW 环境变量。`,
   );
   return DEFAULT_CONTEXT_WINDOW;
 }

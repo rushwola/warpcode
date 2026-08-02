@@ -1,5 +1,10 @@
+#!/usr/bin/env node
 /**
- * LoopForge 程序入口点。
+ * AgentLoom 程序入口点。
+ *
+ * 顶部 shebang 让编译后的 dist/main.js 可直接作为可执行文件运行；
+ * npm install -g 时 npm 会读取 package.json 的 bin 字段建全局命令，
+ * 并自动给这个文件 chmod +x。tsx 直接运行 src/main.ts 时 shebang 被当作注释忽略。
  *
  * 架构职责：命令行参数解析 + 子命令分发。
  * 这是整个程序的顶层入口，不属于 cli/ 或 tui/ 任何一个交互模式。
@@ -13,11 +18,14 @@
  */
 
 import { parseSessionSubcommand } from "./entrypoints/cli/session/parser.js";
-import { SESSION_COMMAND, SESSION_CLI_USAGE } from "./entrypoints/cli/session/commands.js";
+import { SESSION_COMMAND, SESSION_CLI_USAGE, TOP_LEVEL_COMMAND } from "./entrypoints/cli/session/commands.js";
 import { listSessionsCli } from "./entrypoints/cli/session/list.js";
 import { runReplaySession } from "./entrypoints/cli/session/replay.js";
 import { runResumeSession } from "./entrypoints/cli/session/resume.js";
 import { runNewSessionFlow } from "./entrypoints/cli/session/new.js";
+import { runDoctorCli } from "./entrypoints/cli/doctor.js";
+import { preflightOrExit } from "./entrypoints/cli/preflight.js";
+import { AgentLoomError } from "./utils/errors.js";
 
 async function main(): Promise<void> {
   // ─── 第一步：解析命令 ───────────────────────────────────────────
@@ -41,22 +49,22 @@ async function main(): Promise<void> {
   // 核心架构原则：main.ts 只做"路由分发"，不做具体执行逻辑
   // 需要启动 agent 的子命令内部自己创建 runtime。
   switch (command.type) {
-    // ─── list 子命令：列出所有会话
+    // ─── doctor 子命令：启动自检（不进入交互，也不跑 preflight，否则失败时无法诊断）
+    case TOP_LEVEL_COMMAND.DOCTOR: {
+      const exitCode = await runDoctorCli({
+        json: command.json,
+        skipNetwork: command.skipNetwork,
+      });
+      process.exitCode = exitCode;
+      return;
+    }
+
+    // ─── list 子命令：列出所有会话（只读，不需要 preflight）
     case SESSION_COMMAND.LIST:
       await listSessionsCli(command.cwd);
       return;
 
-    // ─── resume 子命令：恢复历史会话
-    case SESSION_COMMAND.RESUME:
-      if (command.sessionId) {
-        await runResumeSession(command.sessionId, command.cwd, command.tui);
-      } else {
-        console.log(`请指定会话 ID: ${SESSION_CLI_USAGE.resume}`);
-        console.log(`查看所有会话: ${SESSION_CLI_USAGE.list}`);
-      }
-      return;
-
-    // ─── replay 子命令：只读回放会话
+    // ─── replay 子命令：只读回放会话（不需要 preflight）
     case SESSION_COMMAND.REPLAY:
       if (command.sessionId) {
         await runReplaySession(command.sessionId, command.cwd);
@@ -66,8 +74,20 @@ async function main(): Promise<void> {
       }
       return;
 
-    // ─── new / tui 命令（默认）：新建会话
+    // ─── resume 子命令：恢复历史会话（启动 runtime，需要 preflight）
+    case SESSION_COMMAND.RESUME:
+      preflightOrExit();
+      if (command.sessionId) {
+        await runResumeSession(command.sessionId, command.cwd, command.tui);
+      } else {
+        console.log(`请指定会话 ID: ${SESSION_CLI_USAGE.resume}`);
+        console.log(`查看所有会话: ${SESSION_CLI_USAGE.list}`);
+      }
+      return;
+
+    // ─── new / tui 命令（默认）：新建会话（启动 runtime，需要 preflight）
     case SESSION_COMMAND.NEW:
+      preflightOrExit();
       await runNewSessionFlow(command.name, command.cwd, command.tui);
       return;
   }
@@ -79,7 +99,11 @@ async function main(): Promise<void> {
  * 设计原则：把所有可能的异常都捕获，友好地展示给用户，不输出堆栈。
  */
 main().catch((error: unknown) => {
+  // main 层只处理启动/分发阶段的错误；runtime 内部的错误由 runtime 的 error 事件处理。
   const message = error instanceof Error ? error.message : String(error);
   console.error(message);
+  if (error instanceof AgentLoomError && error.hint) {
+    console.error(`  hint: ${error.hint}`);
+  }
   process.exitCode = 1;
 });

@@ -14,7 +14,7 @@ afterEach(async () => {
 
 describe("session log", () => {
   it("writes session_start and LlmMessage events as JSONL", async () => {
-    const cwd = await mkdtemp(path.join(os.tmpdir(), "loopforge-session-log-"));
+    const cwd = await mkdtemp(path.join(os.tmpdir(), "agentloom-session-log-"));
     tempDirs.push(cwd);
 
     const log = await createSessionLog({

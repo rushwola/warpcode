@@ -13,7 +13,7 @@ import type { PermissionPolicy } from "../src/permissions/types.js";
 const tempDirs: string[] = [];
 
 async function makeTempDir(): Promise<string> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "loopforge-write-memory-"));
+  const dir = await mkdtemp(path.join(os.tmpdir(), "agentloom-write-memory-"));
   tempDirs.push(dir);
   return dir;
 }
@@ -46,14 +46,14 @@ describe("write_memory tool", () => {
 
     expect(action.prompt.toolName).toBe("write_memory");
     expect(action.prompt.path).toBe(
-      ".loopforge/memory/feedback/testing-preference.md",
+      ".agentloom/memory/feedback/testing-preference.md",
     );
     expect(action.prompt.diff).toContain("Use npm run test:unit.");
     await expect(
       readFile(
         path.join(
           root,
-          ".loopforge",
+          ".agentloom",
           "memory",
           "feedback",
           "testing-preference.md",
@@ -150,7 +150,7 @@ describe("write_memory tool", () => {
     const file = await readFile(
       path.join(
         root,
-        ".loopforge",
+        ".agentloom",
         "memory",
         "feedback",
         "testing-preference.md",
@@ -158,7 +158,7 @@ describe("write_memory tool", () => {
       "utf8",
     );
     const index = await readFile(
-      path.join(root, ".loopforge", "memory", "MEMORY.md"),
+      path.join(root, ".agentloom", "memory", "MEMORY.md"),
       "utf8",
     );
 
@@ -168,11 +168,11 @@ describe("write_memory tool", () => {
     expect(result.metadata?.kind).toBe("memory_written");
   });
 
-  it("rejects a symlinked .loopforge directory", async () => {
+  it("rejects a symlinked .agentloom directory", async () => {
     const root = await makeTempDir();
     const outside = await makeTempDir();
     await mkdir(path.join(outside, "memory"), { recursive: true });
-    await symlink(outside, path.join(root, ".loopforge"));
+    await symlink(outside, path.join(root, ".agentloom"));
 
     const action = await writeMemoryTool.prepare!(
       {
@@ -200,7 +200,7 @@ describe("write_memory tool", () => {
     );
     await first.commit();
     const firstRaw = await readFile(
-      path.join(root, ".loopforge", "memory", "project", "stack-decision.md"),
+      path.join(root, ".agentloom", "memory", "project", "stack-decision.md"),
       "utf8",
     );
     const createdLine = firstRaw.match(/^created: (.+)$/m)?.[1];
@@ -216,7 +216,7 @@ describe("write_memory tool", () => {
     );
     const result = await second.commit();
     const secondRaw = await readFile(
-      path.join(root, ".loopforge", "memory", "project", "stack-decision.md"),
+      path.join(root, ".agentloom", "memory", "project", "stack-decision.md"),
       "utf8",
     );
 
