@@ -77,17 +77,19 @@ Agent 会请求 `read_file` 权限——TUI 底部按提示批准，它会读取
 warpcode doctor
 ```
 
-它会检查 Node 版本、API key、shell、目录权限、网络，并给出具体修复建议。
+它会检查 Node 版本、API key、shell、目录权限、网络，并给出具体修复建议。加 `--json` 可输出结构化结果（反馈 bug 时贴上）。
 
-### 诊断问题
+### 5. VSCode 扩展
 
-如果启动失败，跑一下自检：
+除了 TUI/CLI，Warpcode 也提供 VSCode 扩展：
 
-```bash
-npm run dev -- doctor
-```
+- 侧边栏 chat 界面，Preact 渲染，流式 Markdown
+- 文件读写工具内联 diff 预览，Approve/Deny 按钮
+- Bash 命令在 VSCode 终端面板实时显示
+- API key 存在 VSCode SecretStorage（加密）
+- **中文输入法完美支持**（webview 由 Chromium 处理输入，绕过 macOS Terminal.app 的 IME 闪退 bug）
 
-它会检查 Node 版本、环境变量、shell、目录权限，并给出具体的修复建议。加 `--json` 可输出结构化结果（反馈 bug 时贴上）。
+扩展开发与打包说明见 [vscode/README.md](vscode/README.md)。本地调试按 F5；打 vsix：`npm run package:vscode`。
 
 ---
 
@@ -107,6 +109,7 @@ npm run dev -- doctor
 - **Hooks**：生命周期扩展点（before/after tool call、file write、user turn）
 - **Read-only Subagent**：并行只读子 agent，隔离上下文，只回传摘要
 - **TUI**：基于 Ink 的终端界面（流式输出、tool call 展示、diff 预览、权限审批）
+- **VSCode 扩展**：侧边栏 chat、内联 diff 审批、bash 终端集成（见 [vscode/README.md](vscode/README.md)）
 
 ## 它不是什么
 
@@ -202,7 +205,7 @@ Warpcode 采用三层架构：
 ```
 ┌──────────────────────────────────────────┐
 │  交互入口 (src/entrypoints/)             │
-│  TUI (Ink) / CLI (readline)             │
+│  TUI (Ink) / CLI (readline) / VSCode     │
 │  只依赖 src/runtime/，不直接 import 内核  │
 └─────────────────┬────────────────────────┘
                   ↓ createRuntime()
@@ -216,6 +219,15 @@ Warpcode 采用三层架构：
 │  内核 (agent/prompt/memory/tools/...)   │
 └──────────────────────────────────────────┘
 ```
+
+**构建产物**（两个独立发布物）：
+
+| 产物 | 目录 | 构建命令 | 用途 |
+|------|------|---------|------|
+| npm 包 `warpcode` | 根 `dist/` | `npm run build` | CLI/TUI，`npm install -g warpcode` |
+| VSCode 扩展 vsix | `vscode/dist/` | `npm run build:vscode` | 侧边栏 chat，`code --install-extension` |
+
+两个产物共享同一份 runtime/内核代码，只是入口和打包方式不同。构建产物都不进 git（见 `.gitignore`）。
 
 详见 [docs/architecture.md](docs/architecture.md)。
 

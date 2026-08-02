@@ -19,9 +19,22 @@ AgentLoom 是一个从零实现的本地编程 Agent Harness。项目刻意避�
 - 运行全部测试（watch 模式）：`npm test`
 - 以单次执行模式运行测试：`npm test -- --run`
 - 运行单个测试文件：`npm test -- --run test/basic.test.ts`
-- 执行类型检查：`npm run typecheck`
+- 执行类型检查（CLI + VSCode 扩展）：`npm run typecheck`
+- 构建 npm 包（输出到根 `dist/`）：`npm run build`
+- 构建 VSCode 扩展（输出到 `vscode/dist/`）：`npm run build:vscode`
+- watch 模式构建 VSCode 扩展：`npm run watch:vscode`
+- 打 VSCode vsix：`npm run package:vscode`
 
-当前还没有配置 build、lint 或 format 脚本。
+## 构建产物
+
+两个独立的发布物，共享同一份 runtime 代码：
+
+| 产物 | 输出目录 | 构建命令 | 用途 |
+|------|---------|---------|------|
+| npm 包 `warpcode` | 根 `dist/` | `npm run build` | CLI/TUI，`npm publish` 发布 |
+| VSCode 扩展 | `vscode/dist/` | `npm run build:vscode` | vsix，Marketplace 发布 |
+
+`vscode/dist/` 由 esbuild 打成两个 bundle（extension.js host + webview.js 前端），不进 git。根 `dist/` 是 tsc 按目录结构输出，也不进 git。两个目录不要混用。
 
 ## 本地配置
 
@@ -30,36 +43,38 @@ AgentLoom 是一个从零实现的本地编程 Agent Harness。项目刻意避�
 可从 [.env.example](.env.example) 复制：
 
 ```env
-AGENT_LOOM_PROVIDER=openai-compatible
-AGENT_LOOM_API_KEY=<api-key>
-AGENT_LOOM_MODEL=<model-name>
-AGENT_LOOM_BASE_URL=<openai-compatible-base-url>
+WARPCODE_PROVIDER=openai-compatible
+WARPCODE_API_KEY=<api-key>
+WARPCODE_MODEL=<model-name>
+WARPCODE_BASE_URL=<openai-compatible-base-url>
 ```
 
 约束：
 
 - CLI、main loop、session log 不应直接读取具体模型服务的专属配置。
-- 配置层统一读取 `AGENT_LOOM_*`，provider adapter 负责映射到 SDK 参数。
+- 配置层统一读取 `WARPCODE_*`，provider adapter 负责映射到 SDK 参数。
 - `.env` 已被 `.gitignore` 忽略，不应提交。
 
 网络检索为可选能力，默认不启用。如需启用，额外配置（详见 [.env.example](.env.example)）：
 
 ```env
-AGENT_LOOM_WEB_SEARCH_PROVIDER=tavily
-AGENT_LOOM_WEB_SEARCH_API_KEY=<api-key>
-# 可选：覆盖默认地址，用于代理 / 自建网关 / 国内中转
-AGENT_LOOM_WEB_SEARCH_BASE_URL=<custom-endpoint>
+WARPCODE_WEB_SEARCH_PROVIDER=tavily
+WARPCODE_WEB_SEARCH_API_KEY=<api-key>
+WARPCODE_WEB_SEARCH_BASE_URL=<custom-endpoint>
 ```
 
-不配置 `AGENT_LOOM_WEB_SEARCH_PROVIDER` 时，`web_search` / `web_fetch` 工具不注册，模型无法调用。
+不配置 `WARPCODE_WEB_SEARCH_PROVIDER` 时，`web_search` / `web_fetch` 工具不注册，模型无法调用。
+
+VSCode 扩展的配置通过 VSCode settings + SecretStorage，不读 `.env`（详见 [vscode/README.md](vscode/README.md)）。
 
 ## 架构概览
 
-当前结构（v0.11.5 三层架构：交互层 / Runtime 契约层 / 内核）：
+当前结构（三层架构：交互层 / Runtime 契约层 / 内核）：
 
 ```
 ┌──────────────────────────────────────────┐
-│  交互入口（src/cli/，未来 web/tui/ide）    │
+│  交互入口（src/entrypoints/）              │
+│  tui/ (Ink) · cli/ (readline) · vscode/  │
 │  只依赖 src/runtime/，不直接 import 内核   │
 └─────────────────┬────────────────────────┘
                   ↓ createRuntime() + 事件订阅
@@ -74,6 +89,17 @@ AGENT_LOOM_WEB_SEARCH_BASE_URL=<custom-endpoint>
 │  working-memory / tools / llm / ...）    │
 └──────────────────────────────────────────┘
 ```
+
+### VSCode 入口（`src/entrypoints/vscode/`，v0.18 新增）
+
+- `extension.ts`：扩展激活入口，注册 sidebar 和命令
+- `webview/provider.ts`：`WebviewViewProvider`，服务 HTML 和消息路由
+- `webview/runtime-host.ts`：持有 AgentRuntime，把 runtime 事件桥接成 postMessage
+- `webview/components/`：Preact 组件（Chat、ToolCard、PermissionPrompt、SetupForm）
+- `webview/lib/markdown.ts`：轻量 Markdown 渲染器（无外部依赖）
+- `bash-pty.ts`：`Pseudoterminal` 实现，让 bash 工具的输出实时显示在 VSCode 终端面板
+- `config.ts`：读 VSCode settings + SecretStorage，映射到 `process.env.WARPCODE_*`
+- 构建产物在 `vscode/dist/`，清单和 README 在 `vscode/`，vsix 打包用 `npm run package:vscode`
 
 ### Runtime 层（`src/runtime/`）- harness 对外契约（v0.11.5 新增）
 - `types.ts`：RuntimeEvents（对外公开的 12 个事件的 typed map）、CreateRuntimeOptions。
