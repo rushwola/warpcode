@@ -2,7 +2,7 @@
 
 All notable changes to AgentLoom are documented in this file.
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to semantic versioning for the npm `agent-loom` package. Pre-1.0 versions may still make breaking changes between minor versions; beta releases (`-beta.x`) are explicitly unsupported snapshots for early testing.
+The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to semantic versioning for the npm `@rushwola/agent-loom` package. Pre-1.0 versions may still make breaking changes between minor versions; beta releases (`-beta.x`) are explicitly unsupported snapshots for early testing.
 
 ## [Unreleased]
 
@@ -44,7 +44,7 @@ This is the first publicly testable release of AgentLoom. Earlier v0.1~v0.16.1 w
 - **Documentation**: new README quickstart, plus `docs/quickstart.md`, `docs/configuration.md`, `docs/usage.md`, `docs/security.md`, `docs/faq.md`, `docs/troubleshooting.md`
 - **Example project**: `examples/hello-agentloom/` with three guided tasks
 - **OSS scaffolding**: CONTRIBUTING.md, CHANGELOG.md, issue/PR templates, CODEOWNERS
-- npm package published as **`agent-loom`** with the **`loom`** binary, tagged `beta`
+- npm package published as **`@rushwola/agent-loom`** with the **`loom`** binary, tagged `beta`
 
 ### Changed in v0.17.0-beta.0
 
