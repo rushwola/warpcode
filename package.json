@@ -1,5 +1,5 @@
 {
-  "name": "@rushwola/agent-loom",
+  "name": "warpcode",
   "version": "0.17.0-beta.0",
   "description": "A from-scratch local coding agent harness.",
   "type": "module",
