@@ -24,20 +24,20 @@ describe("cli session 子命令解析器", () => {
   });
 
   describe("session 子命令", () => {
-    it("agentloom session list", () => {
+    it("agentwarpcode session list", () => {
       const result = parseSessionSubcommand(["session", "list"]);
       expect(result.type).toBe(SESSION_COMMAND.LIST);
       expect(result.cwd).toBe(process.cwd());
     });
 
-    it("agentloom session resume (无 id)", () => {
+    it("agentwarpcode session resume (无 id)", () => {
       const result = parseSessionSubcommand(["session", "resume"]);
       expect(result.type).toBe(SESSION_COMMAND.RESUME);
       expect("sessionId" in result).toBe(false);
       expect(result.cwd).toBe(process.cwd());
     });
 
-    it("agentloom session resume <id>", () => {
+    it("agentwarpcode session resume <id>", () => {
       const result = parseSessionSubcommand([
         "session",
         "resume",
@@ -49,13 +49,13 @@ describe("cli session 子命令解析器", () => {
       });
     });
 
-    it("agentloom session replay (无 id)", () => {
+    it("agentwarpcode session replay (无 id)", () => {
       const result = parseSessionSubcommand(["session", "replay"]);
       expect(result.type).toBe(SESSION_COMMAND.REPLAY);
       expect("sessionId" in result).toBe(false);
     });
 
-    it("agentloom session replay <id>", () => {
+    it("agentwarpcode session replay <id>", () => {
       const result = parseSessionSubcommand([
         "session",
         "replay",

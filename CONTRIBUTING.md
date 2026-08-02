@@ -67,7 +67,7 @@ src/               内核：agent/prompt/memory/working-memory/tools/llm/...
 ## 报告 bug
 
 - 用 GitHub Issues 的 bug report 模板
-- 贴上 `loom doctor --json` 的输出
+- 贴上 `warpcode doctor --json` 的输出
 - 写清复现步骤、期望/实际行为、操作系统和 shell 类型
 
 ## 安全漏洞

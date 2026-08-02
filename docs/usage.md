@@ -18,7 +18,7 @@ npm run dev -- --cwd /path/to/project
 npm run dev -- --name "重构 auth"
 ```
 
-全局安装（npm beta）后可用 `loom` 命令代替 `npm run dev --`。
+全局安装（npm beta）后可用 `warpcode` 命令代替 `npm run dev --`。
 
 ## TUI 快捷键
 
@@ -70,13 +70,13 @@ npm run dev -- --name "重构 auth"
 
 ```bash
 # 列出所有会话
-loom session list
+warpcode session list
 
 # 恢复某个会话
-loom session resume <session-id>
+warpcode session resume <session-id>
 
 # 只读回放会话（不改写日志）
-loom session replay <session-id>
+warpcode session replay <session-id>
 ```
 
 会话存在 `<workspace>/.agentloom/sessions/`，每个会话一个 `.jsonl` 日志加一个 `.meta.json`。
@@ -84,7 +84,7 @@ loom session replay <session-id>
 ## 诊断
 
 ```bash
-loom doctor                # 检查环境、配置、shell、网络
-loom doctor --json         # 结构化输出（反馈 bug 时贴上）
-loom doctor --skip-network # 跳过网络检查（离线环境）
+warpcode doctor                # 检查环境、配置、shell、网络
+warpcode doctor --json         # 结构化输出（反馈 bug 时贴上）
+warpcode doctor --skip-network # 跳过网络检查（离线环境）
 ```

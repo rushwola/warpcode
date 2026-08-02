@@ -1,5 +1,5 @@
 /**
- * `loom doctor` 命令：启动自检。
+ * `warpcode doctor` 命令：启动自检。
  *
  * 设计目标：让用户（和提交 issue 时的维护者）一眼看到"什么是好的、什么有警告、什么直接坏掉"，
  * 而不是让用户自己去猜为什么跑不起来。输出同时提供人类可读文本和 `--json` 结构化格式。
@@ -200,7 +200,7 @@ function renderText(report: DoctorReport): string {
   const hasFail = report.checks.some((c) => c.status === "fail");
   const hasWarn = report.checks.some((c) => c.status === "warn");
   if (hasFail) {
-    lines.push("Result: FAIL — fix the items marked ✗ above before running loom.");
+    lines.push("Result: FAIL — fix the items marked ✗ above before running warpcode.");
   } else if (hasWarn) {
     lines.push("Result: OK with warnings.");
   } else {

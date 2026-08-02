@@ -6,12 +6,12 @@ body:
     attributes:
       value: |
         Thanks for taking the time to file a bug! Please fill in the info below.
-        Before reporting, run `loom doctor --json` (or `npm run dev -- doctor --json`) and paste its output — it helps a lot.
+        Before reporting, run `warpcode doctor --json` (or `npm run dev -- doctor --json`) and paste its output — it helps a lot.
   - type: textarea
     id: doctor
     attributes:
       label: Doctor output
-      description: Paste the output of `loom doctor --json` (or `npm run dev -- doctor --json`).
+      description: Paste the output of `warpcode doctor --json` (or `npm run dev -- doctor --json`).
       render: json
     validations:
       required: true

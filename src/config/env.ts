@@ -6,7 +6,7 @@
  *   2. <cwd>/.env（项目级配置）
  *   3. ~/.agentloom/.env（用户全局配置，作为兜底）
  *
- * 全局安装（`npm install -g agent-loom`）后用户可能在任何目录敲 `loom`，
+ * 全局安装（`npm install -g agent-loom`）后用户可能在任何目录敲 `warpcode`，
  * 只找 <cwd>/.env 会导致没有项目级 .env 时启动失败。三级查找让用户可以把
  * API Key 统一放在 ~/.agentloom/.env，同时项目级 .env 仍能覆盖。
  *

@@ -27,6 +27,6 @@ Permission modes:
 Tips:
   - The first message in Plan Mode should describe the change you want planned.
   - Shift+Tab cycles permission modes in the TUI.
-  - Run \`loom doctor\` outside the session to diagnose setup issues.
+  - Run \`warpcode doctor\` outside the session to diagnose setup issues.
 
 Docs: https://github.com/rushwola/agent-loom/blob/main/docs/quickstart.md`;

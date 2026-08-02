@@ -5,7 +5,7 @@
 第一步永远是跑自检：
 
 ```bash
-loom doctor --skip-network   # 或 npm run dev -- doctor
+warpcode doctor --skip-network   # 或 npm run dev -- doctor
 ```
 
 ## 错误信息对照
@@ -30,7 +30,7 @@ loom doctor --skip-network   # 或 npm run dev -- doctor
 
 ### 启动后一直卡在 "Thinking"
 
-- 检查模型服务是否可达：`loom doctor`
+- 检查模型服务是否可达：`warpcode doctor`
 - 可能是 API Key 额度不足或 baseUrl 错误
 - 按 `Ctrl+C` 中断当前生成
 
@@ -51,7 +51,7 @@ AgentLoom 会根据 shell 类型自动转换路径（Git Bash `/c/...`、WSL `/m
 
 JSONL 有坏行时，reader 会跳过坏行继续加载而不是崩溃。如果某个 session 无法恢复，直接删除 `.agentloom/sessions/<id>.jsonl` 和对应的 `.meta.json`。
 
-### 全局安装后 `loom` 命令找不到
+### 全局安装后 `warpcode` 命令找不到
 
 - 确认 npm global bin 在 PATH 里：`npm bin -g`
 - 可能需要 `hash -r`（bash）或重开终端
@@ -61,7 +61,7 @@ JSONL 有坏行时，reader 会跳过坏行继续加载而不是崩溃。如果�
 
 以上都没解决？开 GitHub issue 并贴上：
 
-1. `loom doctor --json` 的输出
+1. `warpcode doctor --json` 的输出
 2. 操作系统和版本（`uname -a` 或 `winver`）
 3. 复现步骤
 4. 期望行为 vs 实际行为

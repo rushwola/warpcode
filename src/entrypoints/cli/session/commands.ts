@@ -34,7 +34,7 @@ export type TopLevelCommandType = typeof TOP_LEVEL_COMMAND[keyof typeof TOP_LEVE
  * 统一输出给用户的帮助信息，避免每个地方各写各的。
  */
 export const SESSION_CLI_USAGE = {
-  resume: "agentloom session resume <session-id>",
-  replay: "agentloom session replay <session-id>",
-  list: "agentloom session list",
+  resume: "warpcode session resume <session-id>",
+  replay: "warpcode session replay <session-id>",
+  list: "warpcode session list",
 } as const;

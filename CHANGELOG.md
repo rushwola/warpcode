@@ -30,7 +30,7 @@ This is the first publicly testable release of Warpcode. Earlier v0.1~v0.16.1 we
 
 ### Added in v0.17.0-beta.0
 
-- **`loom doctor`** self-diagnosis command (Node version, env config, shell, directory writability, optional network check; `--json` and `--skip-network` flags)
+- **`warpcode doctor`** self-diagnosis command (Node version, env config, shell, directory writability, optional network check; `--json` and `--skip-network` flags)
 - **Preflight checks** before interactive startup: fast-fail with actionable hints instead of crashing mid-run
 - **First-run welcome banner** (shown once per machine)
 - **`/help`** and **`/mode <name>`** slash commands in both TUI and CLI
@@ -44,7 +44,7 @@ This is the first publicly testable release of Warpcode. Earlier v0.1~v0.16.1 we
 - **Documentation**: new README quickstart, plus `docs/quickstart.md`, `docs/configuration.md`, `docs/usage.md`, `docs/security.md`, `docs/faq.md`, `docs/troubleshooting.md`
 - **Example project**: `examples/hello-agentloom/` with three guided tasks
 - **OSS scaffolding**: CONTRIBUTING.md, CHANGELOG.md, issue/PR templates, CODEOWNERS
-- npm package published as **`warpcode`** with the **`loom`** binary, tagged `beta`
+- npm package published as **`warpcode`** with the **`warpcode`** binary, tagged `beta`
 
 ### Changed in v0.17.0-beta.0
 

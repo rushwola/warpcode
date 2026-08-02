@@ -7,7 +7,7 @@
   "private": false,
   "main": "dist/main.js",
   "bin": {
-    "loom": "dist/main.js"
+    "warpcode": "dist/main.js"
   },
   "files": [
     "dist",

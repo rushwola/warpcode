@@ -20,12 +20,12 @@
 
 Agent 推理需要模型服务，但你可以：
 - 跑本地模型（Ollama/vLLM），完全离线
-- 用 `loom doctor --skip-network` 跳过网络检查
+- 用 `warpcode doctor --skip-network` 跳过网络检查
 - 不配置 web search 就没有外网检索
 
 ## 会话存在哪里？能删吗？
 
-存在 `<workspace>/.agentloom/sessions/`，每个会话一个 `.jsonl` 日志和 `.meta.json`。直接删除文件即可，或 `loom session list` 查看后手动删。
+存在 `<workspace>/.agentloom/sessions/`，每个会话一个 `.jsonl` 日志和 `.meta.json`。直接删除文件即可，或 `warpcode session list` 查看后手动删。
 
 ## 怎么让它读我自己的项目指令？
 
@@ -56,4 +56,4 @@ Agent 推理需要模型服务，但你可以：
 
 ## 启动报错怎么办？
 
-跑 `loom doctor`（或 `npm run dev -- doctor`），它会检查 Node 版本、环境变量、shell、目录权限并给出修复建议。还不行就查 [troubleshooting.md](troubleshooting.md) 或开 issue。
+跑 `warpcode doctor`（或 `npm run dev -- doctor`），它会检查 Node 版本、环境变量、shell、目录权限并给出修复建议。还不行就查 [troubleshooting.md](troubleshooting.md) 或开 issue。

@@ -37,10 +37,10 @@ export function runPreflight(): PreflightResult {
     if (error instanceof AgentLoomError) {
       errors.push(error.message);
       if (error.hint) hints.push(error.hint);
-      else hints.push("Run `loom doctor` for a detailed diagnosis.");
+      else hints.push("Run `warpcode doctor` for a detailed diagnosis.");
     } else {
       errors.push(error instanceof Error ? error.message : String(error));
-      hints.push("Run `loom doctor` for a detailed diagnosis.");
+      hints.push("Run `warpcode doctor` for a detailed diagnosis.");
     }
   }
 
@@ -78,6 +78,6 @@ export function preflightOrExit(): void {
   for (const hint of result.hints) {
     console.error(`\n  hint: ${hint}`);
   }
-  console.error("\nRun `loom doctor` for a full diagnosis.");
+  console.error("\nRun `warpcode doctor` for a full diagnosis.");
   process.exit(1);
 }
