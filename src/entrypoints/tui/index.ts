@@ -4,6 +4,7 @@
  * 与 CLI 的 runCliRuntime 对应，是 TUI 模式的入口函数。
  */
 
+import process from "node:process";
 import React from "react";
 import { render } from "ink";
 import type { AgentRuntime } from "../../runtime/agent-runtime.js";
@@ -14,6 +15,29 @@ import type {
   UserInputEvent,
 } from "../shared/interaction-port.js";
 import { App } from "./app.js";
+
+/**
+ * 检测是否运行在 macOS 自带 Terminal.app 下。
+ *
+ * Terminal.app 对 IME（中文/日文输入法）+ TUI raw mode 的组合有已知 bug，
+ * 切换输入法时可能触发 Terminal 自身崩溃（HIToolbox 内存错误）。
+ * 我们无法修复 Apple 的 bug，但能在启动时提醒用户，引导用 CLI 模式或换终端。
+ */
+function warnAboutTerminalApp(): void {
+  if (process.platform !== "darwin") return;
+  const termProgram = process.env.TERM_PROGRAM ?? "";
+  // Apple Terminal.app sets TERM_PROGRAM=Apple_Terminal. iTerm2 sets it to "iTerm.app".
+  if (termProgram === "Apple_Terminal") {
+    // 用 stderr 打印，避免污染可能的 stdout 管道；只在 TTY 下显示（非脚本/管道）。
+    if (process.stderr.isTTY) {
+      process.stderr.write(
+        "\n[warn] macOS Terminal.app + TUI + 中文输入法有已知冲突，切输入法时可能导致 Terminal 崩溃。\n" +
+          "       如遇此问题，请改用 `warpcode cli`、或换用 iTerm2/WezTerm/Ghostty。\n" +
+          "       详见 docs/troubleshooting.md。\n\n",
+      );
+    }
+  }
+}
 
 /**
  * TUI 专用的 InteractionPort 实现。
@@ -128,6 +152,7 @@ export class TuiInteractionPort implements InteractionPort {
  * 4. 清理：unmount Ink → close runtime → close port
  */
 export async function runTuiRuntime(runtime: AgentRuntime): Promise<void> {
+  warnAboutTerminalApp();
   const port = new TuiInteractionPort();
   const adapter = new RuntimeToUiAdapter(runtime, port);
 

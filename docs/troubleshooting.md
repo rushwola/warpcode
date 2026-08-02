@@ -57,6 +57,20 @@ JSONL 有坏行时，reader 会跳过坏行继续加载而不是崩溃。如果�
 - 可能需要 `hash -r`（bash）或重开终端
 - nvm 用户检查是否用了正确的 Node 版本
 
+### 切换中文输入法时终端崩溃（macOS）
+
+**症状**：在 TUI 模式（默认）下用五笔/拼音等输入法，一切换到中文整个终端闪退或崩溃，crash report 显示 `Terminal.app` 的 HIToolbox/libsystem_malloc 错误。
+
+**原因**：这是 macOS 自带 Terminal.app 和终端 TUI 框架（Ink）在输入法菜单上的已知冲突，不是 Warpcode 的 bug。
+
+**解决方法**（三选一）：
+
+1. **用 CLI 模式**（立刻可用）：`warpcode cli`，用传统 readline 行输入，不启用 TUI 的 raw mode，不与输入法冲突
+2. **换终端**：推荐 [iTerm2](https://iterm2.com/)、[WezTerm](https://wezfurlong.org/wezterm/)、[Ghostty](https://ghostty.org/)，它们对 IME + TUI 的兼容性都比 Terminal.app 好
+3. **在别处打好中文再粘贴**：在备忘录/浏览器里输入完复制粘贴到 Warpcode 输入框
+
+这个问题在 [GitHub issue 上有跟踪](https://github.com/rushwola/agent-loom/issues)；如果换终端后仍有问题，请反馈。
+
 ## 反馈 bug
 
 以上都没解决？开 GitHub issue 并贴上：
