@@ -139,7 +139,7 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
     // HMR). esbuild could bundle this separately, but a small inline app is
     // enough to validate the runtime bridge.
     const scriptUri = webview.asWebviewUri(
-      vscode.Uri.joinPath(this.extensionUri, "dist-vscode", "webview.js"),
+      vscode.Uri.joinPath(this.extensionUri, "dist", "webview.js"),
     );
     const isProd = true; // Vite dev mode added later when building UI
 
