@@ -31,7 +31,7 @@
       }
     ],
     "viewsContainers": {
-      "activitybar": [
+      "auxiliarypanel": [
         {
           "id": "warpcode-sidebar",
           "title": "Warpcode",
