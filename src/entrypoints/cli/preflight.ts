@@ -9,8 +9,7 @@
  * 这样可以避免用户启动后等半天在第一次模型调用时才看到"API key 缺失"这类错误。
  */
 
-import { loadEnv } from "../../config/env.js";
-import { getShellProvider } from "../../shell/shell-provider-factory.js";
+import { loadEnv, getShellProvider } from "../../runtime/index.js";
 import { WarpcodeError } from "../../utils/errors.js";
 import { versionAtLeast } from "./version-util.js";
 

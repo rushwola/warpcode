@@ -18,8 +18,8 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import * as vscode from "vscode";
-import { getShellProvider, setShellProvider } from "../../shell/shell-provider-factory.js";
-import type { ShellProvider } from "../../shell/shell-provider.js";
+import { getShellProvider, setShellProvider } from "../../runtime/index.js";
+import type { ShellProvider } from "../../runtime/index.js";
 
 type ExecResult = {
   exitCode: number | null;

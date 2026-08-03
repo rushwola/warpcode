@@ -12,9 +12,8 @@
 
 import { createInterface } from "node:readline";
 import { runCliRuntime } from "../repl.js";
-import { createRuntime } from "../../../runtime/index.js";
-import { getLastSession } from "../../../session/manager.js";
-import type { SessionMetadata } from "../../../persistence/session-metadata.js";
+import { createRuntime, getLastSession } from "../../../runtime/index.js";
+import type { SessionMetadata } from "../../../runtime/types.js";
 import { runTuiRuntime } from "../../tui/index.js";
 import { printWelcomeIfNeeded } from "../welcome.js";
 import { shouldForceCliForTerminal, terminalFallbackMessage } from "../../terminal-compat.js";
@@ -82,7 +81,7 @@ export async function runNewSessionFlow(
   printWelcomeIfNeeded(effectiveCwd);
 
   // 如果用户没有指定名字，检测最近会话并询问是否继续
-  const lastSession = await getLastSession(effectiveCwd);
+  const lastSession = await getLastSession({ cwd: effectiveCwd });
   if (lastSession && !name) {
     const shouldContinue = await promptContinueLastSession(lastSession);
     if (shouldContinue) {

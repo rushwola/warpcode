@@ -20,6 +20,7 @@ import { join, relative } from "node:path";
 import type {
   LlmMessage,
   PermissionPrompt,
+  PermissionMode,
   TodoItem,
   LoadedProjectInstructions,
   LoadedMemory,
@@ -27,7 +28,6 @@ import type {
 import type { AgentRuntime } from "../../runtime/index.js";
 import { WarpcodeError } from "../../utils/errors.js";
 import { HELP_TEXT } from "../shared/help-text.js";
-import type { PermissionMode } from "../../permissions/types.js";
 
 // ─── 纯展示辅助函数 ──────────────────────────────────────────────
 

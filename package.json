@@ -22,7 +22,8 @@
     "package:vscode": "npm run build:vscode && cd vscode && vsce package --no-dependencies --no-git-tag-version -o ../warpcode-vscode.vsix",
     "prepublishOnly": "npm run build",
     "test": "vitest",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.vscode.json --noEmit"
+    "check:boundaries": "node scripts/check-boundaries.mjs",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.vscode.json --noEmit && npm run check:boundaries"
   },
   "engines": {
     "node": ">=22.0.0"

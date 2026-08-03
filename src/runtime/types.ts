@@ -10,6 +10,7 @@ import type {
   LlmToolResultContent,
   LlmUsage,
   LlmMessage,
+  LlmContentBlock,
 } from "../llm/provider.js";
 import type { PrepareForInferenceResult } from "../working-memory/context.js";
 import type { TodoItem } from "../working-memory/todo/types.js";
@@ -18,6 +19,8 @@ import type { LoadedProjectInstructions } from "../memory/instructions/types.js"
 import type { AgentStopReason } from "../agent/run-agent.js";
 import type { HookExecutionResult } from "../hooks/types.js";
 import type { MemoryEntry, LoadedMemory } from "../memory/episodic/types.js";
+import type { SessionMetadata } from "../persistence/session-metadata.js";
+import type { SessionLogEvent } from "../persistence/session-log.js";
 
 // Re-export 事件系统共享的数据类型，供 entrypoints 层使用。
 // entrypoints/ 只应该依赖 runtime/，不直接 import agent/llm/permissions 等核心模块。
@@ -26,6 +29,7 @@ export type {
   LlmToolResultContent,
   LlmUsage,
   LlmMessage,
+  LlmContentBlock,
   PrepareForInferenceResult,
   TodoItem,
   PermissionPrompt,
@@ -35,6 +39,8 @@ export type {
   MemoryEntry,
   LoadedProjectInstructions,
   LoadedMemory,
+  SessionMetadata,
+  SessionLogEvent,
 };
 
 /**

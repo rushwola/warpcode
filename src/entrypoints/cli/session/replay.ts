@@ -1,6 +1,5 @@
-import { readSessionEvents } from "../../../persistence/session-reader.js";
-import { readSessionMetadata } from "../../../persistence/session-metadata.js";
-import type { SessionLogEvent } from "../../../persistence/session-log.js";
+import { readSessionEvents, readSessionMetadata } from "../../../runtime/index.js";
+import type { SessionLogEvent } from "../../../runtime/types.js";
 
 /**
  * 回放指定会话。

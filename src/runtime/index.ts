@@ -47,3 +47,24 @@ export async function createRuntime(
 // Re-export 核心类和类型
 export { AgentRuntime } from "./agent-runtime.js";
 export { TypedEventEmitter } from "./typed-emitter.js";
+
+// 会话管理 API（list/read/rename/delete/clear/readEvents）
+export {
+  listSessions,
+  readSessionMetadata,
+  renameSession,
+  deleteSession,
+  clearAllSessions,
+  readSessionEvents,
+  getLastSession,
+} from "./sessions.js";
+export type { SessionMetadata, SessionLogEvent } from "./sessions.js";
+
+// 启动自检需要的基础能力（CLI preflight/doctor 用）
+export { loadEnv } from "../config/env.js";
+export { getShellProvider, setShellProvider } from "../shell/shell-provider-factory.js";
+export type { ShellProvider, ShellType } from "../shell/shell-provider.js";
+
+// LLM 消息工具函数（TUI history-loader 等用）和类型
+export { getMessageText, getToolCalls } from "../llm/provider.js";
+export type { LlmContentBlock } from "../llm/provider.js";

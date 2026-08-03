@@ -7,9 +7,9 @@
  * to the webview as JSON-serializable messages.
  */
 
-import { createRuntime } from "../../../runtime/index.js";
+import { createRuntime, readSessionMetadata } from "../../../runtime/index.js";
 import { log, error } from "../logger.js";
-import type { AgentRuntime } from "../../../runtime/agent-runtime.js";
+import type { AgentRuntime } from "../../../runtime/index.js";
 import type {
   PermissionPrompt,
   PermissionMode,
@@ -18,9 +18,8 @@ import type {
   LlmToolCallContent,
   LlmToolResultContent,
   LlmMessage,
+  SessionMetadata,
 } from "../../../runtime/types.js";
-import { readSessionMetadata } from "../../../persistence/session-metadata.js";
-import type { SessionMetadata } from "../../../persistence/session-metadata.js";
 import type { UiSettings } from "../ui-settings.js";
 
 /** UI 设置在消息中传输的格式（与 UiSettings 同形，这里单独定义是为了

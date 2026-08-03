@@ -16,7 +16,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { Box, Text, useInput, useStdout } from "ink";
-import type { AgentRuntime } from "../../runtime/agent-runtime.js";
+import type { AgentRuntime } from "../../runtime/index.js";
 import type { TuiInteractionPort } from "./index.js";
 import { useUiEvents } from "./hooks/use-ui-events.js";
 import { useTerminalSize } from "./hooks/use-terminal-size.js";
@@ -37,7 +37,7 @@ import { TodoPanel } from "./components/todo-panel.js";
 import { parseMouseEvents, containsMouseEvents, ENABLE_MOUSE, DISABLE_MOUSE } from "../shared/mouse-events.js";
 import { useStdin } from "ink";
 import { HELP_TEXT } from "../shared/help-text.js";
-import type { PermissionMode } from "../../permissions/types.js";
+import type { PermissionMode } from "../../runtime/types.js";
 
 type AppProps = {
   readonly runtime: AgentRuntime;

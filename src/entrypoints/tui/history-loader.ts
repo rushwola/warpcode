@@ -4,8 +4,8 @@
  * resume session 时调用，把历史会话记录转为 TUI 可渲染的消息流。
  */
 
-import type { LlmMessage, LlmContentBlock } from "../../llm/provider.js";
-import { getMessageText, getToolCalls } from "../../llm/provider.js";
+import type { LlmMessage, LlmContentBlock } from "../../runtime/types.js";
+import { getMessageText, getToolCalls } from "../../runtime/index.js";
 import { summarizeToolInputForUi } from "../shared/ui-adapter.js";
 import type { Message } from "./state.js";
 

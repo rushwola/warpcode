@@ -35,14 +35,14 @@
  * 未来 CLI 迁移到 InteractionPort 后可考虑让 AgentRuntime 直接 emit UiEvent。
  */
 
-import type { AgentRuntime } from "../../runtime/agent-runtime.js";
+import type { AgentRuntime } from "../../runtime/index.js";
 import type { RuntimeEvents, MemoryEntry } from "../../runtime/types.js";
 import type {
   InteractionPort,
   UiEvent,
   UserInputEvent,
 } from "./interaction-port.js";
-import { TypedEventEmitter } from "../../runtime/typed-emitter.js";
+import { TypedEventEmitter } from "../../runtime/index.js";
 
 // ─── 工具摘要格式化 ──────────────────────────────────────────────
 

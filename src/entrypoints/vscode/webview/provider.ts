@@ -6,14 +6,14 @@
  */
 
 import * as vscode from "vscode";
-import { ensureEnv, readConfig, writeConfig, getConfigPath } from "../config.js";
-import { readUiSettings, writeUiSettings } from "../ui-settings.js";
 import {
   listSessions,
   deleteSession,
   renameSession,
   clearAllSessions,
-} from "../../../persistence/session-metadata.js";
+} from "../../../runtime/index.js";
+import { ensureEnv, readConfig, writeConfig, getConfigPath } from "../config.js";
+import { readUiSettings, writeUiSettings } from "../ui-settings.js";
 import { BashPseudoTerminal } from "../bash-pty.js";
 import { log, error } from "../logger.js";
 import {

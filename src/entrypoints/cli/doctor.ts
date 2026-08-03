@@ -16,8 +16,7 @@ import { accessSync, constants as fsConstants, existsSync, mkdirSync, writeFileS
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-import { loadEnv } from "../../config/env.js";
-import { getShellProvider } from "../../shell/shell-provider-factory.js";
+import { loadEnv, getShellProvider } from "../../runtime/index.js";
 import { WarpcodeError } from "../../utils/errors.js";
 import { productName, productVersion, repositoryUrl } from "../../utils/product.js";
 import { versionAtLeast } from "./version-util.js";

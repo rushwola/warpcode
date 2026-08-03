@@ -13,7 +13,7 @@ import { h } from "preact";
 import { useCallback, useEffect, useState } from "preact/hooks";
 import { vscode as getApi } from "../lib/vscode.js";
 import type { HostToWebviewMessage } from "../runtime-host.js";
-import type { SessionMetadata } from "../../../../persistence/session-metadata.js";
+import type { SessionMetadata } from "../../../../runtime/types.js";
 import { formatRelativeTime } from "../lib/time.js";
 
 const api = getApi();

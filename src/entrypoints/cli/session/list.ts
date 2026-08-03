@@ -1,4 +1,4 @@
-import { getAllSessions } from "../../../session/manager.js";
+import { listSessions } from "../../../runtime/index.js";
 
 /**
  * 列出所有会话。
@@ -9,7 +9,7 @@ import { getAllSessions } from "../../../session/manager.js";
  * @param cwd - 工作区根目录（必填，用于定位 session 存储目录）
  */
 export async function listSessionsCli(cwd: string): Promise<void> {
-  const sessions = await getAllSessions(cwd);
+  const sessions = await listSessions({ cwd });
 
   if (sessions.length === 0) {
     console.log("暂无会话记录");

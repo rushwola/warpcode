@@ -7,7 +7,7 @@
 import process from "node:process";
 import React from "react";
 import { render } from "ink";
-import type { AgentRuntime } from "../../runtime/agent-runtime.js";
+import type { AgentRuntime } from "../../runtime/index.js";
 import { RuntimeToUiAdapter } from "../shared/ui-adapter.js";
 import type {
   InteractionPort,
