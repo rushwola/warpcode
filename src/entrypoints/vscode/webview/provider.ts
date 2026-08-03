@@ -23,6 +23,7 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
   constructor(
     private readonly extensionUri: vscode.Uri,
     private readonly secrets: vscode.SecretStorage,
+    private readonly context: vscode.ExtensionContext,
   ) {}
 
   async resolveWebviewView(
@@ -74,8 +75,22 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
       this.view?.webview.postMessage({ type: "runtime_failed", error: "Missing configuration." } satisfies HostToWebviewMessage);
       return;
     }
-    const cwd =
-      vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? process.cwd();
+    // cwd is the workspace root when a folder is open. If no folder is
+    // open (single-file mode), fall back to the extension's global storage
+    // path so sessions and .warpcode/ data have somewhere writable to live.
+    // process.cwd() in an extension host is often "/" (read-only), which
+    // causes ENOENT/EACCES errors when creating .warpcode/sessions.
+    const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    // globalStorageUri is a per-extension directory VSCode manages; it
+    // exists for the lifetime of the extension and is always writable.
+    // We mkdir it defensively because it may not exist on first run.
+    const globalStoragePath = this.context.globalStorageUri.fsPath;
+    try {
+      await vscode.workspace.fs.createDirectory(this.context.globalStorageUri);
+    } catch {
+      // ignore — if it already exists or can't be created, we fall back
+    }
+    const cwd = workspaceRoot ?? globalStoragePath ?? process.env.HOME ?? process.cwd();
 
     // Set up a PseudoTerminal that tees bash output into the VSCode Terminal
     // panel. The BashPseudoTerminal constructor also wraps getShellProvider()

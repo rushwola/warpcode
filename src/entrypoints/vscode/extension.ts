@@ -12,7 +12,7 @@ import { WarpcodeViewProvider } from "./webview/provider.js";
 let provider: WarpcodeViewProvider | undefined;
 
 export function activate(context: vscode.ExtensionContext): void {
-  provider = new WarpcodeViewProvider(context.extensionUri, context.secrets);
+  provider = new WarpcodeViewProvider(context.extensionUri, context.secrets, context);
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider(
       "warpcode.chatView",
