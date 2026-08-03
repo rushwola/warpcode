@@ -3,41 +3,62 @@
 [![Node](https://img.shields.io/badge/node-%3E%3D22-brightgreen)](https://nodejs.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey)](#platform-support)
-[![Version](https://img.shields.io/badge/version-0.17.0--beta.0-orange)](CHANGELOG.md)
+[![VS Code Marketplace](https://img.shields.io/badge/vscode-marketplace-blue)](https://marketplace.visualstudio.com/items?itemName=rushwola.warpcode)
 
 > A from-scratch, local coding agent harness — no LangChain, no managed runtime. Read the source and understand how every part of a coding agent works.
 
 **Warpcode** 是一个用 TypeScript 从零实现的本地编程智能体运行时。它不是聊天机器人，也不是对现成 agent 框架的封装，而是把 Claude Code / opencode 这类工具背后的核心机制（agent loop、tool use、权限系统、上下文管理、session、memory、skills、hooks、subagent）全部亲手实现一遍，目标是成为**可读、可改、可二次构建**的 coding agent harness 参考实现。
 
+> **📌 主要界面：VS Code 扩展。** 日常使用推荐安装 [VS Code 扩展](https://marketplace.visualstudio.com/items?itemName=rushwola.warpcode)，在侧边栏里聊天、看 diff、审批命令、管理历史会话。CLI/TUI 仍可运行但**不再主动维护**，新功能只在 VS Code 扩展里提供。
+
 ---
 
-## 5 分钟快速开始
+## 5 分钟快速开始（VS Code 扩展）
 
-### 环境要求
+### 1. 安装扩展
 
-- **Node.js 22+**（`node -v` 检查）
-- **Git**
-- **POSIX shell**：macOS/Linux 自带；Windows 装 [Git for Windows](https://git-scm.com) 或 [WSL2](https://learn.microsoft.com/windows/wsl/install)
+在 VS Code 里打开扩展面板（`Cmd+Shift+X` / `Ctrl+Shift+X`），搜索 **Warpcode**，点 Install；或直接访问 [Marketplace 页面](https://marketplace.visualstudio.com/items?itemName=rushwola.warpcode) 安装。
 
-### 1. 安装
+### 2. 配置 API Key
 
-**npm 全局安装（推荐）：**
+安装后：
+1. 点右侧边栏的 **Warpcode** 图标打开聊天面板
+2. 点右上角 **⚙️** 打开设置
+3. 填入：
+   - **Model** — 如 `deepseek-chat`、`gpt-4o`、你的模型名
+   - **Base URL** — OpenAI 兼容的 endpoint，如 `https://api.deepseek.com/v1`
+   - **API Key** — 你的服务商 API Key
+4. 点 **Save**
+
+配置保存在 `~/.warpcode/.env`，与 CLI 共用。Warpcode 使用 **OpenAI-compatible** 协议，可对接任何兼容该协议的模型服务（OpenAI、DeepSeek、Moonshot、本地 vLLM/Ollama 等）。
+
+### 3. 开始聊天
+
+在输入框里直接说话，按回车发送：
+
+```
+请阅读 src/main.ts，并用一句话告诉我它做了什么。
+```
+
+Agent 会请求工具权限——按提示点 Approve，它就读取并分析文件。
+
+点标题栏的 **+ New** 新建会话、**📜** 查看历史会话、**⚙️** 改设置。`/help` 查看所有斜杠命令。
+
+### 诊断问题
+
+如果扩展启动失败，打开 VS Code 的 **Output** 面板，右上角选 **Warpcode** 频道查看日志。
+
+---
+
+## 命令行使用（不再维护，仅供参考）
+
+### 安装与配置
 
 ```bash
 npm install -g warpcode@beta
 ```
 
-**或从源码运行（开发者）：**
-
-```bash
-git clone https://github.com/rushwola/agent-loom.git
-cd agent-loom
-npm install
-```
-
-### 2. 配置 API Key
-
-把 key 放在 `~/.warpcode/.env`（全局安装后任何目录都能用）：
+把 API Key 放在 `~/.warpcode/.env`：
 
 ```bash
 mkdir -p ~/.warpcode
@@ -48,48 +69,18 @@ WARPCODE_BASE_URL=https://your-openai-compatible-endpoint/v1
 EOF
 ```
 
-Warpcode 使用 **OpenAI-compatible** 协议，可对接任何兼容该协议的模型服务（OpenAI、DeepSeek、Moonshot、本地 vLLM/Ollama 等）。完整配置见 [.env.example](.env.example)。
-
-> 从源码运行的用户：也可以在项目根目录 `cp .env.example .env` 编辑项目级配置。
-
-### 3. 启动
+启动：
 
 ```bash
-warpcode            # 全局安装
-# 或：npm run dev   # 源码方式
+warpcode            # 进入 TUI
+warpcode session list   # 列出历史会话
+warpcode doctor         # 诊断问题
 ```
 
-首次启动会显示欢迎信息。试试输入：
+CLI/TUI 的完整文档见 [docs/usage.md](docs/usage.md)。
 
-```
-请阅读 src/main.ts，并用一句话告诉我它做了什么。
-```
+> ⚠️ CLI/TUI 仍可运行，但已不再主动维护，新功能只在 VS Code 扩展中提供。
 
-Agent 会请求 `read_file` 权限——TUI 底部按提示批准，它会读取并分析文件。
-
-输入 `/help` 查看所有斜杠命令，`/exit` 退出。
-
-### 4. 诊断问题
-
-如果启动失败：
-
-```bash
-warpcode doctor
-```
-
-它会检查 Node 版本、API key、shell、目录权限、网络，并给出具体修复建议。加 `--json` 可输出结构化结果（反馈 bug 时贴上）。
-
-### 5. VSCode 扩展
-
-除了 TUI/CLI，Warpcode 也提供 VSCode 扩展：
-
-- 侧边栏 chat 界面，Preact 渲染，流式 Markdown
-- 文件读写工具内联 diff 预览，Approve/Deny 按钮
-- Bash 命令在 VSCode 终端面板实时显示
-- API key 存在 VSCode SecretStorage（加密）
-- **中文输入法完美支持**（webview 由 Chromium 处理输入，绕过 macOS Terminal.app 的 IME 闪退 bug）
-
-扩展开发与打包说明见 [vscode/README.md](vscode/README.md)。本地调试按 F5；打 vsix：`npm run package:vscode`。
 
 ---
 
@@ -108,8 +99,8 @@ warpcode doctor
 - **Skills**：内置四个技能 + 项目级 `.warpcode/skills/`，按任务激活
 - **Hooks**：生命周期扩展点（before/after tool call、file write、user turn）
 - **Read-only Subagent**：并行只读子 agent，隔离上下文，只回传摘要
-- **TUI**：基于 Ink 的终端界面（流式输出、tool call 展示、diff 预览、权限审批）
-- **VSCode 扩展**：侧边栏 chat、内联 diff 审批、bash 终端集成（见 [vscode/README.md](vscode/README.md)）
+- **VS Code 扩展**（主要界面）：侧边栏 chat、会话历史、外观设置、bash 终端集成、文件工具一键打开（见 [vscode/README.md](vscode/README.md)，[Marketplace 安装](https://marketplace.visualstudio.com/items?itemName=rushwola.warpcode)）
+- **TUI / CLI**（不再主动维护）：基于 Ink 的终端界面和命令行仍可使用，但新功能只在 VS Code 扩展里提供
 
 ## 它不是什么
 
@@ -220,14 +211,14 @@ Warpcode 采用三层架构：
 └──────────────────────────────────────────┘
 ```
 
-**构建产物**（两个独立发布物）：
+**构建产物**：
 
-| 产物 | 目录 | 构建命令 | 用途 |
-|------|------|---------|------|
-| npm 包 `warpcode` | 根 `dist/` | `npm run build` | CLI/TUI，`npm install -g warpcode` |
-| VSCode 扩展 vsix | `vscode/dist/` | `npm run build:vscode` | 侧边栏 chat，`code --install-extension` |
+| 产物 | 目录 | 构建命令 | 发布方式 | 维护状态 |
+|------|------|---------|---------|---------|
+| **VS Code 扩展**（主要） | `vscode/dist/` | `npm run build:vscode` | [Marketplace](https://marketplace.visualstudio.com/items?itemName=rushwola.warpcode) | ✅ 活跃维护 |
+| npm 包 `warpcode`（CLI/TUI） | 根 `dist/` | `npm run build` | `npm install -g warpcode` | ⚠️ 不再主动维护 |
 
-两个产物共享同一份 runtime/内核代码，只是入口和打包方式不同。构建产物都不进 git（见 `.gitignore`）。
+两个产物共享同一份 runtime/内核代码，只是入口和打包方式不同。构建产物都不进 git（见 `.gitignore`）。新功能优先在 VS Code 扩展里提供。
 
 详见 [docs/architecture.md](docs/architecture.md)。
 
@@ -237,7 +228,8 @@ Warpcode 采用三层架构：
 |------|------|
 | [快速开始](docs/quickstart.md) | 安装、配置、第一个任务的详细步骤 |
 | [配置参考](docs/configuration.md) | 所有环境变量、`.warpcode/` 目录结构 |
-| [使用手册](docs/usage.md) | TUI/CLI 操作、斜杠命令、权限模式 |
+| [使用手册](docs/usage.md) | TUI/CLI 操作（不再维护）、斜杠命令、权限模式 |
+| [VS Code 扩展发布指南](docs/vscode-publishing.md) | 如何构建、打包、发布 VS Code 扩展 |
 | [安全说明](docs/security.md) | 权限模型、secret 脱敏、信任边界 |
 | [FAQ](docs/faq.md) | 常见问题 |
 | [故障排查](docs/troubleshooting.md) | 错误信息对照和解决方法 |

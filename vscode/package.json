@@ -1,10 +1,29 @@
 {
   "name": "warpcode",
   "displayName": "Warpcode",
-  "description": "A from-scratch local coding agent harness, as a VSCode extension.",
+  "description": "A from-scratch local coding agent harness — chat with an AI that can read/write files, run commands, and search your code, all from the sidebar.",
   "version": "0.18.0",
   "publisher": "rushwola",
   "license": "MIT",
+  "icon": "media/icon.png",
+  "homepage": "https://gitee.com/lei-yang-x/agent-loom",
+  "repository": {
+    "type": "git",
+    "url": "https://gitee.com/lei-yang-x/agent-loom"
+  },
+  "bugs": {
+    "url": "https://gitee.com/lei-yang-x/agent-loom/issues"
+  },
+  "keywords": [
+    "ai",
+    "agent",
+    "llm",
+    "coding",
+    "chat",
+    "assistant",
+    "deepseek",
+    "openai"
+  ],
   "engines": {
     "vscode": "^1.85.0"
   },

@@ -1,46 +1,59 @@
-# Warpcode
+# Warpcode for VS Code
 
-A from-scratch local coding agent that lives in your VSCode sidebar. Chat with your codebase, let it read/edit files, run commands, and review diffs before they're applied.
+A from-scratch, local coding agent that lives in your sidebar. Chat with an AI that can read and edit files, run commands, and search your code — without any managed runtime or closed-source agent framework.
 
-Warpcode is built without frameworks like LangChain or Copilot — just a hand-written agent loop, OpenAI-compatible LLM API, and explicit permission prompts.
+Warpcode uses the **OpenAI-compatible API**, so it works with any compatible model provider: OpenAI, DeepSeek, Moonshot, local vLLM/Ollama, and more. Your API key and settings live in a simple local `.env` file shared with the [Warpcode CLI](https://gitee.com/lei-yang-x/agent-loom).
 
 ## Features
 
-- 💬 Chat with your project via an OpenAI-compatible LLM (OpenAI, DeepSeek, Ollama, vLLM, etc.)
-- 📁 Reads, edits, and writes files with inline diffs and Approve/Deny
-- 🖥️ Runs bash commands in a dedicated VSCode terminal with real-time output
-- 🔍 Glob/grep/search built in
-- 📝 Todo list, plan mode, skills, and memory
-- 🔑 API keys stored in VSCode's encrypted SecretStorage
+- 💬 **Chat in the sidebar** — ask questions, get explanations, write code
+- 🛠️ **Real tools** — read/write/edit files, list files, grep, glob, and run bash commands
+- 🔒 **Permission prompts** — approve or deny each file edit and command before it runs
+- 📜 **Session history** — browse, resume, rename, and delete past conversations
+- ⚙️ **Built-in settings page** — configure model, base URL, API key, and appearance (font sizes, compact mode, timestamps) without touching config files
+- 🧵 **Chronological timeline** — text and tool calls display in the order they actually happen
+- 🎨 **Follows your VS Code theme**
+- 🔓 **Open source (MIT)** — read and modify every part
 
 ## Setup
 
 1. Install the extension
-2. Open the Warpcode sidebar (activity bar icon)
-3. On first run, enter your model name, base URL, and API key
-4. Start chatting
+2. Open the Warpcode sidebar (the **Warpcode** icon in the right-side sidebar)
+3. Click the **⚙️ Settings** button
+4. Fill in:
+   - **Model** — e.g. `deepseek-chat`, `gpt-4o`, `your-model`
+   - **Base URL** — your OpenAI-compatible endpoint, e.g. `https://api.deepseek.com/v1`
+   - **API Key** — your provider API key
+5. Click **Save** and start chatting
+
+Settings are saved to `~/.warpcode/.env`, shared with the Warpcode CLI.
+
+## Usage
+
+- Type a message and press **Enter** to send (**Shift+Enter** for a newline)
+- Type `/` for slash commands:
+  - `/clear` — clear the current conversation
+  - `/mode <name>` — switch permission mode (`default`, `acceptEdits`, `plan`, `bypassPermissions`, `dontAsk`)
+  - `/help` — show all commands
+- Click **+ New** to start a new session
+- Click the **📜 History** button to browse and resume past conversations
+- File tools show an **Open** button to jump to the file; the **bash** tool shows a **Terminal** button for live output
 
 ## Commands
 
 - **Warpcode: Open Chat** — focus the sidebar
 - **Warpcode: Reload Session** — restart the current session
 
-## Keyboard
+## Requirements
 
-- **Enter** — send message
-- **Shift+Enter** — newline
-- `/clear` — clear chat history
-- `/mode <name>` — switch permission mode (default, acceptEdits, bypass, plan, dontAsk)
-
-## Why a VSCode extension?
-
-The CLI/TUI build of Warpcode has a known issue with macOS Terminal.app + Chinese input methods (IME) that crashes Terminal. The VSCode extension sidesteps this entirely because input is handled by Chromium, so Wubi/Pinyin/etc. work perfectly.
+- VS Code 1.85 or newer
+- An API key for an OpenAI-compatible model provider
 
 ## Privacy
 
-- Your API key is stored in VSCode SecretStorage (encrypted at rest)
-- Code is sent only to the LLM endpoint you configure
-- No telemetry
+- Your code and conversations stay on your machine.
+- API keys are stored locally in `~/.warpcode/.env`, never sent anywhere except your configured model endpoint.
+- No telemetry, no accounts, no cloud.
 
 ## License
 
