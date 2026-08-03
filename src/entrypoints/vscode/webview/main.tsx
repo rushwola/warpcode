@@ -6,25 +6,14 @@
  */
 
 import { render, h } from "preact";
-import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useState } from "preact/hooks";
 import type { HostToWebviewMessage } from "./runtime-host.js";
 import { Chat } from "./components/Chat.js";
 import { SettingsPage } from "./components/SettingsPage.js";
+import { SessionHistoryPage } from "./components/SessionHistoryPage.js";
 import type { PermissionPrompt, PermissionMode } from "../../../runtime/types.js";
-
-type ToolInvocation = {
-  toolCallId: string;
-  name: string;
-  input: unknown;
-  status: "running" | "succeeded" | "failed";
-  output?: string;
-  isError?: boolean;
-  durationMs?: number;
-};
-
-type ChatMessage =
-  | { id: string; role: "user"; text: string }
-  | { id: string; role: "assistant"; text: string; done: boolean; tools: ToolInvocation[] };
+import type { TimelineItem } from "./components/types.js";
+import type { UiSettingsPayload } from "./runtime-host.js";
 
 type PermissionRequest = {
   requestId: string;
@@ -34,19 +23,31 @@ type PermissionRequest = {
 import { vscode } from "./lib/vscode.js";
 const api = vscode();
 
+/**
+ * 把 UI 设置应用到 document.documentElement 上（CSS 变量）。
+ * 这样 CSS 里直接用 var(--chat-font-size) 等就能响应设置变化。
+ */
+function applyUiSettings(s: UiSettingsPayload): void {
+  const root = document.documentElement;
+  root.style.setProperty("--chat-font-size", `${s.chatFontSize}px`);
+  root.style.setProperty("--input-font-size", `${s.inputFontSize}px`);
+  root.style.setProperty("--msg-max-width", `${s.messageWidthPercent}%`);
+  root.classList.toggle("compact-mode", s.compactMode);
+  root.classList.toggle("show-timestamps", s.showTimestamps);
+}
+
 export function App() {
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [items, setItems] = useState<TimelineItem[]>([]);
   const [status, setStatus] = useState<string>("idle");
   const [error, setError] = useState<string | null>(null);
   const [permission, setPermission] = useState<PermissionRequest | null>(null);
   const [mode, setMode] = useState<PermissionMode | null>(null);
-  // 当前视图：chat 或 settings
-  const [view, setView] = useState<"chat" | "settings">("chat");
+  // 当前视图：chat / settings / history
+  const [view, setView] = useState<"chat" | "settings" | "history">("chat");
   // 版本号由 host 在 initial_state 中下发
   const [version, setVersion] = useState<string>("");
-
-  // Track the in-progress assistant message id so deltas attach to it.
-  const streamingId = useRef<string | null>(null);
+  // 当前会话名称（null 表示未命名/无名称未启动，标题显示 "New chat"
+  const [sessionName, setSessionName] = useState<string | null>(null);
 
   useEffect(() => {
     const handler = (event: MessageEvent<HostToWebviewMessage>) => {
@@ -56,6 +57,7 @@ export function App() {
       switch (msg.type) {
         case "initial_state":
           setVersion(msg.version ?? "");
+          if (msg.uiSettings) applyUiSettings(msg.uiSettings);
           break;
         case "runtime_ready":
           setError(null);
@@ -66,84 +68,106 @@ export function App() {
         case "config_saved":
           // 设置页自己处理保存反馈，这里不用做什么
           break;
+        case "session_switched":
+          // 会话切换完成（新建或恢复），切回 chat 视图并清空消息
+          setItems([]);
+          setError(null);
+          setSessionName(msg.name ?? null);
+          // 只有新建会话（空 sessionId）时才强制切回 chat；
+          // resume 时已经在切换流程里处理视图了
+          if (!msg.sessionId) {
+            setView("chat");
+          }
+          break;
+        case "session_renamed":
+          setSessionName(msg.name);
+          break;
         case "user_message": {
-          setMessages((prev) => [
-            ...prev,
-            { id: crypto.randomUUID(), role: "user", text: msg.text },
+          // 收到用户消息时，先把之前还在 streaming 的 assistant_text 标为 done
+          setItems((prev) => [
+            ...prev.map((it) =>
+              it.kind === "assistant_text" && !it.done ? { ...it, done: true } : it,
+            ),
+            {
+              id: crypto.randomUUID(),
+              kind: "user",
+              text: msg.text,
+              ts: Date.now(),
+            },
           ]);
           break;
         }
         case "assistant_delta": {
-          setMessages((prev) => {
-            if (streamingId.current) {
-              return prev.map((m) =>
-                m.role === "assistant" && m.id === streamingId.current
-                  ? { ...m, text: m.text + msg.text }
-                  : m,
+          setItems((prev) => {
+            const last = prev[prev.length - 1];
+            // 如果最后一项是未完成的 assistant_text，直接 append
+            if (last && last.kind === "assistant_text" && !last.done) {
+              const newText = last.text + msg.text;
+              return prev.map((it, i) =>
+                i === prev.length - 1 && it.kind === "assistant_text"
+                  ? { ...it, text: newText }
+                  : it,
               );
             }
-            // Start a new assistant message
-            const id = crypto.randomUUID();
-            streamingId.current = id;
+            // 否则新建一段 assistant_text
             return [
               ...prev,
-              { id, role: "assistant", text: msg.text, done: false, tools: [] },
+              {
+                id: crypto.randomUUID(),
+                kind: "assistant_text",
+                text: msg.text,
+                done: false,
+                ts: Date.now(),
+              },
             ];
           });
           break;
         }
         case "assistant_done":
         case "turn_complete": {
-          streamingId.current = null;
-          setMessages((prev) =>
-            prev.map((m) =>
-              m.role === "assistant" && !m.done ? { ...m, done: true } : m,
+          // 流式结束：把最后一段未完成的 assistant_text 标为 done
+          setItems((prev) =>
+            prev.map((it, i) =>
+              i === prev.length - 1 && it.kind === "assistant_text" && !it.done
+                ? { ...it, done: true }
+                : it,
             ),
           );
           break;
         }
         case "tool_started": {
-          setMessages((prev) => {
-            const id = streamingId.current ?? crypto.randomUUID();
-            if (!streamingId.current) streamingId.current = id;
-            const tool: ToolInvocation = {
-              toolCallId: msg.toolCallId,
-              name: msg.name,
-              input: msg.input,
-              status: "running",
-            };
-            const existing = prev.find((m) => m.role === "assistant" && m.id === id);
-            if (existing && existing.role === "assistant") {
-              return prev.map((m) =>
-                m.id === id && m.role === "assistant"
-                  ? { ...m, tools: [...m.tools, tool] }
-                  : m,
-              );
-            }
+          setItems((prev) => {
+            // 工具调用出现时，把正在 streaming 的 assistant_text 先标为 done
+            // （工具调用后可能还有文字，那时会新建一段）
+            const withClosedText = prev.map((it, i) =>
+              i === prev.length - 1 && it.kind === "assistant_text" && !it.done
+                ? { ...it, done: true }
+                : it,
+            );
             return [
-              ...prev,
-              { id, role: "assistant", text: "", done: false, tools: [tool] },
+              ...withClosedText,
+              {
+                id: crypto.randomUUID(),
+                kind: "tool",
+                toolCallId: msg.toolCallId,
+                name: msg.name,
+                input: msg.input,
+                status: "running",
+              },
             ];
           });
           break;
         }
         case "tool_finished": {
-          setMessages((prev) =>
-            prev.map((m) => {
-              if (m.role !== "assistant") return m;
+          setItems((prev) =>
+            prev.map((it) => {
+              if (it.kind !== "tool" || it.toolCallId !== msg.toolCallId) return it;
               return {
-                ...m,
-                tools: m.tools.map((t) =>
-                  t.toolCallId === msg.toolCallId
-                    ? {
-                        ...t,
-                        status: msg.isError ? "failed" : "succeeded",
-                        output: msg.content,
-                        isError: msg.isError,
-                        durationMs: msg.durationMs,
-                      }
-                    : t,
-                ),
+                ...it,
+                status: msg.isError ? "failed" : "succeeded",
+                output: msg.content,
+                isError: msg.isError,
+                durationMs: msg.durationMs,
               };
             }),
           );
@@ -168,9 +192,17 @@ export function App() {
         case "todo_updated":
           // MVP: no dedicated UI yet; tools/todos visible via tool cards
           break;
+        case "ui_settings_data":
+          // UI 设置保存后回发，实时应用到 DOM
+          applyUiSettings(msg.settings);
+          break;
       }
     };
     window.addEventListener("message", handler);
+    // 主动通知 host "我加载好了"，host 会回发 initial_state（版本号、UI 设置等）。
+    // 用请求-响应模式而非 host 主动推送，是为了覆盖 Cmd+R 重载场景：
+    // 重载后 webview 重新加载，会再次发送 webview_ready，保证 CSS 变量等被重新注入。
+    api.postMessage({ type: "webview_ready" });
     return () => window.removeEventListener("message", handler);
   }, []);
 
@@ -193,30 +225,55 @@ export function App() {
   }, []);
 
   const clearChat = useCallback(() => {
-    setMessages([]);
+    setItems([]);
     setError(null);
     api.postMessage({ type: "clear" });
   }, []);
 
   const openSettings = useCallback(() => setView("settings"), []);
   const closeSettings = useCallback(() => setView("chat"), []);
+  const openHistory = useCallback(() => setView("history"), []);
+  const closeHistory = useCallback(() => setView("chat"), []);
+
+  // 新建会话：通知 host dispose 旧 runtime，清空本地消息和会话名
+  const handleNewSession = useCallback(() => {
+    setItems([]);
+    setError(null);
+    setSessionName(null);
+    api.postMessage({ type: "new_session" });
+  }, []);
+
+  // 恢复会话：通知 host 恢复指定 session
+  const handleResumeSession = useCallback((sessionId: string) => {
+    setItems([]);
+    setError(null);
+    api.postMessage({ type: "resume_session", sessionId });
+    setView("chat");
+  }, []);
 
   if (view === "settings") {
     return h(SettingsPage, { onBack: closeSettings });
   }
 
+  if (view === "history") {
+    return h(SessionHistoryPage, { onBack: closeHistory, onResume: handleResumeSession });
+  }
+
   return h(Chat, {
-    messages,
+    items,
     status,
     error,
     permission,
     mode,
     version,
+    sessionName,
     onSend: send,
     onRespondPermission: respondPermission,
     onChangeMode: setPermissionMode,
     onClear: clearChat,
     onOpenSettings: openSettings,
+    onOpenHistory: openHistory,
+    onNewSession: handleNewSession,
   });
 }
 

@@ -17,7 +17,15 @@ import type {
   LlmUsage,
   LlmToolCallContent,
   LlmToolResultContent,
+  LlmMessage,
 } from "../../../runtime/types.js";
+import { readSessionMetadata } from "../../../persistence/session-metadata.js";
+import type { SessionMetadata } from "../../../persistence/session-metadata.js";
+import type { UiSettings } from "../ui-settings.js";
+
+/** UI 设置在消息中传输的格式（与 UiSettings 同形，这里单独定义是为了
+    避免 circular import 或跨层依赖问题）。 */
+export type UiSettingsPayload = UiSettings;
 
 /** Messages sent from the runtime host to the webview. */
 export type HostToWebviewMessage =
@@ -55,8 +63,18 @@ export type HostToWebviewMessage =
   | { type: "config_saved" }
   /** 对 get_config 的响应，包含当前所有配置值和配置文件路径。 */
   | { type: "config_data"; model: string; baseUrl: string; apiKey: string; provider: string; configPath: string }
-  /** Webview 加载时由 host 下发一次，携带版本号等元信息。 */
-  | { type: "initial_state"; version: string };
+  /** Webview 加载时由 host 下发一次，携带版本号、UI 设置等元信息。 */
+  | { type: "initial_state"; version: string; uiSettings: UiSettingsPayload }
+  /** 对 list_sessions 的响应，返回所有会话列表。 */
+  | { type: "session_list"; sessions: SessionMetadata[] }
+  /** 切换/新建会话成功，返回新会话 ID 和名称。 */
+  | { type: "session_switched"; sessionId: string; name: string | null }
+  /** 重命名当前会话成功（只在重命名的是当前会话时发）。 */
+  | { type: "session_renamed"; name: string | null }
+  /** 对 get_ui_settings 的响应，返回 UI 外观设置。 */
+  | { type: "ui_settings_data"; settings: UiSettingsPayload }
+  /** UI 设置保存成功。 */
+  | { type: "ui_settings_saved" };
 
 /** Messages sent from the webview to the runtime host. */
 export type WebviewToHostMessage =
@@ -68,7 +86,18 @@ export type WebviewToHostMessage =
   | { type: "open_file"; path: string; line?: number }
   | { type: "show_terminal" }
   | { type: "get_config" }
-  | { type: "save_config"; model: string; baseUrl: string; apiKey: string; provider: string };
+  | { type: "save_config"; model: string; baseUrl: string; apiKey: string; provider: string }
+  | { type: "list_sessions" }
+  | { type: "resume_session"; sessionId: string }
+  | { type: "new_session"; name?: string }
+  | { type: "rename_session"; sessionId: string; name: string }
+  | { type: "delete_session"; sessionId: string }
+  | { type: "clear_sessions" }
+  | { type: "get_ui_settings" }
+  | { type: "save_ui_settings"; settings: Partial<UiSettingsPayload> }
+  /** Webview 加载完成后主动发送，host 据此回发 initial_state。
+   *  用请求-响应模式替代 host 主动推送，保证 Cmd+R 重载后也能拿到初始数据。 */
+  | { type: "webview_ready" };
 
 export class VscodeRuntimeHost {
   private runtime: AgentRuntime | undefined;
@@ -83,11 +112,19 @@ export class VscodeRuntimeHost {
     string,
     { name: string; startedAt: number }
   >();
+  /** 可选：要恢复的会话 ID。首次启动时用。 */
+  private resumeSessionId: string | undefined;
+  /** 可选：新会话的名称。首次启动时用。 */
+  private newSessionName: string | undefined;
 
   constructor(
     private readonly cwd: string,
     private readonly postMessage: (msg: HostToWebviewMessage) => void,
-  ) {}
+    options?: { resumeSessionId?: string; sessionName?: string },
+  ) {
+    this.resumeSessionId = options?.resumeSessionId;
+    this.newSessionName = options?.sessionName;
+  }
 
   /**
    * Lazily create the runtime. The first call may fail if configuration is
@@ -98,14 +135,41 @@ export class VscodeRuntimeHost {
     if (this.runtime) return;
     if (this.starting) return this.starting;
 
-    log("ensureStarted: creating runtime, cwd=", this.cwd);
+    log("ensureStarted: creating runtime, cwd=", this.cwd, "resume=", this.resumeSessionId);
     this.starting = (async () => {
       try {
-        this.runtime = await createRuntime({ cwd: this.cwd });
+        this.runtime = await createRuntime({
+          cwd: this.cwd,
+          resumeSessionId: this.resumeSessionId,
+          sessionName: this.newSessionName,
+        });
         this.attachEventListeners(this.runtime);
         log("runtime created, sending runtime_ready");
         this.postMessage({ type: "runtime_ready" });
         this.postMessage({ type: "mode_changed", mode: this.runtime.getPermissionMode() });
+
+        // 读 metadata 拿会话名
+        const sessionId = this.runtime.getSessionId();
+        let sessionName: string | null = null;
+        try {
+          const meta = await readSessionMetadata(sessionId, { cwd: this.cwd });
+          sessionName = meta?.name ?? null;
+        } catch {
+          // 读不到就算了，不影响使用
+        }
+
+        // 先发 session_switched（webview 会清空旧消息、切换视图），
+        // 然后再灌历史消息——这样历史消息不会被清空掉。
+        this.postMessage({
+          type: "session_switched",
+          sessionId,
+          name: sessionName,
+        });
+
+        // 如果是恢复的会话，把历史消息同步到 webview
+        if (this.resumeSessionId) {
+          this.syncHistoryToWebview(this.runtime.getMessages());
+        }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         error("runtime creation failed", err);
@@ -186,6 +250,100 @@ export class VscodeRuntimeHost {
         // Handled by the provider before starting the runtime; not needed here.
         return;
     }
+  }
+
+  /**
+   * 获取当前会话 ID。runtime 未启动时返回空字符串。
+   */
+  getSessionId(): string {
+    return this.runtime?.getSessionId() ?? "";
+  }
+
+  /**
+   * 把 runtime 中的历史消息同步到 webview。
+   *
+   * 用于恢复会话后把历史消息推送到前端，让用户看到之前的对话内容。
+   * 按 user/assistant 分组，用已有的 user_message / assistant_delta 消息格式发送，
+   * 这样 webview 侧的渲染逻辑完全复用，不需要新增消息类型。
+   */
+  /**
+   * 把 runtime 里的历史消息同步到 webview。
+   *
+   * 按时间线顺序重建：text block → assistant_text，tool_call block → tool 项，
+   * 并从后续的 tool_result block 里找到对应结果填充进去。
+   */
+  private syncHistoryToWebview(messages: LlmMessage[]): void {
+    // 第一步：收集所有 tool_result，按 toolCallId 索引
+    // tool_result 通常在 user 消息里（harness 把结果回灌成 user message），
+    // 但也可能在其他 role 里，所以全部扫一遍。
+    const toolResults = new Map<string, { content: string; isError: boolean }>();
+    for (const msg of messages) {
+      for (const block of msg.content) {
+        if (block.type === "tool_result") {
+          toolResults.set(block.toolCallId, {
+            content: block.content,
+            isError: block.isError === true,
+          });
+        }
+      }
+    }
+
+    // 第二步：按顺序生成 timeline
+    for (const msg of messages) {
+      if (msg.role === "user") {
+        const text = this.extractText(msg);
+        if (text) {
+          this.postMessage({ type: "user_message", text });
+        }
+      } else if (msg.role === "assistant") {
+        // 遍历 content blocks，按顺序输出
+        let pendingText = "";
+        const flushText = () => {
+          if (pendingText) {
+            this.postMessage({ type: "assistant_delta", text: pendingText });
+            this.postMessage({ type: "assistant_done" });
+            pendingText = "";
+          }
+        };
+
+        for (const block of msg.content) {
+          if (block.type === "text") {
+            pendingText += block.text;
+          } else if (block.type === "tool_call") {
+            // 遇到 tool call → 先 flush 当前累积的文本
+            flushText();
+            // 然后发 tool 项（直接发 finished 状态，因为是历史消息）
+            const result = toolResults.get(block.id);
+            this.postMessage({
+              type: "tool_started",
+              toolCallId: block.id,
+              name: block.name,
+              input: block.input,
+            });
+            this.postMessage({
+              type: "tool_finished",
+              toolCallId: block.id,
+              name: block.name,
+              content: result?.content ?? "",
+              isError: result?.isError ?? false,
+              durationMs: 0,
+            });
+          }
+        }
+        flushText();
+      }
+      // tool 角色的消息已经在上面被当作结果索引了，这里不单独渲染
+    }
+  }
+
+  /** 从 LlmMessage 里提取纯文本内容。 */
+  private extractText(msg: LlmMessage): string {
+    const blocks = msg.content;
+    return blocks
+      .filter((b): b is Extract<typeof b, { type: "text" }> => b.type === "text")
+      .map((b) => b.text)
+      .join("\n")
+      .trim();
   }
 
   dispose(): void {

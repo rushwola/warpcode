@@ -1,11 +1,14 @@
 /**
  * 独立设置页：点击齿轮按钮进入。
  *
- * 加载时通过 get_config 消息拉取当前配置回填；
- * 保存后显示成功提示，不自动跳回聊天。
+ * 分两组：
+ *   - Model：模型配置（model / baseUrl / apiKey / provider，存 ~/.warpcode/.env）
+ *   - Appearance：外观设置（字号、宽度、时间戳、紧凑模式，存 VSCode globalState）
+ *
+ * 每组独立加载、独立保存。
  */
 
-import { h } from "preact";
+import { h, type ComponentChildren } from "preact";
 import { useCallback, useEffect, useState } from "preact/hooks";
 import { vscode as getApi } from "../lib/vscode.js";
 import type { HostToWebviewMessage } from "../runtime-host.js";
@@ -21,19 +24,38 @@ type ConfigData = {
   baseUrl: string;
   apiKey: string;
   provider: string;
+  configPath: string;
+};
+
+type UiSettingsData = {
+  chatFontSize: number;
+  inputFontSize: number;
+  messageWidthPercent: number;
+  showTimestamps: boolean;
+  compactMode: boolean;
 };
 
 export function SettingsPage({ onBack }: Props) {
+  // ── Model 设置 ──
   const [model, setModel] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [provider, setProvider] = useState("openai-compatible");
-  const [error, setError] = useState("");
-  const [saved, setSaved] = useState(false);
-  const [loading, setLoading] = useState(true);
   const [configPath, setConfigPath] = useState("");
+  const [modelError, setModelError] = useState("");
+  const [modelSaved, setModelSaved] = useState(false);
+  const [modelLoading, setModelLoading] = useState(true);
 
-  // 页面加载时拉取当前配置
+  // ── Appearance 设置 ──
+  const [chatFontSize, setChatFontSize] = useState(13);
+  const [inputFontSize, setInputFontSize] = useState(13);
+  const [messageWidthPercent, setMessageWidthPercent] = useState(100);
+  const [showTimestamps, setShowTimestamps] = useState(false);
+  const [compactMode, setCompactMode] = useState(false);
+  const [uiSaved, setUiSaved] = useState(false);
+  const [uiLoading, setUiLoading] = useState(true);
+
+  // 统一监听消息
   useEffect(() => {
     const handler = (event: MessageEvent<HostToWebviewMessage>) => {
       const msg = event.data;
@@ -43,27 +65,39 @@ export function SettingsPage({ onBack }: Props) {
         setApiKey(msg.apiKey ?? "");
         setProvider(msg.provider ?? "openai-compatible");
         setConfigPath(msg.configPath ?? "");
-        setLoading(false);
+        setModelLoading(false);
       } else if (msg.type === "config_saved") {
-        setSaved(true);
-        setError("");
-        // 2 秒后隐藏成功提示
-        const t = setTimeout(() => setSaved(false), 2000);
+        setModelSaved(true);
+        setModelError("");
+        const t = setTimeout(() => setModelSaved(false), 2000);
+        return () => clearTimeout(t);
+      } else if (msg.type === "ui_settings_data") {
+        setChatFontSize(msg.settings.chatFontSize);
+        setInputFontSize(msg.settings.inputFontSize);
+        setMessageWidthPercent(msg.settings.messageWidthPercent);
+        setShowTimestamps(msg.settings.showTimestamps);
+        setCompactMode(msg.settings.compactMode);
+        setUiLoading(false);
+        // 保存后也会回发 ui_settings_data，同时触发 saved 提示
+        setUiSaved(true);
+        const t = setTimeout(() => setUiSaved(false), 2000);
         return () => clearTimeout(t);
       }
     };
     window.addEventListener("message", handler);
     api.postMessage({ type: "get_config" });
+    api.postMessage({ type: "get_ui_settings" });
     return () => window.removeEventListener("message", handler);
   }, []);
 
-  const handleSave = useCallback(() => {
+  // ── 保存 Model ──
+  const handleSaveModel = useCallback(() => {
     if (!model.trim() || !baseUrl.trim() || !apiKey.trim()) {
-      setError("Model, Base URL, and API key are required.");
-      setSaved(false);
+      setModelError("Model, Base URL, and API key are required.");
+      setModelSaved(false);
       return;
     }
-    setError("");
+    setModelError("");
     api.postMessage({
       type: "save_config",
       model: model.trim(),
@@ -72,6 +106,20 @@ export function SettingsPage({ onBack }: Props) {
       provider: provider.trim(),
     });
   }, [model, baseUrl, apiKey, provider]);
+
+  // ── 保存 Appearance ──
+  const handleSaveUi = useCallback(() => {
+    api.postMessage({
+      type: "save_ui_settings",
+      settings: {
+        chatFontSize,
+        inputFontSize,
+        messageWidthPercent,
+        showTimestamps,
+        compactMode,
+      },
+    });
+  }, [chatFontSize, inputFontSize, messageWidthPercent, showTimestamps, compactMode]);
 
   return h("div", { class: "settings-page" }, [
     // 顶部：返回 + 标题
@@ -83,73 +131,218 @@ export function SettingsPage({ onBack }: Props) {
         title: "Back to chat",
       }, "←"),
       h("div", { key: "title", style: "font-weight:600;font-size:13px" }, "Settings"),
-      h("div", { key: "spacer", style: "width:32px" }), // 占位，保持标题居中感
+      h("div", { key: "spacer", style: "width:32px" }),
     ]),
 
     h("div", { key: "body", class: "settings-body" }, [
-      loading
-        ? h("p", { style: "opacity:0.7;font-size:12px" }, "Loading...")
-        : null,
-
-      !loading ? h("div", { key: "form", style: "display:flex;flex-direction:column;gap:8px" }, [
-        h("label", { key: "l-provider", style: "font-size:12px;opacity:0.8" }, "Provider"),
+      // ─── Model 分组 ───
+      h(SettingSection, {
+        key: "sec-model",
+        title: "Model",
+        loading: modelLoading,
+        saved: modelSaved,
+        onSave: handleSaveModel,
+        saveLabel: "Save",
+      }, [
+        h("label", { key: "l-provider", class: "setting-label" }, "Provider"),
         h("select", {
           key: "provider",
           value: provider,
           onChange: (e: Event) => setProvider((e.target as HTMLSelectElement).value),
-          style: "width:100%;background:var(--input-bg);color:var(--input-fg);border:1px solid var(--input-border);padding:5px 8px;border-radius:3px;font-size:12px",
+          class: "setting-input",
         }, [
           h("option", { key: "o", value: "openai-compatible" }, "OpenAI-compatible"),
         ]),
 
-        h("label", { key: "l-model", style: "font-size:12px;opacity:0.8;margin-top:4px" }, "Model"),
+        h("label", { key: "l-model", class: "setting-label" }, "Model"),
         h("input", {
           key: "model",
           placeholder: "e.g. deepseek-chat",
           value: model,
           onInput: (e: Event) => setModel((e.target as HTMLInputElement).value),
+          class: "setting-input",
         }),
 
-        h("label", { key: "l-base", style: "font-size:12px;opacity:0.8" }, "Base URL"),
+        h("label", { key: "l-base", class: "setting-label" }, "Base URL"),
         h("input", {
           key: "base",
           placeholder: "e.g. https://api.deepseek.com/v1",
           value: baseUrl,
           onInput: (e: Event) => setBaseUrl((e.target as HTMLInputElement).value),
+          class: "setting-input",
         }),
 
-        h("label", { key: "l-key", style: "font-size:12px;opacity:0.8" }, "API Key"),
+        h("label", { key: "l-key", class: "setting-label" }, "API Key"),
         h("input", {
           key: "key",
           type: "password",
           placeholder: "sk-...",
           value: apiKey,
           onInput: (e: Event) => setApiKey((e.target as HTMLInputElement).value),
-          onKeyDown: (e: KeyboardEvent) => { if (e.key === "Enter") handleSave(); },
+          onKeyDown: (e: KeyboardEvent) => { if (e.key === "Enter") handleSaveModel(); },
+          class: "setting-input",
         }),
 
-        h("div", { key: "actions", style: "display:flex;gap:8px;align-items:center;margin-top:4px" }, [
-          h("button", { key: "save", onClick: handleSave }, "Save"),
-          saved ? h("span", { key: "ok", style: "color:var(--vscode-charts-green, #4ec9b0);font-size:12px" }, "✓ Saved") : null,
-        ]),
-
-        error
-          ? h("p", { key: "err", style: "color:var(--error);margin:0;font-size:12px" }, error)
+        modelError
+          ? h("p", { key: "err", class: "setting-error" }, modelError)
           : null,
 
-        h("p", {
-          key: "note",
-          style: "margin:12px 0 0;font-size:11px;opacity:0.6;line-height:1.5;word-break:break-all",
-        }, [
-          "配置将在下一条消息时生效。",
-          configPath
-            ? h("div", { key: "path", style: "margin-top:4px" }, [
-                "配置文件：",
-                h("code", { key: "code", style: "font-family:var(--vscode-editor-font-family);background:var(--tool-bg);padding:1px 4px;border-radius:2px" }, configPath),
-              ])
-            : null,
-        ]),
-      ]) : null,
+        configPath
+          ? h("p", { key: "path", class: "setting-note" }, [
+              "配置文件：",
+              h("code", { key: "code", class: "code-inline" }, configPath),
+            ])
+          : null,
+
+        h("p", { key: "hint", class: "setting-note" },
+          "配置将在下一条消息时生效。"),
+      ]),
+
+      // ─── Appearance 分组 ───
+      h(SettingSection, {
+        key: "sec-appearance",
+        title: "Appearance",
+        loading: uiLoading,
+        saved: uiSaved,
+        onSave: handleSaveUi,
+        saveLabel: "Apply",
+      }, [
+        h(SliderSetting, {
+          key: "chat-font",
+          label: "Chat font size",
+          value: chatFontSize,
+          min: 10,
+          max: 22,
+          unit: "px",
+          onChange: setChatFontSize,
+        }),
+
+        h(SliderSetting, {
+          key: "input-font",
+          label: "Input font size",
+          value: inputFontSize,
+          min: 10,
+          max: 22,
+          unit: "px",
+          onChange: setInputFontSize,
+        }),
+
+        h(SliderSetting, {
+          key: "msg-width",
+          label: "Message width",
+          value: messageWidthPercent,
+          min: 50,
+          max: 100,
+          unit: "%",
+          onChange: setMessageWidthPercent,
+        }),
+
+        h(CheckboxSetting, {
+          key: "timestamps",
+          label: "Show timestamps",
+          checked: showTimestamps,
+          onChange: setShowTimestamps,
+        }),
+
+        h(CheckboxSetting, {
+          key: "compact",
+          label: "Compact mode",
+          checked: compactMode,
+          onChange: setCompactMode,
+        }),
+      ]),
     ]),
+  ]);
+}
+
+// ─── 分组组件 ────────────────────────────────────────
+
+type SectionProps = {
+  title: string;
+  loading: boolean;
+  saved: boolean;
+  onSave: () => void;
+  saveLabel: string;
+  children?: ComponentChildren;
+};
+
+function SettingSection({ title, loading, saved, onSave, saveLabel, children }: SectionProps) {
+  return h("div", { class: "setting-section" }, [
+    h("div", { key: "head", class: "setting-section-head" }, [
+      h("div", { key: "t", style: "font-weight:600;font-size:12px" }, title),
+      h("div", { key: "actions", style: "display:flex;gap:8px;align-items:center" }, [
+        saved
+          ? h("span", { key: "ok", class: "setting-saved" }, "✓ Saved")
+          : null,
+        h("button", { key: "save", onClick: onSave, disabled: loading }, saveLabel),
+      ]),
+    ]),
+    h("div", {
+      key: "body",
+      class: "setting-section-body",
+      style: loading ? "opacity:0.5;pointer-events:none" : "",
+    }, children),
+  ]);
+}
+
+// ─── 滑块 + 数字输入 组件 ───────────────────────────
+
+type SliderProps = {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  unit: string;
+  onChange: (v: number) => void;
+};
+
+function SliderSetting({ label, value, min, max, unit, onChange }: SliderProps) {
+  return h("div", { class: "setting-row" }, [
+    h("label", { class: "setting-label" }, label),
+    h("div", { class: "setting-slider-row" }, [
+      h("input", {
+        key: "num",
+        type: "number",
+        value: String(value),
+        min,
+        max,
+        class: "setting-number",
+        onInput: (e: Event) => {
+          const v = Number((e.target as HTMLInputElement).value);
+          if (!Number.isNaN(v)) onChange(Math.min(max, Math.max(min, v)));
+        },
+      }),
+      h("span", { class: "setting-unit" }, unit),
+      h("input", {
+        key: "slider",
+        type: "range",
+        min,
+        max,
+        value: String(value),
+        class: "setting-slider",
+        onInput: (e: Event) => {
+          onChange(Number((e.target as HTMLInputElement).value));
+        },
+      }),
+    ]),
+  ]);
+}
+
+// ─── 开关组件 ────────────────────────────────────────
+
+type CheckboxProps = {
+  label: string;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+};
+
+function CheckboxSetting({ label, checked, onChange }: CheckboxProps) {
+  return h("label", { class: "setting-row setting-checkbox" }, [
+    h("input", {
+      type: "checkbox",
+      checked,
+      onChange: (e: Event) => onChange((e.target as HTMLInputElement).checked),
+    }),
+    h("span", { class: "setting-label" }, label),
   ]);
 }

@@ -7,6 +7,13 @@
 
 import * as vscode from "vscode";
 import { ensureEnv, readConfig, writeConfig, getConfigPath } from "../config.js";
+import { readUiSettings, writeUiSettings } from "../ui-settings.js";
+import {
+  listSessions,
+  deleteSession,
+  renameSession,
+  clearAllSessions,
+} from "../../../persistence/session-metadata.js";
 import { BashPseudoTerminal } from "../bash-pty.js";
 import { log, error } from "../logger.js";
 import {
@@ -49,58 +56,76 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
       this.host = undefined;
     });
 
-    // 下发版本号等元信息。Chat 界面常驻，不再根据配置决定显示什么。
-    const version = vscode.extensions.getExtension("rushwola.warpcode")?.packageJSON?.version ?? "";
-    await webviewView.webview.postMessage({
-      type: "initial_state",
-      version,
-    } satisfies HostToWebviewMessage);
-
+    // 注意：不再在这里主动 postMessage initial_state。
+    // 改为 webview 加载完成后发送 webview_ready，我们再回发 initial_state。
+    // 这样 Cmd+R 重载 webview 后，页面会重新拉取初始数据，CSS 变量等设置不会丢失。
+    //
     // 不在这里主动启动 runtime——改为用户首次发消息时懒加载，
     // 这样未配置的用户打开侧边栏不会立刻报错。
   }
 
   /**
-   * Lazily create and start the runtime host. Can be called after the user
-   * saves the setup form.
+   * 把初始状态（版本号、UI 设置）发给 webview。
+   * webview 每次加载完成（包括 Cmd+R 重载）都会请求一次。
    */
-  async startRuntime(): Promise<void> {
+  private sendInitialState(): void {
+    const version = vscode.extensions.getExtension("rushwola.warpcode")?.packageJSON?.version ?? "";
+    const uiSettings = readUiSettings(this.context);
+    void this.view?.webview.postMessage({
+      type: "initial_state",
+      version,
+      uiSettings,
+    } satisfies HostToWebviewMessage);
+  }
+
+  /**
+   * 计算当前工作目录。
+   *
+   * 优先用 workspace 根目录；没有打开文件夹时用 globalStorageUri 兜底。
+   * 决不使用 process.cwd()——扩展宿主里通常是 "/" 只读。
+   */
+  private getCwd(): string {
+    const workspaceFolders = vscode.workspace.workspaceFolders;
+    const workspaceRoot = workspaceFolders?.[0]?.uri.fsPath;
+    if (workspaceRoot && workspaceRoot !== "/") return workspaceRoot;
+    return this.context.globalStorageUri.fsPath;
+  }
+
+  /**
+   * 确保 globalStorage 目录存在（首次运行时可能不存在）。
+   */
+  private async ensureGlobalStorage(): Promise<void> {
+    try {
+      await vscode.workspace.fs.createDirectory(this.context.globalStorageUri);
+    } catch (err) {
+      error("failed to create globalStorage", err);
+    }
+  }
+
+  /**
+   * Lazily create and start the runtime host.
+   *
+   * @param options.resumeSessionId - 如果传了，恢复指定会话；否则新建会话
+   * @param options.sessionName - 新会话的名称（可选）
+   */
+  async startRuntime(options?: {
+    resumeSessionId?: string;
+    sessionName?: string;
+  }): Promise<void> {
     if (this.host) return;
     const ok = await ensureEnv();
     if (!ok) {
       this.view?.webview.postMessage({ type: "runtime_failed", error: "Missing configuration." } satisfies HostToWebviewMessage);
       return;
     }
-    // cwd is the workspace root when a folder is open. If no folder is
-    // open (single-file mode), fall back to the extension's global storage
-    // path so sessions and .warpcode/ data have somewhere writable to live.
-    // process.cwd() in an extension host is often "/" (read-only), which
-    // causes ENOENT/EACCES errors when creating .warpcode/sessions.
-    const workspaceFolders = vscode.workspace.workspaceFolders;
-    const workspaceRoot = workspaceFolders?.[0]?.uri.fsPath;
+
+    const cwd = this.getCwd();
     log("startRuntime:", {
-      workspaceFolderCount: workspaceFolders?.length ?? 0,
-      workspaceRoot,
-      globalStoragePath: this.context.globalStorageUri.fsPath,
-      processCwd: process.cwd(),
-      home: process.env.HOME,
+      cwd,
+      resumeSessionId: options?.resumeSessionId,
+      sessionName: options?.sessionName,
     });
-    // globalStorageUri is a per-extension directory VSCode manages; it
-    // exists for the lifetime of the extension and is always writable.
-    // We mkdir it defensively because it may not exist on first run.
-    try {
-      await vscode.workspace.fs.createDirectory(this.context.globalStorageUri);
-    } catch (err) {
-      error("failed to create globalStorage", err);
-    }
-    // Prefer workspace root if a folder is open; otherwise use the
-    // extension's global storage path as a writable fallback. We never
-    // want process.cwd() here because it's "/" in the extension host.
-    const cwd =
-      workspaceRoot && workspaceRoot !== "/"
-        ? workspaceRoot
-        : this.context.globalStorageUri.fsPath;
-    log("using cwd =", cwd);
+    await this.ensureGlobalStorage();
 
     // Set up a PseudoTerminal that tees bash output into the VSCode Terminal
     // panel. The BashPseudoTerminal constructor also wraps getShellProvider()
@@ -111,9 +136,16 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
       pty: this.bashPty,
     });
 
-    this.host = new VscodeRuntimeHost(cwd, (msg) => {
-      this.view?.webview.postMessage(msg);
-    });
+    this.host = new VscodeRuntimeHost(
+      cwd,
+      (msg) => {
+        this.view?.webview.postMessage(msg);
+      },
+      {
+        resumeSessionId: options?.resumeSessionId,
+        sessionName: options?.sessionName,
+      },
+    );
     this.host.ensureStarted().catch((err) => {
       // runtime_failed is already posted inside ensureStarted; log for debug
       error("runtime start failed", err);
@@ -122,6 +154,11 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
 
   private async handleMessage(msg: WebviewToHostMessage): Promise<void> {
     switch (msg.type) {
+      case "webview_ready": {
+        // webview 加载完成（包括 Cmd+R 重载），回发初始状态
+        this.sendInitialState();
+        return;
+      }
       case "get_config": {
         const cfg = readConfig();
         await this.view?.webview.postMessage({
@@ -188,6 +225,127 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
         }
         return;
       }
+      case "list_sessions": {
+        const cwd = this.getCwd();
+        const sessions = await listSessions({ cwd });
+        await this.view?.webview.postMessage({
+          type: "session_list",
+          sessions,
+        } satisfies HostToWebviewMessage);
+        return;
+      }
+      case "new_session": {
+        // dispose 当前 runtime，下次发消息时自动创建新会话
+        if (this.host) {
+          this.host.dispose();
+          this.host = undefined;
+          this.bashTerminal?.dispose();
+          this.bashTerminal = undefined;
+          this.bashPty = undefined;
+        }
+        // 不在这里立即创建，等用户发第一条消息时再懒加载
+        await this.view?.webview.postMessage({
+          type: "session_switched",
+          sessionId: "",
+          name: null,
+        } satisfies HostToWebviewMessage);
+        return;
+      }
+      case "resume_session": {
+        // dispose 当前 runtime
+        if (this.host) {
+          this.host.dispose();
+          this.host = undefined;
+          this.bashTerminal?.dispose();
+          this.bashTerminal = undefined;
+          this.bashPty = undefined;
+        }
+        // 立即启动恢复指定会话
+        await this.startRuntime({ resumeSessionId: msg.sessionId });
+        return;
+      }
+      case "rename_session": {
+        const cwd = this.getCwd();
+        await renameSession(msg.sessionId, msg.name, { cwd });
+        // 如果重命名的是当前会话，通知 webview 更新标题
+        if (this.host && this.host.getSessionId() === msg.sessionId) {
+          await this.view?.webview.postMessage({
+            type: "session_renamed",
+            name: msg.name?.trim() || null,
+          } satisfies HostToWebviewMessage);
+        }
+        // 重命名后刷新列表
+        const sessions = await listSessions({ cwd });
+        await this.view?.webview.postMessage({
+          type: "session_list",
+          sessions,
+        } satisfies HostToWebviewMessage);
+        return;
+      }
+      case "delete_session": {
+        const cwd = this.getCwd();
+        const wasCurrent =
+          this.host && this.host.getSessionId() === msg.sessionId;
+        await deleteSession(msg.sessionId, { cwd });
+        // 如果删的是当前会话，dispose 掉，让用户下次发消息时新建
+        if (wasCurrent && this.host) {
+          this.host.dispose();
+          this.host = undefined;
+          this.bashTerminal?.dispose();
+          this.bashTerminal = undefined;
+          this.bashPty = undefined;
+          await this.view?.webview.postMessage({
+            type: "error",
+            message: "当前会话已被删除。发送新消息将创建新会话。",
+          } satisfies HostToWebviewMessage);
+        }
+        // 刷新列表
+        const sessions = await listSessions({ cwd });
+        await this.view?.webview.postMessage({
+          type: "session_list",
+          sessions,
+        } satisfies HostToWebviewMessage);
+        return;
+      }
+      case "clear_sessions": {
+        const cwd = this.getCwd();
+        // dispose 当前 runtime
+        if (this.host) {
+          this.host.dispose();
+          this.host = undefined;
+          this.bashTerminal?.dispose();
+          this.bashTerminal = undefined;
+          this.bashPty = undefined;
+        }
+        await clearAllSessions({ cwd });
+        // 刷新列表（空）
+        const sessions = await listSessions({ cwd });
+        await this.view?.webview.postMessage({
+          type: "session_list",
+          sessions,
+        } satisfies HostToWebviewMessage);
+        return;
+      }
+      case "get_ui_settings": {
+        const settings = readUiSettings(this.context);
+        await this.view?.webview.postMessage({
+          type: "ui_settings_data",
+          settings,
+        } satisfies HostToWebviewMessage);
+        return;
+      }
+      case "save_ui_settings": {
+        await writeUiSettings(this.context, msg.settings);
+        const settings = readUiSettings(this.context);
+        await this.view?.webview.postMessage({
+          type: "ui_settings_data",
+          settings,
+        } satisfies HostToWebviewMessage);
+        await this.view?.webview.postMessage({
+          type: "ui_settings_saved",
+        } satisfies HostToWebviewMessage);
+        return;
+      }
     }
   }
 
@@ -241,10 +399,20 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
     html, body { margin: 0; padding: 0; height: 100%; font-family: var(--vscode-font-family); font-size: var(--vscode-font-size, 13px); color: var(--fg); background: var(--bg); }
     #app { display: flex; flex-direction: column; height: 100vh; }
     #messages { flex: 1; overflow-y: auto; padding: 8px 12px; }
-    .msg { margin-bottom: 10px; line-height: 1.45; word-wrap: break-word; }
-    .msg.user { color: var(--vscode-foreground); }
-    .msg.assistant { color: var(--vscode-foreground); }
-    .msg .role { font-weight: 600; margin-bottom: 2px; opacity: 0.8; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
+    .msg { margin-bottom: 10px; line-height: 1.45; word-wrap: break-word; font-size: var(--chat-font-size, 13px); max-width: var(--msg-max-width, 100%); }
+    /* 紧跟在 AI 消息后的工具卡片，和 AI 消息连成一组（去掉上间距、色条对齐） */
+    .msg.assistant + .tool-card { margin-top: -6px; border-top-left-radius: 0; border-top-right-radius: 0; }
+    .tool-card + .msg.assistant { margin-top: -6px; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+    /* 紧凑模式：减小消息间距和内边距 */
+    .compact-mode .msg { margin-bottom: 4px; }
+    .compact-mode .tool-card { padding: 4px 6px; margin: 2px 0; }
+    /* 时间戳：每条消息前显示时间（通过 ::before 暂不实现数据注入，预留 class） */
+    .msg.user { color: var(--vscode-foreground); padding: 4px 8px; }
+    /* AI 消息：左侧主题色竖条 + 淡背景，和用户消息区分，与 tool-card 风格一致 */
+    .msg.assistant { color: var(--vscode-foreground); background: var(--tool-bg); border-left: 2px solid var(--vscode-charts-blue); padding: 6px 10px; border-radius: 0 3px 3px 0; }
+    .msg .role { font-weight: 600; margin-bottom: 2px; opacity: 0.8; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; display: flex; justify-content: space-between; align-items: center; }
+    .msg-time { display: none; font-weight: 400; opacity: 0.5; text-transform: none; letter-spacing: 0; font-size: 10px; }
+    .show-timestamps .msg-time { display: inline; }
     .msg pre { background: var(--tool-bg); padding: 8px; border-radius: 4px; overflow-x: auto; margin: 4px 0; font-family: var(--vscode-editor-font-family); font-size: 12px; }
     .msg code { font-family: var(--vscode-editor-font-family); font-size: 12px; }
     .tool-card { background: var(--tool-bg); border-left: 2px solid var(--vscode-charts-blue); padding: 6px 8px; border-radius: 3px; margin: 4px 0; font-size: 12px; }
@@ -255,7 +423,7 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
     .perm button { margin-right: 6px; }
     .status { font-size: 11px; opacity: 0.7; padding: 4px 12px; border-top: 1px solid var(--border); }
     #input-area { border-top: 1px solid var(--border); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
-    textarea { width: 100%; min-height: 44px; max-height: 160px; resize: vertical; background: var(--input-bg); color: var(--input-fg); border: 1px solid var(--input-border); padding: 6px 8px; border-radius: 3px; font-family: inherit; font-size: inherit; }
+    textarea { width: 100%; min-height: 44px; max-height: 160px; resize: vertical; background: var(--input-bg); color: var(--input-fg); border: 1px solid var(--input-border); padding: 6px 8px; border-radius: 3px; font-family: inherit; font-size: var(--input-font-size, 13px); }
     textarea:focus { outline: 1px solid var(--vscode-focusBorder); }
     button { background: var(--btn-bg); color: var(--btn-fg); border: 0; padding: 4px 10px; border-radius: 2px; cursor: pointer; font-size: 12px; }
     button:hover { background: var(--btn-hover); }
@@ -268,8 +436,31 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
     /* 设置页 */
     .settings-page { display: flex; flex-direction: column; height: 100vh; }
     .settings-header { display: flex; align-items: center; justify-content: space-between; padding: 6px 12px; border-bottom: 1px solid var(--border); }
-    .settings-body { flex: 1; overflow-y: auto; padding: 12px; }
-    .settings-body input { width: 100%; background: var(--input-bg); color: var(--input-fg); border: 1px solid var(--input-border); padding: 5px 8px; border-radius: 3px; }
+    .settings-body { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 16px; }
+    .settings-body input[type=text], .settings-body input[type=password], .settings-body input[type=number] { width: 100%; background: var(--input-bg); color: var(--input-fg); border: 1px solid var(--input-border); padding: 5px 8px; border-radius: 3px; font-size: 12px; }
+    .settings-body select { width: 100%; background: var(--input-bg); color: var(--input-fg); border: 1px solid var(--input-border); padding: 5px 8px; border-radius: 3px; font-size: 12px; }
+    /* 设置分组 */
+    .setting-section { display: flex; flex-direction: column; gap: 8px; }
+    .setting-section-head { display: flex; align-items: center; justify-content: space-between; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+    .setting-section-body { display: flex; flex-direction: column; gap: 8px; padding: 4px 0; }
+    .setting-label { font-size: 11px; opacity: 0.8; display: block; }
+    .setting-error { color: var(--error); margin: 0; font-size: 12px; }
+    .setting-note { margin: 4px 0 0; font-size: 11px; opacity: 0.6; line-height: 1.5; word-break: break-all; }
+    .setting-saved { color: var(--vscode-charts-green, #4ec9b0); font-size: 12px; }
+    .code-inline { font-family: var(--vscode-editor-font-family); background: var(--tool-bg); padding: 1px 4px; border-radius: 2px; font-size: 11px; }
+    .setting-row { display: flex; flex-direction: column; gap: 4px; }
+    .setting-slider-row { display: flex; align-items: center; gap: 8px; }
+    .setting-number { width: 56px !important; text-align: right; flex-shrink: 0; }
+    .setting-unit { font-size: 11px; opacity: 0.6; width: 24px; flex-shrink: 0; }
+    .setting-slider { flex: 1; min-width: 0; accent-color: var(--vscode-button-background); }
+    .setting-checkbox { flex-direction: row !important; align-items: center; gap: 8px; cursor: pointer; }
+    .setting-checkbox input { width: auto !important; margin: 0; }
+    /* 会话列表 */
+    .session-list { flex: 1; overflow-y: auto; }
+    .session-item { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+    .session-item:hover { background: var(--vscode-list-hoverBackground, rgba(255,255,255,0.05)); }
+    .session-item.editing { gap: 4px; }
+    .session-item.confirm-delete { flex-direction: column; align-items: flex-start; gap: 6px; }
     /* 旧的 setup 类保留，兼容已移除的 SetupForm（无引用但保险） */
     .setup { padding: 12px; }
     .setup input { width: 100%; margin-bottom: 8px; background: var(--input-bg); color: var(--input-fg); border: 1px solid var(--input-border); padding: 5px 8px; border-radius: 3px; }

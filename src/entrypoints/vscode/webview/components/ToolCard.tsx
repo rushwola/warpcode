@@ -7,7 +7,7 @@
 
 import { h, Fragment } from "preact";
 import { useState } from "preact/hooks";
-import type { ToolInvocation } from "./types.js";
+import type { ToolItem } from "./types.js";
 
 import { vscode as getApi } from "../lib/vscode.js";
 const api = getApi();
@@ -21,7 +21,7 @@ const FILE_TOOLS = new Set([
   "grep",
 ]);
 
-function getFilePath(tool: ToolInvocation): string | null {
+function getFilePath(tool: ToolItem): string | null {
   if (!tool.input || typeof tool.input !== "object") return null;
   const input = tool.input as Record<string, unknown>;
   if (typeof input.path === "string") return input.path;
@@ -32,7 +32,7 @@ function getFilePath(tool: ToolInvocation): string | null {
   return null;
 }
 
-export function ToolCard({ tool }: { tool: ToolInvocation }) {
+export function ToolCard({ tool }: { tool: ToolItem }) {
   const [open, setOpen] = useState(false);
   const statusColor =
     tool.status === "failed" ? "var(--error)" :

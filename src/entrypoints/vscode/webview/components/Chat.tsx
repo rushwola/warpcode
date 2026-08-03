@@ -6,32 +6,37 @@ import { h, Fragment } from "preact";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { PermissionPrompt, PermissionMode } from "../../../../runtime/types.js";
 // components/ → webview/ → vscode/ → entrypoints/ → src/ → runtime/types
-import type { ChatMessage, ToolInvocation } from "./types.js";
+import type { TimelineItem, ToolItem } from "./types.js";
 import { ToolCard } from "./ToolCard.js";
 import { WelcomeMessage } from "./WelcomeMessage.js";
 import { renderMarkdown } from "../lib/markdown.js";
+import { formatClockTime } from "../lib/time.js";
 
 import { vscode as getApi } from "../lib/vscode.js";
 const api = getApi();
 
 type Props = {
-  messages: ChatMessage[];
+  items: TimelineItem[];
   status: string;
   error: string | null;
   permission: { requestId: string; prompt: PermissionPrompt } | null;
   mode: PermissionMode | null;
   version: string;
+  sessionName: string | null;
   onSend: (text: string) => void;
   onRespondPermission: (approved: boolean) => void;
   onChangeMode: (mode: PermissionMode) => void;
   onClear: () => void;
   onOpenSettings: () => void;
+  onOpenHistory: () => void;
+  onNewSession: () => void;
 };
 
 export function Chat(props: Props) {
   const {
-    messages, status, error, permission, mode, version,
+    items, status, error, permission, mode, version, sessionName,
     onSend, onRespondPermission, onChangeMode, onClear, onOpenSettings,
+    onOpenHistory, onNewSession,
   } = props;
   const [input, setInput] = useState("");
   const listRef = useRef<HTMLDivElement>(null);
@@ -40,7 +45,7 @@ export function Chat(props: Props) {
   useEffect(() => {
     const el = listRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [messages]);
+  }, [items]);
 
   const submit = useCallback(() => {
     if (permission) return;
@@ -85,16 +90,26 @@ export function Chat(props: Props) {
   );
 
   return h(Fragment, null, [
-    // 标题栏：左侧名称，右侧 Clear + 设置
+    // 标题栏：左侧会话名（fallback "New chat"），右侧 New + History + Settings
     h("div", { key: "header", class: "chat-header" }, [
-      h("div", { key: "title", style: "font-weight:600;font-size:13px" }, "Warpcode"),
+      h("div", {
+        key: "title",
+        style: "font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:50%",
+        title: sessionName || "New chat",
+      }, sessionName || "New chat"),
       h("div", { key: "actions", style: "display:flex;gap:4px;align-items:center" }, [
         h("button", {
-          key: "clear",
+          key: "new",
           class: "secondary icon-btn",
-          onClick: onClear,
-          title: "Clear chat",
-        }, "Clear"),
+          onClick: onNewSession,
+          title: "New chat",
+        }, "+ New"),
+        h("button", {
+          key: "history",
+          class: "secondary icon-btn",
+          onClick: onOpenHistory,
+          title: "History",
+        }, "📜"),
         h("button", {
           key: "settings",
           class: "secondary icon-btn",
@@ -104,9 +119,9 @@ export function Chat(props: Props) {
       ]),
     ]),
     h("div", { key: "msgs", ref: listRef, id: "messages" }, [
-      messages.length === 0
+      items.length === 0
         ? h(WelcomeMessage, { key: "welcome", version, onOpenSettings })
-        : messages.map((m) => renderMessage(m)),
+        : items.map((item) => renderTimelineItem(item)),
     ]),
     error ? h("div", { key: "err", class: "error-banner" }, `⚠️ ${error}`) : null,
     permission
@@ -162,23 +177,32 @@ function statusLabel(status: string): string {
   }
 }
 
-function renderMessage(m: ChatMessage) {
-  if (m.role === "user") {
-    return h("div", { key: m.id, class: "msg user" }, [
-      h("div", { class: "role" }, "You"),
-      h("div", null, m.text),
+function renderTimelineItem(item: TimelineItem) {
+  if (item.kind === "user") {
+    return h("div", { key: item.id, class: "msg user" }, [
+      h("div", { class: "role" }, [
+        h("span", null, "You"),
+        h("span", { class: "msg-time" }, formatClockTime(item.ts)),
+      ]),
+      h("div", null, item.text),
     ]);
   }
-  return h("div", { key: m.id, class: "msg assistant" }, [
-    h("div", { class: "role" }, "Warpcode"),
-    m.text
-      ? h("div", {
-          class: "md",
-          dangerouslySetInnerHTML: { __html: renderMarkdown(m.text) },
-        })
-      : null,
-    ...m.tools.map((t) => h(ToolCard, { key: t.toolCallId, tool: t })),
-  ]);
+  if (item.kind === "assistant_text") {
+    // 空文本的 assistant_text 段（比如工具调用后还没输出下一段文字）不渲染
+    if (!item.text) return null;
+    return h("div", { key: item.id, class: "msg assistant" }, [
+      h("div", { class: "role" }, [
+        h("span", null, "Warpcode"),
+        h("span", { class: "msg-time" }, formatClockTime(item.ts)),
+      ]),
+      h("div", {
+        class: "md",
+        dangerouslySetInnerHTML: { __html: renderMarkdown(item.text) },
+      }),
+    ]);
+  }
+  // tool
+  return h(ToolCard, { key: item.id, tool: item });
 }
 
 function PermissionBox(props: {
@@ -214,5 +238,5 @@ function PermissionBox(props: {
   ]);
 }
 
-// Re-export for message type
-export type { ChatMessage, ToolInvocation };
+// Re-export timeline item types
+export type { TimelineItem, ToolItem };
