@@ -1,4 +1,4 @@
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 /**
@@ -164,4 +164,80 @@ export async function getMostRecentSession(options: {
 }): Promise<SessionMetadata | null> {
   const sessions = await listSessions(options);
   return sessions[0] ?? null;
+}
+
+/**
+ * 获取 session log 文件路径（.jsonl）。
+ */
+function getSessionLogPath(sessionId: string, cwd: string): string {
+  return path.join(getSessionsDir(cwd), `${sessionId}.jsonl`);
+}
+
+/**
+ * 删除一个会话及其所有相关文件。
+ *
+ * 删除 .meta.json 和 .jsonl 两个文件。文件不存在时静默返回，不报错。
+ *
+ * @param sessionId - 会话 ID
+ * @param options.cwd - 工作区根目录（必填）
+ */
+export async function deleteSession(
+  sessionId: string,
+  options: { cwd: string },
+): Promise<void> {
+  const cwd = options.cwd;
+  const metaPath = getMetadataPath(sessionId, cwd);
+  const logPath = getSessionLogPath(sessionId, cwd);
+
+  await Promise.all([
+    rm(metaPath, { force: true }),
+    rm(logPath, { force: true }),
+  ]);
+}
+
+/**
+ * 重命名会话（更新 metadata 中的 name 字段）。
+ *
+ * name 为空字符串或 null 时清除自定义名称。
+ *
+ * @param sessionId - 会话 ID
+ * @param name - 新名称，null/空字符串表示清除
+ * @param options.cwd - 工作区根目录（必填）
+ */
+export async function renameSession(
+  sessionId: string,
+  name: string | null,
+  options: { cwd: string },
+): Promise<void> {
+  const normalizedName = name?.trim() || null;
+  await writeSessionMetadata(sessionId, { name: normalizedName }, options);
+}
+
+/**
+ * 清空所有会话（删除 sessions 目录下所有 .meta.json 和 .jsonl 文件）。
+ *
+ * 保留 sessions 目录本身。只删除符合命名规范的文件（*.meta.json 和 *.jsonl），
+ * 不递归删除目录，避免误删其他东西。
+ *
+ * @param options.cwd - 工作区根目录（必填）
+ */
+export async function clearAllSessions(options: { cwd: string }): Promise<void> {
+  const cwd = options.cwd;
+  const sessionsDir = getSessionsDir(cwd);
+
+  let files: string[];
+  try {
+    files = await readdir(sessionsDir);
+  } catch {
+    // 目录不存在，不用删
+    return;
+  }
+
+  const toDelete = files.filter(
+    (f) => f.endsWith(".meta.json") || f.endsWith(".jsonl"),
+  );
+
+  await Promise.all(
+    toDelete.map((f) => rm(path.join(sessionsDir, f), { force: true })),
+  );
 }
