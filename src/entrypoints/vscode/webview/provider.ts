@@ -80,17 +80,31 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
     // path so sessions and .warpcode/ data have somewhere writable to live.
     // process.cwd() in an extension host is often "/" (read-only), which
     // causes ENOENT/EACCES errors when creating .warpcode/sessions.
-    const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    const workspaceFolders = vscode.workspace.workspaceFolders;
+    const workspaceRoot = workspaceFolders?.[0]?.uri.fsPath;
+    console.log("[warpcode-provider] startRuntime:", {
+      workspaceFolderCount: workspaceFolders?.length ?? 0,
+      workspaceRoot,
+      globalStoragePath: this.context.globalStorageUri.fsPath,
+      processCwd: process.cwd(),
+      home: process.env.HOME,
+    });
     // globalStorageUri is a per-extension directory VSCode manages; it
     // exists for the lifetime of the extension and is always writable.
     // We mkdir it defensively because it may not exist on first run.
-    const globalStoragePath = this.context.globalStorageUri.fsPath;
     try {
       await vscode.workspace.fs.createDirectory(this.context.globalStorageUri);
-    } catch {
-      // ignore — if it already exists or can't be created, we fall back
+    } catch (err) {
+      console.error("[warpcode-provider] failed to create globalStorage", err);
     }
-    const cwd = workspaceRoot ?? globalStoragePath ?? process.env.HOME ?? process.cwd();
+    // Prefer workspace root if a folder is open; otherwise use the
+    // extension's global storage path as a writable fallback. We never
+    // want process.cwd() here because it's "/" in the extension host.
+    const cwd =
+      workspaceRoot && workspaceRoot !== "/"
+        ? workspaceRoot
+        : this.context.globalStorageUri.fsPath;
+    console.log("[warpcode-provider] using cwd =", cwd);
 
     // Set up a PseudoTerminal that tees bash output into the VSCode Terminal
     // panel. The BashPseudoTerminal constructor also wraps getShellProvider()
