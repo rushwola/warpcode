@@ -39,6 +39,7 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
     webviewView.webview.html = this.getHtml(webviewView.webview);
 
     webviewView.webview.onDidReceiveMessage((msg: WebviewToHostMessage) => {
+      console.log("[warpcode-provider] received message", msg?.type);
       void this.handleMessage(msg);
     });
 
@@ -114,8 +115,20 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
       case "cancel":
       case "clear":
       case "set_mode": {
+        // Lazily start the runtime on first interaction. This covers the
+        // case where configuration existed at startup but we somehow
+        // didn't create the host yet.
+        if (!this.host) {
+          await this.startRuntime();
+        }
         if (this.host) {
           await this.host.send(msg);
+        } else {
+          console.error("[warpcode-provider] host not available after startRuntime");
+          await this.view?.webview.postMessage({
+            type: "runtime_failed",
+            error: "Runtime failed to start. Check API key/model settings.",
+          } satisfies HostToWebviewMessage);
         }
         return;
       }
@@ -142,8 +155,9 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
     const scriptUri = webview.asWebviewUri(
       vscode.Uri.joinPath(this.extensionUri, "dist", "webview.js"),
     );
-
-    const csp = `default-src 'none'; img-src ${webview.cspSource} https: data:; style-src ${webview.cspSource} 'unsafe-inline'; script-src ${webview.cspSource};`;
+    const nonce = getNonce();
+    // CSP with nonce and cspSource. connect-src allows source map fetch.
+    const csp = `default-src 'none'; img-src ${webview.cspSource} https: data:; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}' ${webview.cspSource}; connect-src ${webview.cspSource} https:;`;
 
     return `<!DOCTYPE html>
 <html lang="en">
@@ -215,8 +229,17 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
 </head>
 <body>
   <div id="app"></div>
-  <script type="module" src="${scriptUri}"></script>
+  <script type="module" nonce="${nonce}" src="${scriptUri}"></script>
 </body>
 </html>`;
   }
+}
+
+function getNonce(): string {
+  let text = "";
+  const possible = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+  for (let i = 0; i < 32; i++) {
+    text += possible.charAt(Math.floor(Math.random() * possible.length));
+  }
+  return text;
 }

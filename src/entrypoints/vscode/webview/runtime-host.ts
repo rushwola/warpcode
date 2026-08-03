@@ -94,14 +94,17 @@ export class VscodeRuntimeHost {
     if (this.runtime) return;
     if (this.starting) return this.starting;
 
+    console.log("[warpcode-host] ensureStarted: creating runtime, cwd=", this.cwd);
     this.starting = (async () => {
       try {
         this.runtime = await createRuntime({ cwd: this.cwd });
         this.attachEventListeners(this.runtime);
+        console.log("[warpcode-host] runtime created, sending runtime_ready");
         this.postMessage({ type: "runtime_ready" });
         this.postMessage({ type: "mode_changed", mode: this.runtime.getPermissionMode() });
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
+        console.error("[warpcode-host] runtime creation failed", err);
         this.postMessage({ type: "runtime_failed", error: message });
         throw err;
       } finally {
@@ -119,11 +122,21 @@ export class VscodeRuntimeHost {
     switch (message.type) {
       case "send_message": {
         await this.ensureStarted();
-        if (!this.runtime) return;
+        if (!this.runtime) {
+          this.postMessage({ type: "error", message: "Runtime failed to start." });
+          return;
+        }
+        // Post user message echo BEFORE awaiting the turn, so the UI shows
+        // the sent message immediately even if the model call is slow.
         this.postMessage({ type: "user_message", text: message.text });
-        // runtime.sendUserMessage resolves when the turn completes; errors
-        // are already emitted via the 'error' event.
-        await this.runtime.sendUserMessage(message.text);
+        try {
+          // runtime.sendUserMessage resolves when the turn completes; errors
+          // are already emitted via the 'error' event.
+          await this.runtime.sendUserMessage(message.text);
+        } catch (err) {
+          const text = err instanceof Error ? err.message : String(err);
+          this.postMessage({ type: "error", message: text });
+        }
         return;
       }
       case "permission_response": {
@@ -179,6 +192,7 @@ export class VscodeRuntimeHost {
 
   private attachEventListeners(runtime: AgentRuntime): void {
     runtime.events.on("textDelta", (text) => {
+      console.log("[warpcode-host] textDelta", text.length, "chars");
       this.postMessage({ type: "assistant_delta", text });
     });
 

@@ -54,6 +54,8 @@ export function App() {
   useEffect(() => {
     const handler = (event: MessageEvent<HostToWebviewMessage>) => {
       const msg = event.data;
+      // eslint-disable-next-line no-console
+      console.log("[warpcode-webview] received", msg?.type);
       switch (msg.type) {
         case "runtime_ready":
           setConfigured(true);
