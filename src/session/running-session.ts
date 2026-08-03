@@ -42,20 +42,20 @@ export class RunningSession {
     initialTurnCount: number,
     initialUsage: LlmUsage,
     /**
+     * 会话工作目录（必填）。持久化写入（session metadata）需要它来定位
+     * `.warpcode/sessions/`。不持久化到 metadata 本身。
+     *
+     * 必填：在 VSCode 扩展宿主等环境里，process.cwd() 是 "/" 而非用户的
+     * workspace，不允许 fallback 到 process.cwd()。
+     */
+    private readonly cwd: string,
+    /**
      * v0.9 新增：resume 场景下从历史 messages 恢复的初始 todo 列表。
      *
      * 新建会话时不传，默认为空数组；恢复会话时由 manager.ts 调用
      * extractTodosFromMessages 提取后传入。
      */
     initialTodos?: TodoItem[],
-    /**
-     * 会话工作目录。持久化写入（session metadata）需要它来定位
-     * `.warpcode/sessions/`。不持久化到 metadata 本身。
-     *
-     * 必须显式传入：在 VSCode 扩展宿主等环境里，process.cwd() 是 "/"
-     * 而非用户的 workspace，如果 fallback 到 process.cwd() 会导致 ENOENT。
-     */
-    private readonly cwd: string = process.cwd(),
   ) {
     this.turnCount = initialTurnCount;
     this.totalUsage = { ...initialUsage };

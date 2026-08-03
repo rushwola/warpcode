@@ -49,14 +49,15 @@ function getMetadataPath(sessionId: string, cwd: string): string {
  *
  * @param sessionId - 会话 ID
  * @param data - 要更新的 metadata 字段（增量）
- * @param options.cwd - 工作区根目录，默认 process.cwd()
+ * @param options.cwd - 工作区根目录（必填）。不提供默认值是为了避免在
+ *   process.cwd() 不可靠的环境（如 VSCode 扩展宿主，cwd 是 "/"）写错位置。
  */
 export async function writeSessionMetadata(
   sessionId: string,
   data: Partial<SessionMetadata>,
-  options?: { cwd?: string }
+  options: { cwd: string }
 ): Promise<void> {
-  const cwd = options?.cwd ?? process.cwd();
+  const cwd = options.cwd;
   const sessionsDir = getSessionsDir(cwd);
   const filePath = getMetadataPath(sessionId, cwd);
 
@@ -94,14 +95,14 @@ export async function writeSessionMetadata(
  * 读取单个会话的 metadata。
  *
  * @param sessionId - 会话 ID
- * @param options.cwd - 工作区根目录，默认 process.cwd()
+ * @param options.cwd - 工作区根目录（必填）
  * @returns metadata 对象，不存在则返回 null
  */
 export async function readSessionMetadata(
   sessionId: string,
-  options?: { cwd?: string }
+  options: { cwd: string }
 ): Promise<SessionMetadata | null> {
-  const cwd = options?.cwd ?? process.cwd();
+  const cwd = options.cwd;
   const filePath = getMetadataPath(sessionId, cwd);
 
   try {
@@ -117,10 +118,10 @@ export async function readSessionMetadata(
  *
  * 按 lastActiveAt 倒序排列，最近活跃的会话在前。
  *
- * @param options.cwd - 工作区根目录，默认 process.cwd()
+ * @param options.cwd - 工作区根目录（必填）
  */
-export async function listSessions(options?: { cwd?: string }): Promise<SessionMetadata[]> {
-  const cwd = options?.cwd ?? process.cwd();
+export async function listSessions(options: { cwd: string }): Promise<SessionMetadata[]> {
+  const cwd = options.cwd;
   const sessionsDir = getSessionsDir(cwd);
 
   try {
@@ -155,11 +156,11 @@ export async function listSessions(options?: { cwd?: string }): Promise<SessionM
  *
  * 用于启动时提示"是否继续上次会话"。
  *
- * @param options.cwd - 工作区根目录，默认 process.cwd()
+ * @param options.cwd - 工作区根目录（必填）
  * @returns 最近的会话 metadata，无会话则返回 null
  */
-export async function getMostRecentSession(options?: {
-  cwd?: string;
+export async function getMostRecentSession(options: {
+  cwd: string;
 }): Promise<SessionMetadata | null> {
   const sessions = await listSessions(options);
   return sessions[0] ?? null;

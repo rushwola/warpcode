@@ -23,9 +23,9 @@ import { RunningSession } from "./running-session.js";
  * Application 层用例：只负责获取数据，不负责展示格式。
  * CLI 层负责把数据格式化为用户友好的输出。
  *
- * @param cwd - 工作区根目录（默认 process.cwd()）
+ * @param cwd - 工作区根目录（必填）
  */
-export async function getAllSessions(cwd?: string): Promise<SessionMetadata[]> {
+export async function getAllSessions(cwd: string): Promise<SessionMetadata[]> {
   return listSessions({ cwd });
 }
 
@@ -62,12 +62,12 @@ export type SessionPreparationResult = {
  *
  * @param name - 会话名（可选）
  * @param deps - 应用依赖
- * @param cwd - 工作区根目录（默认取 deps.workspace.root，即 CLI 传入的 --cwd）
+ * @param cwd - 工作区根目录（必填；调用方负责传入 workspace.root）
  */
 export async function prepareNewSession(
   name: string | undefined,
   deps: AppDependencies,
-  cwd: string = deps.workspace.root,
+  cwd: string,
 ): Promise<SessionPreparationResult> {
   const sessionLog = await createSessionLog({ cwd });
 
@@ -87,11 +87,11 @@ export async function prepareNewSession(
   // Manager 层负责创建 RunningSession，CLI 层直接使用
   const runningSession = new RunningSession(
     sessionLog.id,
-    sessionLog,  // ✅ 传入 sessionLog，RunningSession 统一持有
+    sessionLog,
     metadata.turnCount,
     metadata.usage,
+    cwd,       // 必填：cwd 必须在 initialTodos 之前
     undefined, // initialTodos: 新会话为空
-    cwd,       // 显式传入 cwd，避免 fallback 到 process.cwd()（VSCode 扩展宿主是 "/"）
   );
 
   return {
@@ -112,12 +112,12 @@ export async function prepareNewSession(
  *
  * @param sessionId - 要恢复的会话 ID
  * @param deps - 应用依赖
- * @param cwd - 工作区根目录（默认取 deps.workspace.root）
+ * @param cwd - 工作区根目录（必填；调用方负责传 workspace.root）
  */
 export async function prepareResumeSession(
   sessionId: string,
   deps: AppDependencies,
-  cwd: string = deps.workspace.root,
+  cwd: string,
 ): Promise<SessionPreparationResult> {
   // 读取历史事件并重建上下文
   const events = await readSessionEvents(sessionId, { cwd });
@@ -145,11 +145,11 @@ export async function prepareResumeSession(
   // Manager 层负责创建 RunningSession，CLI 层直接使用
   const runningSession = new RunningSession(
     sessionId,
-    sessionLog,  // ✅ 传入 sessionLog，RunningSession 统一持有
+    sessionLog,
     metadata.turnCount,
     metadata.usage,
+    cwd,           // 必填：cwd 在 initialTodos 之前
     initialTodos,  // v0.9：传入恢复的 todo state
-    cwd,           // 显式 cwd，避免 fallback 到 process.cwd()
   );
 
   // v0.16.1：扫描权限模式切换事件，恢复到最后一次切换后的模式。
@@ -185,8 +185,8 @@ function extractLastPermissionMode(events: SessionLogEvent[]): PermissionMode | 
  *
  * 用于启动时的"是否继续"提示。
  *
- * @param cwd - 工作区根目录（默认 process.cwd()）
+ * @param cwd - 工作区根目录（必填）
  */
-export async function getLastSession(cwd?: string): Promise<SessionMetadata | null> {
+export async function getLastSession(cwd: string): Promise<SessionMetadata | null> {
   return getMostRecentSession({ cwd });
 }

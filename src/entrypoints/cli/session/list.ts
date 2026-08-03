@@ -6,9 +6,9 @@ import { getAllSessions } from "../../../session/manager.js";
  * 这是 CLI 展示层职责：负责把 application 层返回的数据，
  * 格式化为用户友好的终端输出。
  *
- * @param cwd - 工作区根目录（用于定位 session 存储目录）
+ * @param cwd - 工作区根目录（必填，用于定位 session 存储目录）
  */
-export async function listSessionsCli(cwd?: string): Promise<void> {
+export async function listSessionsCli(cwd: string): Promise<void> {
   const sessions = await getAllSessions(cwd);
 
   if (sessions.length === 0) {

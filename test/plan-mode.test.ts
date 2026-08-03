@@ -270,7 +270,7 @@ describe("RunningSession.recordModeChange", () => {
       inputTokens: 0,
       outputTokens: 0,
       totalTokens: 0,
-    });
+    }, process.cwd());
 
     await session.recordModeChange("default", "plan", "user_command");
 

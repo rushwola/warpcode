@@ -13,10 +13,10 @@ import type { SessionLogEvent } from "../../../persistence/session-log.js";
  */
 export async function runReplaySession(
   sessionId: string,
-  cwd?: string,
+  cwd: string,
 ): Promise<void> {
   // 读取 metadata
-  const meta = await readSessionMetadata(sessionId, cwd ? { cwd } : undefined);
+  const meta = await readSessionMetadata(sessionId, { cwd });
   if (!meta) {
     console.error(`会话不存在: ${sessionId}`);
     process.exit(1);
@@ -24,7 +24,7 @@ export async function runReplaySession(
   }
 
   // 读取所有事件
-  const events = await readSessionEvents(sessionId, cwd ? { cwd } : undefined);
+  const events = await readSessionEvents(sessionId, { cwd });
   if (events.length === 0) {
     console.log("该会话暂无记录");
     return;

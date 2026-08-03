@@ -34,10 +34,13 @@ export type { CreateRuntimeOptions, RuntimeEvents } from "./types.js";
 export async function createRuntime(
   options: CreateRuntimeOptions = {},
 ): Promise<AgentRuntime> {
-  const deps = await createAppDependencies(options.cwd);
+  // CLI/TUI 不传入 cwd 时，fallback 到 process.cwd()——这在命令行场景是正确的。
+  // VSCode 扩展必须显式传入 workspace root（见 VscodeRuntimeHost）。
+  const cwd = options.cwd ?? process.cwd();
+  const deps = await createAppDependencies(cwd);
   const sessionResult = options.resumeSessionId
-    ? await prepareResumeSession(options.resumeSessionId, deps, options.cwd)
-    : await prepareNewSession(options.sessionName, deps, options.cwd);
+    ? await prepareResumeSession(options.resumeSessionId, deps, cwd)
+    : await prepareNewSession(options.sessionName, deps, cwd);
   return new AgentRuntime(deps, sessionResult);
 }
 

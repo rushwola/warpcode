@@ -83,12 +83,16 @@ const DEFAULT_SESSION_DIR = path.join(".warpcode", "sessions");
  * session_start 事件，让日志从第一行就能标识这次会话。
  *
  * 如需恢复已有会话，使用 openSessionLog。
+ *
+ * @param options.cwd - 工作区根目录（必填）。会话文件写入 `<cwd>/.warpcode/sessions/`。
+ *   不提供默认值是为了避免在 process.cwd() 不可靠的环境（如 VSCode 扩展宿主，
+ *   其 cwd 是 "/"）里悄悄写错位置。
  */
 export async function createSessionLog(options: {
-  cwd?: string;
+  cwd: string;
   now?: () => Date;
-} = {}): Promise<SessionLog> {
-  const cwd = options.cwd ?? process.cwd();
+}): Promise<SessionLog> {
+  const cwd = options.cwd;
   const now = options.now ?? (() => new Date());
   const id = createSessionId(now());
 
@@ -103,17 +107,18 @@ export async function createSessionLog(options: {
  * resume 场景使用：复用旧会话的 ID，以追加模式打开文件，不写入新的 session_start。
  *
  * @param sessionId - 要打开的会话 ID
+ * @param options.cwd - 工作区根目录（必填）
  * @param options.writeStartEvent - 是否写入 session_start 事件（新建会话时 true，恢复时 false）
  */
 export async function openSessionLog(
   sessionId: string,
   options: {
-    cwd?: string;
+    cwd: string;
     now?: () => Date;
     writeStartEvent?: boolean;
-  } = {}
+  }
 ): Promise<SessionLog> {
-  const cwd = options.cwd ?? process.cwd();
+  const cwd = options.cwd;
   const now = options.now ?? (() => new Date());
   const writeStartEvent = options.writeStartEvent ?? false;
 

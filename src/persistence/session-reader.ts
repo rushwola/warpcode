@@ -31,13 +31,13 @@ function getJsonlPath(sessionId: string, cwd: string): string {
  * - 末行截断（崩溃场景）→ 跳过坏行，保留已成功解析的部分
  *
  * @param sessionId - 会话 ID
- * @param options.cwd - 工作区根目录，默认 process.cwd()
+ * @param options.cwd - 工作区根目录（必填）
  */
 export async function readSessionEvents(
   sessionId: string,
-  options?: { cwd?: string }
+  options: { cwd: string }
 ): Promise<SessionLogEvent[]> {
-  const cwd = options?.cwd ?? process.cwd();
+  const cwd = options.cwd;
   const filePath = getJsonlPath(sessionId, cwd);
 
   try {
