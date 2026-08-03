@@ -1,5 +1,5 @@
 /**
- * Main chat UI: messages list + input box + permission prompt overlay.
+ * Main chat UI: header bar + messages list + input box + permission prompt overlay.
  */
 
 import { h, Fragment } from "preact";
@@ -8,6 +8,7 @@ import type { PermissionPrompt, PermissionMode } from "../../../../runtime/types
 // components/ → webview/ → vscode/ → entrypoints/ → src/ → runtime/types
 import type { ChatMessage, ToolInvocation } from "./types.js";
 import { ToolCard } from "./ToolCard.js";
+import { WelcomeMessage } from "./WelcomeMessage.js";
 import { renderMarkdown } from "../lib/markdown.js";
 
 import { vscode as getApi } from "../lib/vscode.js";
@@ -19,14 +20,19 @@ type Props = {
   error: string | null;
   permission: { requestId: string; prompt: PermissionPrompt } | null;
   mode: PermissionMode | null;
+  version: string;
   onSend: (text: string) => void;
   onRespondPermission: (approved: boolean) => void;
   onChangeMode: (mode: PermissionMode) => void;
   onClear: () => void;
+  onOpenSettings: () => void;
 };
 
 export function Chat(props: Props) {
-  const { messages, status, error, permission, mode, onSend, onRespondPermission, onChangeMode, onClear } = props;
+  const {
+    messages, status, error, permission, mode, version,
+    onSend, onRespondPermission, onChangeMode, onClear, onOpenSettings,
+  } = props;
   const [input, setInput] = useState("");
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -79,12 +85,27 @@ export function Chat(props: Props) {
   );
 
   return h(Fragment, null, [
+    // 标题栏：左侧名称，右侧 Clear + 设置
+    h("div", { key: "header", class: "chat-header" }, [
+      h("div", { key: "title", style: "font-weight:600;font-size:13px" }, "Warpcode"),
+      h("div", { key: "actions", style: "display:flex;gap:4px;align-items:center" }, [
+        h("button", {
+          key: "clear",
+          class: "secondary icon-btn",
+          onClick: onClear,
+          title: "Clear chat",
+        }, "Clear"),
+        h("button", {
+          key: "settings",
+          class: "secondary icon-btn",
+          onClick: onOpenSettings,
+          title: "Settings",
+        }, "⚙️"),
+      ]),
+    ]),
     h("div", { key: "msgs", ref: listRef, id: "messages" }, [
       messages.length === 0
-        ? h("p", {
-            key: "empty",
-            style: "opacity:0.7;font-size:12px;",
-          }, "Send a message to start. Example: 你好，请介绍一下这个项目。")
+        ? h(WelcomeMessage, { key: "welcome", version, onOpenSettings })
         : messages.map((m) => renderMessage(m)),
     ]),
     error ? h("div", { key: "err", class: "error-banner" }, `⚠️ ${error}`) : null,
@@ -115,7 +136,6 @@ export function Chat(props: Props) {
               ),
             ])
           : null,
-        h("button", { key: "clear", class: "secondary", onClick: onClear, style: "font-size:11px" }, "Clear"),
       ]),
       h("textarea", {
         key: "ta",

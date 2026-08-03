@@ -9,7 +9,7 @@ import { render, h } from "preact";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { HostToWebviewMessage } from "./runtime-host.js";
 import { Chat } from "./components/Chat.js";
-import { SetupForm } from "./components/SetupForm.js";
+import { SettingsPage } from "./components/SettingsPage.js";
 import type { PermissionPrompt, PermissionMode } from "../../../runtime/types.js";
 
 type ToolInvocation = {
@@ -39,11 +39,11 @@ export function App() {
   const [status, setStatus] = useState<string>("idle");
   const [error, setError] = useState<string | null>(null);
   const [permission, setPermission] = useState<PermissionRequest | null>(null);
-  // Start as unconfigured; extension host sends 'initial_state' once it
-  // determines whether config exists. This prevents briefly showing Chat
-  // then jumping back to SetupForm on first message.
-  const [configured, setConfigured] = useState(false);
   const [mode, setMode] = useState<PermissionMode | null>(null);
+  // 当前视图：chat 或 settings
+  const [view, setView] = useState<"chat" | "settings">("chat");
+  // 版本号由 host 在 initial_state 中下发
+  const [version, setVersion] = useState<string>("");
 
   // Track the in-progress assistant message id so deltas attach to it.
   const streamingId = useRef<string | null>(null);
@@ -55,18 +55,16 @@ export function App() {
       console.log("[warpcode-webview] received", msg?.type);
       switch (msg.type) {
         case "initial_state":
-          setConfigured(msg.configured);
+          setVersion(msg.version ?? "");
           break;
         case "runtime_ready":
-          setConfigured(true);
           setError(null);
           break;
         case "runtime_failed":
-          setConfigured(false);
           setError(msg.error);
           break;
         case "config_saved":
-          // setup form will be replaced by chat as runtime starts
+          // 设置页自己处理保存反馈，这里不用做什么
           break;
         case "user_message": {
           setMessages((prev) => [
@@ -196,11 +194,15 @@ export function App() {
 
   const clearChat = useCallback(() => {
     setMessages([]);
+    setError(null);
     api.postMessage({ type: "clear" });
   }, []);
 
-  if (!configured) {
-    return h(SetupForm, { initialError: error });
+  const openSettings = useCallback(() => setView("settings"), []);
+  const closeSettings = useCallback(() => setView("chat"), []);
+
+  if (view === "settings") {
+    return h(SettingsPage, { onBack: closeSettings });
   }
 
   return h(Chat, {
@@ -209,10 +211,12 @@ export function App() {
     error,
     permission,
     mode,
+    version,
     onSend: send,
     onRespondPermission: respondPermission,
     onChangeMode: setPermissionMode,
     onClear: clearChat,
+    onOpenSettings: openSettings,
   });
 }
 

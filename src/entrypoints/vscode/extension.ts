@@ -15,7 +15,7 @@ let provider: WarpcodeViewProvider | undefined;
 export function activate(context: vscode.ExtensionContext): void {
   initLogger(context);
   log("extension activating");
-  provider = new WarpcodeViewProvider(context.extensionUri, context.secrets, context);
+  provider = new WarpcodeViewProvider(context.extensionUri, context);
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider(
       "warpcode.chatView",

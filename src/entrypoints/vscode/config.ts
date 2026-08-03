@@ -1,128 +1,111 @@
 /**
- * VSCode extension configuration helpers.
+ * VSCode 扩展配置管理。
  *
- * Configuration priority (highest first):
- *   1. VSCode settings + SecretStorage (encrypted, most secure)
- *   2. ~/.warpcode/.env (shared with the CLI; convenient for users who
- *      already configured Warpcode outside VSCode)
+ * 以 `~/.warpcode/.env` 为唯一真相源，与 CLI 共享配置。
  *
- * Values are mirrored into process.env.WARPCODE_* so the existing runtime
- * bootstrap (which reads env vars) works unchanged.
+ * 为什么不用 VSCode Settings + SecretStorage：
+ *   - 会和 CLI 配置不一致，造成混乱
+ *   - 设置页已经是独立 UI，不需要依赖原生设置面板
+ *   - 单文件读写简单透明，用户可以直接编辑
+ *
+ * 读取时和 CLI 保持一致的优先级：
+ *   1. process.env（真实 shell 环境变量，最高优先级）
+ *   2. ~/.warpcode/.env（全局配置）
+ *
+ * 写入时只写 ~/.warpcode/.env，不动 shell 环境变量和项目级 .env。
+ * 写入采用原地逐行更新，不认识的 key、注释、空行全部保留。
  */
 
-import * as vscode from "vscode";
-import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-
-const CONFIG_SECTION = "warpcode";
+import { updateDotEnvFile, parseDotEnv } from "../../utils/env-writer.js";
+import { readFileSync } from "node:fs";
 
 export interface WarpcodeConfig {
   model: string;
   baseUrl: string;
   apiKey: string;
+  provider: string;
+}
+
+/** .env 配置文件路径：~/.warpcode/.env */
+export function getConfigPath(): string {
+  return join(homedir(), ".warpcode", ".env");
 }
 
 /**
- * Read ~/.warpcode/.env if present and parse KEY=VALUE lines.
- * Returns an empty object if the file doesn't exist or is unreadable.
+ * 读取当前配置。
+ *
+ * 优先级：process.env > ~/.warpcode/.env
+ * （process.env 里已有值的话优先用它，和 CLI 行为一致）
  */
-function readDotEnv(): Record<string, string> {
-  const result: Record<string, string> = {};
+export function readConfig(): WarpcodeConfig {
+  const envPath = getConfigPath();
+  let fileConfig: Record<string, string> = {};
   try {
-    const envPath = join(homedir(), ".warpcode", ".env");
     const content = readFileSync(envPath, "utf8");
-    for (const line of content.split(/\r?\n/)) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith("#")) continue;
-      const eq = trimmed.indexOf("=");
-      if (eq < 0) continue;
-      const key = trimmed.slice(0, eq).trim();
-      let value = trimmed.slice(eq + 1).trim();
-      // Strip surrounding quotes
-      if (
-        (value.startsWith('"') && value.endsWith('"')) ||
-        (value.startsWith("'") && value.endsWith("'"))
-      ) {
-        value = value.slice(1, -1);
-      }
-      result[key] = value;
-    }
+    fileConfig = parseDotEnv(content);
   } catch {
-    // File doesn't exist or can't be read — that's fine.
+    // 文件不存在或读不到 → 当空处理
   }
-  return result;
+
+  const model = process.env.WARPCODE_MODEL || fileConfig.WARPCODE_MODEL || "";
+  const baseUrl = process.env.WARPCODE_BASE_URL || fileConfig.WARPCODE_BASE_URL || "";
+  const apiKey = process.env.WARPCODE_API_KEY || fileConfig.WARPCODE_API_KEY || "";
+  const provider =
+    process.env.WARPCODE_PROVIDER ||
+    fileConfig.WARPCODE_PROVIDER ||
+    "openai-compatible";
+
+  return { model, baseUrl, apiKey, provider };
 }
 
 /**
- * Collect configuration from VSCode settings first, falling back to
- * ~/.warpcode/.env for any missing values.
+ * 把配置写入 ~/.warpcode/.env。
+ *
+ * 只写入传进来的字段（部分更新）；值为空字符串或 null 表示删除该 key。
+ * 采用原地逐行更新，不认识的 key、注释、空行全部保留。
  */
-export async function readConfig(
-  secrets: vscode.SecretStorage,
-): Promise<WarpcodeConfig> {
-  const cfg = vscode.workspace.getConfiguration(CONFIG_SECTION);
-  const settings: Partial<WarpcodeConfig> = {
-    model: (cfg.get<string>("model") ?? "").trim(),
-    baseUrl: (cfg.get<string>("baseUrl") ?? "").trim(),
-  };
-  const secretApiKey = (await secrets.get("warpcode.apiKey")) ?? "";
-
-  const dotenv = readDotEnv();
-
-  return {
-    model: settings.model || dotenv.WARPCODE_MODEL || "",
-    baseUrl: settings.baseUrl || dotenv.WARPCODE_BASE_URL || "",
-    apiKey: secretApiKey || dotenv.WARPCODE_API_KEY || "",
-  };
-}
-
-/**
- * Read API key from SecretStorage (encrypted at rest by VSCode).
- * Exposed for the setup form's save flow.
- */
-export async function readApiKey(
-  secrets: vscode.SecretStorage,
-): Promise<string> {
-  return (await secrets.get("warpcode.apiKey")) ?? "";
-}
-
-/**
- * Persist API key to SecretStorage.
- */
-export async function writeApiKey(
-  secrets: vscode.SecretStorage,
-  value: string,
+export async function writeConfig(
+  partial: Partial<Record<keyof WarpcodeConfig, string | null>>,
 ): Promise<void> {
-  if (value) {
-    await secrets.store("warpcode.apiKey", value);
-  } else {
-    await secrets.delete("warpcode.apiKey");
-  }
+  const envPath = getConfigPath();
+
+  // 把 WarpcodeConfig 的 key 映射成 .env 里的 key
+  const updates: Record<string, string | null> = {};
+  if (partial.model !== undefined) updates.WARPCODE_MODEL = partial.model ?? null;
+  if (partial.baseUrl !== undefined) updates.WARPCODE_BASE_URL = partial.baseUrl ?? null;
+  if (partial.apiKey !== undefined) updates.WARPCODE_API_KEY = partial.apiKey ?? null;
+  if (partial.provider !== undefined) updates.WARPCODE_PROVIDER = partial.provider ?? null;
+
+  updateDotEnvFile(envPath, updates);
 }
 
 /**
- * Collect config (VSCode settings + ~/.warpcode/.env fallback) and write
- * them to process.env so the runtime bootstrap (src/config/env.ts) picks
- * them up. Returns true if all required values are present.
+ * 把配置同步到 process.env，供 runtime bootstrap 使用。
+ * runtime 核心模块读的是 process.env 里的 WARPCODE_* 变量，
+ * 所以启动前需要把 .env 里的值"灌"进去。
+ *
+ * 返回 true 表示核心配置（model / baseUrl / apiKey）都齐了。
  */
-export async function ensureEnv(secrets: vscode.SecretStorage): Promise<boolean> {
-  const { model, baseUrl, apiKey } = await readConfig(secrets);
+export async function ensureEnv(): Promise<boolean> {
+  const { model, baseUrl, apiKey, provider } = readConfig();
 
-  if (model) process.env.WARPCODE_MODEL = model;
-  if (baseUrl) process.env.WARPCODE_BASE_URL = baseUrl;
-  if (apiKey) process.env.WARPCODE_API_KEY = apiKey;
+  if (model && !process.env.WARPCODE_MODEL) process.env.WARPCODE_MODEL = model;
+  if (baseUrl && !process.env.WARPCODE_BASE_URL) process.env.WARPCODE_BASE_URL = baseUrl;
+  if (apiKey && !process.env.WARPCODE_API_KEY) process.env.WARPCODE_API_KEY = apiKey;
+  if (provider && !process.env.WARPCODE_PROVIDER) process.env.WARPCODE_PROVIDER = provider;
 
   return Boolean(model && baseUrl && apiKey);
 }
 
 /**
- * Returns true if all required configuration is present (used to decide
- * whether to show the setup wizard).
+ * 检查配置是否齐全（model / baseUrl / apiKey 都有值）。
+ *
+ * 保留这个函数是为了 runtime 启动前做快速检查——
+ * webview 不再用它来决定显示什么界面。
  */
-export async function isConfigured(
-  secrets: vscode.SecretStorage,
-): Promise<boolean> {
-  const { model, baseUrl, apiKey } = await readConfig(secrets);
+export function isConfigured(): boolean {
+  const { model, baseUrl, apiKey } = readConfig();
   return Boolean(model && baseUrl && apiKey);
 }

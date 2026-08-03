@@ -53,8 +53,10 @@ export type HostToWebviewMessage =
   | { type: "runtime_ready" }
   | { type: "runtime_failed"; error: string }
   | { type: "config_saved" }
-  /** Sent once when the webview loads, tells it whether to show Chat or SetupForm. */
-  | { type: "initial_state"; configured: boolean };
+  /** 对 get_config 的响应，包含当前所有配置值和配置文件路径。 */
+  | { type: "config_data"; model: string; baseUrl: string; apiKey: string; provider: string; configPath: string }
+  /** Webview 加载时由 host 下发一次，携带版本号等元信息。 */
+  | { type: "initial_state"; version: string };
 
 /** Messages sent from the webview to the runtime host. */
 export type WebviewToHostMessage =
@@ -65,7 +67,8 @@ export type WebviewToHostMessage =
   | { type: "set_mode"; mode: PermissionMode }
   | { type: "open_file"; path: string; line?: number }
   | { type: "show_terminal" }
-  | { type: "save_config"; model: string; baseUrl: string; apiKey: string };
+  | { type: "get_config" }
+  | { type: "save_config"; model: string; baseUrl: string; apiKey: string; provider: string };
 
 export class VscodeRuntimeHost {
   private runtime: AgentRuntime | undefined;

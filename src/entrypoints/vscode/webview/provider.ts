@@ -6,7 +6,7 @@
  */
 
 import * as vscode from "vscode";
-import { ensureEnv, isConfigured } from "../config.js";
+import { ensureEnv, readConfig, writeConfig, getConfigPath } from "../config.js";
 import { BashPseudoTerminal } from "../bash-pty.js";
 import { log, error } from "../logger.js";
 import {
@@ -23,7 +23,6 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
 
   constructor(
     private readonly extensionUri: vscode.Uri,
-    private readonly secrets: vscode.SecretStorage,
     private readonly context: vscode.ExtensionContext,
   ) {}
 
@@ -50,19 +49,15 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
       this.host = undefined;
     });
 
-    // Tell the webview whether to show Chat (configured) or SetupForm
-    // (not configured). This runs before the webview script finishes
-    // loading in most cases; the webview also listens for runtime_ready
-    // which transitions from SetupForm to Chat after the user saves config.
-    const configured = await isConfigured(this.secrets);
+    // 下发版本号等元信息。Chat 界面常驻，不再根据配置决定显示什么。
+    const version = vscode.extensions.getExtension("rushwola.warpcode")?.packageJSON?.version ?? "";
     await webviewView.webview.postMessage({
       type: "initial_state",
-      configured,
+      version,
     } satisfies HostToWebviewMessage);
 
-    if (configured) {
-      await this.startRuntime();
-    }
+    // 不在这里主动启动 runtime——改为用户首次发消息时懒加载，
+    // 这样未配置的用户打开侧边栏不会立刻报错。
   }
 
   /**
@@ -71,7 +66,7 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
    */
   async startRuntime(): Promise<void> {
     if (this.host) return;
-    const ok = await ensureEnv(this.secrets);
+    const ok = await ensureEnv();
     if (!ok) {
       this.view?.webview.postMessage({ type: "runtime_failed", error: "Missing configuration." } satisfies HostToWebviewMessage);
       return;
@@ -127,12 +122,37 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
 
   private async handleMessage(msg: WebviewToHostMessage): Promise<void> {
     switch (msg.type) {
+      case "get_config": {
+        const cfg = readConfig();
+        await this.view?.webview.postMessage({
+          type: "config_data",
+          model: cfg.model,
+          baseUrl: cfg.baseUrl,
+          apiKey: cfg.apiKey,
+          provider: cfg.provider,
+          configPath: getConfigPath(),
+        } satisfies HostToWebviewMessage);
+        return;
+      }
       case "save_config": {
-        await vscode.workspace.getConfiguration("warpcode").update("model", msg.model, vscode.ConfigurationTarget.Global);
-        await vscode.workspace.getConfiguration("warpcode").update("baseUrl", msg.baseUrl, vscode.ConfigurationTarget.Global);
-        await this.secrets.store("warpcode.apiKey", msg.apiKey);
+        await writeConfig({
+          model: msg.model || null,
+          baseUrl: msg.baseUrl || null,
+          apiKey: msg.apiKey || null,
+          provider: msg.provider || null,
+        });
+        // 把新配置同步到 process.env，这样后面重建 runtime 时用的是新值
+        // （注意：已创建的 runtime 不会受影响，必须 dispose 后重建才会变）
+        await ensureEnv();
         await this.view?.webview.postMessage({ type: "config_saved" } satisfies HostToWebviewMessage);
-        await this.startRuntime();
+        // dispose 掉当前 runtime，下次发消息时重新创建并读取新配置（下一次生效）
+        if (this.host) {
+          this.host.dispose();
+          this.host = undefined;
+          this.bashTerminal?.dispose();
+          this.bashTerminal = undefined;
+          this.bashPty = undefined;
+        }
         return;
       }
       case "open_file": {
@@ -153,9 +173,7 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
       case "cancel":
       case "clear":
       case "set_mode": {
-        // Lazily start the runtime on first interaction. This covers the
-        // case where configuration existed at startup but we somehow
-        // didn't create the host yet.
+        // 懒加载 runtime：首次交互时才启动。
         if (!this.host) {
           await this.startRuntime();
         }
@@ -164,8 +182,8 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
         } else {
           error("host not available after startRuntime");
           await this.view?.webview.postMessage({
-            type: "runtime_failed",
-            error: "Runtime failed to start. Check API key/model settings.",
+            type: "error",
+            message: "Runtime failed to start. Check API key/model settings.",
           } satisfies HostToWebviewMessage);
         }
         return;
@@ -242,6 +260,17 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
     button { background: var(--btn-bg); color: var(--btn-fg); border: 0; padding: 4px 10px; border-radius: 2px; cursor: pointer; font-size: 12px; }
     button:hover { background: var(--btn-hover); }
     button.secondary { background: transparent; color: var(--fg); border: 1px solid var(--border); }
+    /* 标题栏 */
+    .chat-header { display: flex; align-items: center; justify-content: space-between; padding: 6px 12px; border-bottom: 1px solid var(--border); }
+    .icon-btn { font-size: 11px; padding: 2px 8px; }
+    /* 欢迎消息 */
+    .welcome { padding: 8px 4px; }
+    /* 设置页 */
+    .settings-page { display: flex; flex-direction: column; height: 100vh; }
+    .settings-header { display: flex; align-items: center; justify-content: space-between; padding: 6px 12px; border-bottom: 1px solid var(--border); }
+    .settings-body { flex: 1; overflow-y: auto; padding: 12px; }
+    .settings-body input { width: 100%; background: var(--input-bg); color: var(--input-fg); border: 1px solid var(--input-border); padding: 5px 8px; border-radius: 3px; }
+    /* 旧的 setup 类保留，兼容已移除的 SetupForm（无引用但保险） */
     .setup { padding: 12px; }
     .setup input { width: 100%; margin-bottom: 8px; background: var(--input-bg); color: var(--input-fg); border: 1px solid var(--input-border); padding: 5px 8px; border-radius: 3px; }
     .error-banner { color: var(--error); padding: 6px 12px; font-size: 12px; }
