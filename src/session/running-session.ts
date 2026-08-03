@@ -48,6 +48,14 @@ export class RunningSession {
      * extractTodosFromMessages 提取后传入。
      */
     initialTodos?: TodoItem[],
+    /**
+     * 会话工作目录。持久化写入（session metadata）需要它来定位
+     * `.warpcode/sessions/`。不持久化到 metadata 本身。
+     *
+     * 必须显式传入：在 VSCode 扩展宿主等环境里，process.cwd() 是 "/"
+     * 而非用户的 workspace，如果 fallback 到 process.cwd() 会导致 ENOENT。
+     */
+    private readonly cwd: string = process.cwd(),
   ) {
     this.turnCount = initialTurnCount;
     this.totalUsage = { ...initialUsage };
@@ -96,7 +104,7 @@ export class RunningSession {
     await writeSessionMetadata(this.sessionId, {
       turnCount: this.turnCount,
       lastActiveAt: new Date().toISOString(),
-    });
+    }, { cwd: this.cwd });
   }
 
   /**
@@ -111,7 +119,7 @@ export class RunningSession {
     this.totalUsage.totalTokens += usage.totalTokens;
     await writeSessionMetadata(this.sessionId, {
       usage: this.totalUsage,
-    });
+    }, { cwd: this.cwd });
   }
 
   // ========================================================================

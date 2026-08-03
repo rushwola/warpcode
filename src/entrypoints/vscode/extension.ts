@@ -8,10 +8,13 @@
 
 import * as vscode from "vscode";
 import { WarpcodeViewProvider } from "./webview/provider.js";
+import { initLogger, log } from "./logger.js";
 
 let provider: WarpcodeViewProvider | undefined;
 
 export function activate(context: vscode.ExtensionContext): void {
+  initLogger(context);
+  log("extension activating");
   provider = new WarpcodeViewProvider(context.extensionUri, context.secrets, context);
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider(

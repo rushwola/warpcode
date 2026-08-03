@@ -90,6 +90,8 @@ export async function prepareNewSession(
     sessionLog,  // ✅ 传入 sessionLog，RunningSession 统一持有
     metadata.turnCount,
     metadata.usage,
+    undefined, // initialTodos: 新会话为空
+    cwd,       // 显式传入 cwd，避免 fallback 到 process.cwd()（VSCode 扩展宿主是 "/"）
   );
 
   return {
@@ -147,6 +149,7 @@ export async function prepareResumeSession(
     metadata.turnCount,
     metadata.usage,
     initialTodos,  // v0.9：传入恢复的 todo state
+    cwd,           // 显式 cwd，避免 fallback 到 process.cwd()
   );
 
   // v0.16.1：扫描权限模式切换事件，恢复到最后一次切换后的模式。

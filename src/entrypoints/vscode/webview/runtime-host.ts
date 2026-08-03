@@ -8,6 +8,7 @@
  */
 
 import { createRuntime } from "../../../runtime/index.js";
+import { log, error } from "../logger.js";
 import type { AgentRuntime } from "../../../runtime/agent-runtime.js";
 import type {
   PermissionPrompt,
@@ -94,17 +95,17 @@ export class VscodeRuntimeHost {
     if (this.runtime) return;
     if (this.starting) return this.starting;
 
-    console.log("[warpcode-host] ensureStarted: creating runtime, cwd=", this.cwd);
+    log("ensureStarted: creating runtime, cwd=", this.cwd);
     this.starting = (async () => {
       try {
         this.runtime = await createRuntime({ cwd: this.cwd });
         this.attachEventListeners(this.runtime);
-        console.log("[warpcode-host] runtime created, sending runtime_ready");
+        log("runtime created, sending runtime_ready");
         this.postMessage({ type: "runtime_ready" });
         this.postMessage({ type: "mode_changed", mode: this.runtime.getPermissionMode() });
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        console.error("[warpcode-host] runtime creation failed", err);
+        error("runtime creation failed", err);
         this.postMessage({ type: "runtime_failed", error: message });
         throw err;
       } finally {
@@ -121,6 +122,7 @@ export class VscodeRuntimeHost {
   async send(message: WebviewToHostMessage): Promise<void> {
     switch (message.type) {
       case "send_message": {
+        log("send_message:", message.text.slice(0, 50));
         await this.ensureStarted();
         if (!this.runtime) {
           this.postMessage({ type: "error", message: "Runtime failed to start." });
@@ -133,8 +135,10 @@ export class VscodeRuntimeHost {
           // runtime.sendUserMessage resolves when the turn completes; errors
           // are already emitted via the 'error' event.
           await this.runtime.sendUserMessage(message.text);
+          log("send_message completed");
         } catch (err) {
           const text = err instanceof Error ? err.message : String(err);
+          error("send_message threw:", err);
           this.postMessage({ type: "error", message: text });
         }
         return;
@@ -192,7 +196,7 @@ export class VscodeRuntimeHost {
 
   private attachEventListeners(runtime: AgentRuntime): void {
     runtime.events.on("textDelta", (text) => {
-      console.log("[warpcode-host] textDelta", text.length, "chars");
+      log("textDelta", text.length, "chars");
       this.postMessage({ type: "assistant_delta", text });
     });
 
@@ -251,6 +255,7 @@ export class VscodeRuntimeHost {
     });
 
     runtime.events.on("error", (message: string) => {
+      error("runtime error event:", message);
       this.postMessage({ type: "error", message });
       this.postMessage({ type: "status", status: "error" });
     });

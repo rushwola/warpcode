@@ -243,7 +243,13 @@ export class AgentRuntime {
     if (!this.hasAutoNamed) {
       const autoName = text.slice(0, 20).trim();
       if (autoName) {
-        await writeSessionMetadata(this.runningSession.sessionId, { name: autoName });
+        // 必须显式传 cwd：writeSessionMetadata 默认用 process.cwd()，
+        // 在 VSCode 扩展宿主里 process.cwd() 是 "/"，会导致 ENOENT。
+        await writeSessionMetadata(
+          this.runningSession.sessionId,
+          { name: autoName },
+          { cwd: this.deps.workspace.root },
+        );
       }
       this.hasAutoNamed = true;
     }

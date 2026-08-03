@@ -8,6 +8,7 @@
 import * as vscode from "vscode";
 import { ensureEnv, isConfigured } from "../config.js";
 import { BashPseudoTerminal } from "../bash-pty.js";
+import { log, error } from "../logger.js";
 import {
   VscodeRuntimeHost,
   type HostToWebviewMessage,
@@ -40,7 +41,7 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
     webviewView.webview.html = this.getHtml(webviewView.webview);
 
     webviewView.webview.onDidReceiveMessage((msg: WebviewToHostMessage) => {
-      console.log("[warpcode-provider] received message", msg?.type);
+      log("received message", msg?.type);
       void this.handleMessage(msg);
     });
 
@@ -82,7 +83,7 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
     // causes ENOENT/EACCES errors when creating .warpcode/sessions.
     const workspaceFolders = vscode.workspace.workspaceFolders;
     const workspaceRoot = workspaceFolders?.[0]?.uri.fsPath;
-    console.log("[warpcode-provider] startRuntime:", {
+    log("startRuntime:", {
       workspaceFolderCount: workspaceFolders?.length ?? 0,
       workspaceRoot,
       globalStoragePath: this.context.globalStorageUri.fsPath,
@@ -95,7 +96,7 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
     try {
       await vscode.workspace.fs.createDirectory(this.context.globalStorageUri);
     } catch (err) {
-      console.error("[warpcode-provider] failed to create globalStorage", err);
+      error("failed to create globalStorage", err);
     }
     // Prefer workspace root if a folder is open; otherwise use the
     // extension's global storage path as a writable fallback. We never
@@ -104,7 +105,7 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
       workspaceRoot && workspaceRoot !== "/"
         ? workspaceRoot
         : this.context.globalStorageUri.fsPath;
-    console.log("[warpcode-provider] using cwd =", cwd);
+    log("using cwd =", cwd);
 
     // Set up a PseudoTerminal that tees bash output into the VSCode Terminal
     // panel. The BashPseudoTerminal constructor also wraps getShellProvider()
@@ -120,7 +121,7 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
     });
     this.host.ensureStarted().catch((err) => {
       // runtime_failed is already posted inside ensureStarted; log for debug
-      console.error("[warpcode] runtime start failed", err);
+      error("runtime start failed", err);
     });
   }
 
@@ -161,7 +162,7 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
         if (this.host) {
           await this.host.send(msg);
         } else {
-          console.error("[warpcode-provider] host not available after startRuntime");
+          error("host not available after startRuntime");
           await this.view?.webview.postMessage({
             type: "runtime_failed",
             error: "Runtime failed to start. Check API key/model settings.",
