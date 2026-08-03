@@ -7,7 +7,6 @@
  * to the webview as JSON-serializable messages.
  */
 
-import type * as vscode from "vscode";
 import { createRuntime } from "../../../runtime/index.js";
 import type { AgentRuntime } from "../../../runtime/agent-runtime.js";
 import type {
@@ -52,7 +51,9 @@ export type HostToWebviewMessage =
   | { type: "mode_changed"; mode: PermissionMode }
   | { type: "runtime_ready" }
   | { type: "runtime_failed"; error: string }
-  | { type: "config_saved" };
+  | { type: "config_saved" }
+  /** Sent once when the webview loads, tells it whether to show Chat or SetupForm. */
+  | { type: "initial_state"; configured: boolean };
 
 /** Messages sent from the webview to the runtime host. */
 export type WebviewToHostMessage =
@@ -78,7 +79,6 @@ export class VscodeRuntimeHost {
     string,
     { name: string; startedAt: number }
   >();
-  private currentTurnAbort: AbortController | undefined;
 
   constructor(
     private readonly cwd: string,

@@ -2,17 +2,15 @@
  * Webview entry: renders the Preact chat UI.
  *
  * This file gets bundled separately (via esbuild) into
- * dist-vscode/webview.js and loaded by the provider's HTML.
+ * vscode/dist/webview.js and loaded by the provider's HTML.
  */
 
-import { render, h, Fragment } from "preact";
+import { render, h } from "preact";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
-import type { HostToWebviewMessage, WebviewToHostMessage } from "./runtime-host.js";
+import type { HostToWebviewMessage } from "./runtime-host.js";
 import { Chat } from "./components/Chat.js";
 import { SetupForm } from "./components/SetupForm.js";
 import type { PermissionPrompt, PermissionMode } from "../../../runtime/types.js";
-
-type Messages = ReturnType<typeof createEmptyMessages>;
 
 type ToolInvocation = {
   toolCallId: string;
@@ -33,10 +31,6 @@ type PermissionRequest = {
   prompt: PermissionPrompt;
 };
 
-function createEmptyMessages(): ChatMessage[] {
-  return [];
-}
-
 import { vscode } from "./lib/vscode.js";
 const api = vscode();
 
@@ -45,7 +39,10 @@ export function App() {
   const [status, setStatus] = useState<string>("idle");
   const [error, setError] = useState<string | null>(null);
   const [permission, setPermission] = useState<PermissionRequest | null>(null);
-  const [configured, setConfigured] = useState(true); // assume yes; runtime_failed tells us otherwise
+  // Start as unconfigured; extension host sends 'initial_state' once it
+  // determines whether config exists. This prevents briefly showing Chat
+  // then jumping back to SetupForm on first message.
+  const [configured, setConfigured] = useState(false);
   const [mode, setMode] = useState<PermissionMode | null>(null);
 
   // Track the in-progress assistant message id so deltas attach to it.
@@ -57,6 +54,9 @@ export function App() {
       // eslint-disable-next-line no-console
       console.log("[warpcode-webview] received", msg?.type);
       switch (msg.type) {
+        case "initial_state":
+          setConfigured(msg.configured);
+          break;
         case "runtime_ready":
           setConfigured(true);
           setError(null);

@@ -48,9 +48,17 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
       this.host = undefined;
     });
 
-    // If already configured, spin up the runtime immediately. Otherwise
-    // the webview shows the setup form.
-    if (await isConfigured(this.secrets)) {
+    // Tell the webview whether to show Chat (configured) or SetupForm
+    // (not configured). This runs before the webview script finishes
+    // loading in most cases; the webview also listens for runtime_ready
+    // which transitions from SetupForm to Chat after the user saves config.
+    const configured = await isConfigured(this.secrets);
+    await webviewView.webview.postMessage({
+      type: "initial_state",
+      configured,
+    } satisfies HostToWebviewMessage);
+
+    if (configured) {
       await this.startRuntime();
     }
   }
