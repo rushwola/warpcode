@@ -66,18 +66,21 @@ Warpcode 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 | v0.19 | Turn 生命周期与可中断执行 | ✅ 完成 | turn 互斥 + AbortSignal 全链路中断 + transcript 修复 + 中断重发（治本：修复 agent 运行时仍可发送消息的并发问题） | [stages/v0.19](stages/v0.19-turn-lifecycle-cancellation.md) |
 | v0.20 | Skill Packages | ✅ 完成 | 多文件技能包（references/templates/examples/scripts）+ manifest 启动索引（完整 workspace 相对路径）+ 复用 read_file 按需读取（不设独立工具）+ Dirent/lstat 拒 symlink + 脚本不自动执行（经 bash + PermissionGate） | [stages/v0.20-skill-packages.md](stages/v0.20-skill-packages.md) |
 
-### v1.x 中长期路线
+### v1.x → v2.0 中长期路线
+
+排序原则：先做杠杆最高的（让 agent 能力倍增），再做体验打磨和安全加固。
 
 | 版本 | 名称 | 核心能力 |
 |------|------|---------|
-| v1.0 | Local Coding Agent | 稳定的本地 coding agent（v0.x 能力总和） |
-| v1.1 | OS-level Shell Sandbox | 系统级安全增强（容器/沙箱隔离） |
-| v1.2 | Multi-Provider Factory | 多模型服务支持 |
-| v1.3 | MCP 支持 | 标准外部工具生态 |
-| v1.4 | Plugin System | 社区扩展能力 |
-| v1.5 | Project Index | 大项目理解（文件/symbol/依赖索引） |
-| v1.6 | IDE Integration | 编辑器工作流深化（v0.18 已实现 VSCode 扩展初版；剩余：diff apply、selection context、diagnostics context） |
-| v1.7 | Advanced Orchestration | 复杂 agent 协作（v0.15 已实现只读并行 subagent；剩余：reviewer/planner/verifier agent、workflow orchestration） |
+| v1.0 | MCP 支持 | 接入 Model Context Protocol，标准外部工具生态（杠杆最高） |
+| v1.1 | LSP 集成 | 接入 Language Server Protocol，代码结构理解（定义/引用/诊断） |
+| v1.2 | Multi-Provider Factory | 多模型服务支持，验证 LlmProvider 抽象 |
+| v1.3 | Project Index | 大项目理解（文件/symbol/依赖索引 + 增量更新） |
+| v1.4 | Plugin System | 社区扩展能力（自定义 tool/skill/hook） |
+| v1.5 | IDE Integration 深化 | 编辑器工作流深化（v0.18 已有基础版；剩余：diff apply、selection context、diagnostics context） |
+| v1.6 | Advanced Orchestration | 复杂 agent 协作（v0.15 已有只读 subagent；剩余：reviewer/planner/verifier、可写子 agent、workflow 编排） |
+| v1.7 | OS-level Shell Sandbox | 系统级安全加固（bubblewrap/Seatbelt/Job Object），最后一步 |
+| v2.0 | Local Coding Agent | 稳定总和——v0.x + v1.x 全部能力的产品级主版本 |
 
 ---
 
@@ -533,45 +536,65 @@ Warpcode 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 
 ---
 
-# 中长期路线（v1.x）
+# 中长期路线（v1.x → v2.0）
 
-## v1.0 Local Coding Agent
+排序原则：**先做杠杆最高的（让 agent 能力倍增），再做体验打磨和安全加固**。v0.20 完成了核心骨架，但离"产品级可用的本地 coding agent"还差一整个大版本，所以最终的稳定总和解构为 v2.0。
 
-稳定的本地 coding agent——v0.x 所有核心能力的稳定总和：agent loop + 文件读写编辑 + bash/test + 权限系统 + session resume + context manager + project instructions + auto-memory + skills + hooks + subagent。第一个真正意义上的主版本。
+## v1.0 MCP 支持
 
-## v1.1 Security Hardening / OS-level Shell Sandbox
+v1.x 第一个里程碑——**杠杆最高**的功能。接入 Model Context Protocol 标准外部工具生态，agent 能力直接从"十几个内置工具"扩展到整个 MCP 生态。包括 MCP client、server 管理、tool discovery、tool execution、权限确认、server 配置。
 
-在核心能力稳定后，为 bash 提供更强的系统级隔离（Docker/bubblewrap/firejail/macOS sandbox/Windows Job Object），workspace-only 文件系统视图、默认禁网、临时 HOME、CPU/memory/process 限制、进程树隔离。这是独立子系统，跨平台差异大，不是 v0.6.2 实用级 hardening 的替代品。
+为什么放第一个：MCP 是标准协议，社区工具现成的不用自己写；投入一份实现，能力指数级扩展；也是后续 Plugin System 的前置（外部工具注册/权限/隔离思路共用）。
 
-参考 Claude Code 实践：Linux/WSL2 用 bubblewrap（bwrap）做命名空间隔离、macOS 用 Seatbelt（sandbox-exec）、本地 socket 代理管控沙箱网络。
+## v1.1 LSP 集成
+
+让 agent 从"靠 grep 瞎摸"变成"真懂代码结构"。接入 Language Server Protocol，提供定义跳转、引用查找、补全建议、诊断信息等能力。
+
+价值：代码理解和修改质量显著提升；相对独立，不依赖其他模块；与后续 Project Index 有协同。
 
 ## v1.2 Provider Factory：多模型服务支持
 
-正式支持多个模型服务，验证 `LlmProvider` 抽象是否能隔离不同 provider 的认证、消息格式、streaming 和 tool calling 差异。包括 provider factory/registry、provider-specific config、第二个真实 provider adapter、按需加载大型 SDK。
+正式支持多个模型服务，验证 `LlmProvider` 抽象是否能隔离不同 provider 的认证、消息格式、streaming 和 tool calling 差异。包括 provider factory/registry、provider-specific 配置、第二个真实 provider adapter、按需加载大型 SDK。
 
-## v1.3 MCP 支持
+放在 MCP/LSP 之后做：多模型的价值体现在"工具调用质量"上——先把工具生态和代码理解建起来，多模型的意义才最大。
 
-支持 Model Context Protocol，接入标准外部工具生态：MCP client、tool discovery、tool execution、permission、server config。
+## v1.3 Project Index
+
+提升大项目理解能力。文件索引、symbol index、dependency graph、增量更新、搜索排序。大仓库里 agent 找文件像大海捞针，索引是刚需。
+
+放在 LSP 之后：LSP 本身能提供一部分 symbol 信息，可以复用；LSP 是"实时查询"，Project Index 是"离线全量 + 增量"，两者互补。
 
 ## v1.4 Plugin System
 
-让社区扩展 Warpcode：local plugin、custom tool/skill/hook、plugin manifest。
+让社区扩展 Warpcode。本地插件、自定义 tool/skill/hook、插件清单与权限、插件生命周期管理。
 
-## v1.5 Project Index
+为什么放 MCP 之后：MCP 已经是"外部工具"的标准方式，plugin 是更深层的扩展（自定义技能、hook、界面）。没有前面的基础，插件系统会设计歪。
 
-提升大项目理解能力：文件索引、symbol index、dependency graph、incremental update、search ranking。
+## v1.5 IDE Integration 深化
 
-## v1.6 IDE Integration
+v0.18 已有基础版（侧边栏 chat + 会话历史 + 权限审批 + bash 终端集成），v1.5 做深化：diff apply（直接在编辑器应用 diff）、selection context（把选中代码带入对话）、diagnostics context（结合编辑器诊断信息）。
 
-进入编辑器工作流：VSCode extension、diff apply、selection context、diagnostics context、terminal bridge。
+为什么放后面：基础版已经能用，深化是"用着爽"不是"必须有"；每一项都和编辑器深度耦合，工作量大但感知不强，ROI 递减。
 
-> 📌 v0.18 已实现 VSCode 扩展初版（侧边栏 chat + 会话历史 + 权限审批 + bash 终端集成），成为主要界面。v1.6 剩余工作：diff apply（直接在编辑器应用 diff）、selection context（把选中代码带入对话）、diagnostics context（结合编辑器诊断信息）。
+## v1.6 Advanced Agent Orchestration
 
-## v1.7 Advanced Agent Orchestration
+复杂 agent 协作：多 subagent、reviewer/test/planner/verifier 角色、工作流编排。
 
-复杂 agent 协作：多 subagent、reviewer/test/planner/verifier agent、workflow orchestration。
+> 📌 v0.15 已实现只读并行 subagent（主 agent 调度多个只读子 agent 并行探索、隔离上下文、只回传摘要）。v1.6 剩余工作：更多 agent 形态（reviewer/planner/verifier）、跨 agent 工作流编排、可写子 agent。
 
-> 📌 v0.15 已实现只读并行 subagent（主 agent 调度多个只读子 agent 并行探索、隔离上下文、只回传摘要）。v1.7 剩余工作：更多 agent 形态（reviewer/planner/verifier）、跨 agent 工作流编排。
+为什么放后面：单 agent 能力先拉满再谈协作，否则多个弱 agent 加起来还是弱。
+
+## v1.7 Security Hardening / OS-level Shell Sandbox
+
+v1.x 最后一步——安全加固。为 bash 提供系统级隔离（Linux/WSL2 用 bubblewrap / macOS 用 Seatbelt sandbox-exec / Windows 用 Job Object），workspace-only 文件系统视图、默认禁网、临时 HOME、CPU/memory/process 限制、进程树隔离。
+
+> 📌 v0.6.2 的 bash-risk 分类 + PermissionGate 已经能防 90% 的误操作，属于"实用级"安全。v1.7 是"产品级"加固，跨平台差异巨大、工程量极大，没有大量真实用户之前做是提前优化。
+
+参考 Claude Code 实践：Linux/WSL2 用 bubblewrap（bwrap）做命名空间隔离、macOS 用 Seatbelt（sandbox-exec）、本地 socket 代理管控沙箱网络。
+
+## v2.0 Local Coding Agent（稳定总和）
+
+v0.x + v1.x 所有核心能力的稳定总和：agent loop + 文件读写编辑 + bash + 权限系统 + session resume + context manager + project instructions + auto-memory + skills + hooks + subagent + MCP + LSP + 多模型 + 插件系统 + 沙箱加固。第一个真正意义上的产品级主版本。
 
 ---
 
@@ -604,14 +627,19 @@ Warpcode 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 22. 开源可用版本（v0.17）
 23. VSCode 扩展（v0.18）           ← 主要界面
 24. Skill Packages（v0.20）
-25. OS-level shell sandbox（v1.1）
-26. multi-provider factory（v1.2）
-27. MCP（v1.3）
+25. MCP（v1.0）                     ← 杠杆最高，最先做
+26. LSP 集成（v1.1）
+27. multi-provider factory（v1.2）
+28. Project Index（v1.3）
+29. Plugin System（v1.4）
+30. IDE Integration 深化（v1.5）
+31. Agent Orchestration（v1.6）
+32. OS-level shell sandbox（v1.7）  ← 最后加固
 ```
 
 **不要跳过第 2 步（Manual Tool Loop）。** 这是整个项目最重要的学习节点。
 
-> 📌 截至 v0.20，第 1–24 步均已实现；v1.x 阶段待开始。
+> 📌 截至 v0.20，第 1–24 步均已实现；v1.x 阶段待开始，终点是 v2.0 稳定版。
 
 # 每个阶段的学习产物
 
