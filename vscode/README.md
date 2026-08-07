@@ -2,7 +2,7 @@
 
 A from-scratch, local coding agent that lives in your sidebar. Chat with an AI that can read and edit files, run commands, and search your code — without any managed runtime or closed-source agent framework.
 
-Warpcode uses the **OpenAI-compatible API**, so it works with any compatible model provider: OpenAI, DeepSeek, Moonshot, local vLLM/Ollama, and more. Your API key and settings live in a simple local `.env` file shared with the [Warpcode CLI](https://gitee.com/lei-yang-x/agent-loom).
+Warpcode uses the **OpenAI-compatible API**, so it works with any compatible model provider: OpenAI, DeepSeek, Moonshot, local vLLM/Ollama, and more. Your API key and settings live in a simple local `.env` file shared with the [Warpcode CLI](https://gitee.com/xiaorulai/agent-loom).
 
 ## Features
 

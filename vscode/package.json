@@ -6,13 +6,13 @@
   "publisher": "rushwola",
   "license": "MIT",
   "icon": "media/icon.png",
-  "homepage": "https://gitee.com/lei-yang-x/agent-loom",
+  "homepage": "https://gitee.com/xiaorulai/agent-loom",
   "repository": {
     "type": "git",
-    "url": "https://gitee.com/lei-yang-x/agent-loom"
+    "url": "https://gitee.com/xiaorulai/agent-loom"
   },
   "bugs": {
-    "url": "https://gitee.com/lei-yang-x/agent-loom/issues"
+    "url": "https://gitee.com/xiaorulai/agent-loom/issues"
   },
   "keywords": [
     "ai",
