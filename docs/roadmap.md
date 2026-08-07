@@ -64,7 +64,7 @@ Warpcode 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 | v0.17 | 开源可用版本 | ✅ 完成 | 第一个可公开推荐试用的 MVP（doctor/preflight/Windows shell/文档套件） | [stages/v0.17](stages/v0.17-open-source-release.md) |
 | v0.18 | VSCode 扩展入口 | ✅ 完成 | VSCode 侧边栏界面（chat/会话历史/权限审批/bash 终端），**成为主要界面** | [stages/v0.18](stages/v0.18-vscode-extension.md) |
 | v0.19 | Turn 生命周期与可中断执行 | ✅ 完成 | turn 互斥 + AbortSignal 全链路中断 + transcript 修复 + 中断重发（治本：修复 agent 运行时仍可发送消息的并发问题） | [stages/v0.19](stages/v0.19-turn-lifecycle-cancellation.md) |
-| v0.20 | Skill Packages | 📋 待开始 | MVP 后扩展多文件技能包（references/templates/examples/scripts） | — |
+| v0.20 | Skill Packages | ✅ 完成 | 多文件技能包（references/templates/examples/scripts）+ manifest 启动索引（完整 workspace 相对路径）+ 复用 read_file 按需读取（不设独立工具）+ Dirent/lstat 拒 symlink + 脚本不自动执行（经 bash + PermissionGate） | [stages/v0.20-skill-packages.md](stages/v0.20-skill-packages.md) |
 
 ### v1.x 中长期路线
 
@@ -515,21 +515,21 @@ Warpcode 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 
 ## v0.20 Skill Packages：多文件技能包
 
-**状态**：📋 待开始（MVP 之后）
+**状态**：✅ 完成 | **详细文档**：[stages/v0.20-skill-packages.md](stages/v0.20-skill-packages.md)
 
 在 instruction-only Skills 已经过真实使用验证后，再扩展完整的多文件 Skill Package。这个阶段不阻塞当前发布。
 
 **核心范围**：
 - 支持 `SKILL.md` 同目录下的 `references/`、`templates/`、`examples/` 和 `scripts/`
-- 技能资源清单和相对路径解析
-- 递归目录、路径穿越与符号链接安全校验
+- 技能资源清单（manifest）和相对路径解析
+- 递归目录扫描与符号链接安全校验（Dirent + lstat）
 - 单资源文件和整个技能包的大小限制
 - 三级渐进披露：元数据目录 → `SKILL.md` 主流程 → 附属资源按需读取
-- 附属资源不自动全部注入 prompt；脚本不自动执行，仍经过现有 `bash` 和 PermissionGate
+- 附属资源不设独立读取工具；manifest 作为 priority=300 段索引以完整 workspace 相对路径列出，模型按需用 `read_file` 读取；脚本不自动执行，仍经过现有 `bash` 和 PermissionGate
 
-**学习重点**：多文件技能包的数据模型、按需资源加载、技能资源和普通 workspace 文件的边界，以及为什么 Skill Package 不是 Plugin System。
+**学习重点**：多文件技能包的数据模型、按需资源加载、技能资源和普通 workspace 文件的边界，以及为什么 Skill Package 不是 Plugin System（不设独立读取/执行工具，复用 read_file + bash）。
 
-**验收**：一个项目技能可以在 `SKILL.md` 中引用 `references/security.md` 和 `templates/report.md`，模型激活技能后按需读取这些资源；路径穿越和 symlink 资源会被拒绝，脚本不会绕过现有权限系统。
+**验收**：一个项目技能可以在 `SKILL.md` 中引用 `references/security.md` 和 `templates/report.md`，模型激活技能后按需用 `read_file` 读取这些资源；symlink 资源会被拒绝，脚本不会绕过现有权限系统。
 
 ---
 
@@ -611,7 +611,7 @@ Warpcode 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 
 **不要跳过第 2 步（Manual Tool Loop）。** 这是整个项目最重要的学习节点。
 
-> 📌 截至 v0.19，第 1–24 步均已实现；v0.20 Skill Packages 与 v1.x 阶段待开始。
+> 📌 截至 v0.20，第 1–24 步均已实现；v1.x 阶段待开始。
 
 # 每个阶段的学习产物
 

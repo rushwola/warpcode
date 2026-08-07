@@ -227,6 +227,7 @@ describe("buildStaticSystemPrompt", () => {
       userInvocable: true,
       source: "built-in" as const,
       active: false,
+      resourceCount: 0,
     }];
 
     const inactive = buildStaticSystemPrompt({

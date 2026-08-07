@@ -25,5 +25,24 @@ export { discoverProjectSkills } from "./project/discover.js";
 /** Project Skill 发现结果：合法技能定义和不阻塞启动的警告列表。 */
 export type { ProjectSkillDiscoveryResult } from "./project/discover.js";
 
+/**
+ * v0.20 Skill Package 附属资源清单类型与大小常量。
+ * manifest 由 discover 阶段构建、挂到 SkillDefinition/ActiveSkill，作为 priority=300 段的
+ * 资源索引；正文不设独立工具，模型按需用 read_file 读取（路径在 prompt 中以完整 workspace
+ * 相对路径展示）。
+ */
+export type {
+  SkillManifest,
+  SkillResourceEntry,
+  SkillResourceKind,
+} from "./project/manifest.js";
+
+export {
+  MAX_RESOURCE_FILE_BYTES,
+  MAX_SKILL_PACKAGE_BYTES,
+  MAX_RESOURCES_PER_SKILL,
+  RESOURCE_TOP_DIRS,
+} from "./project/manifest.js";
+
 /** 把 Warpcode 随程序发布的四个内置技能注册到指定注册表。 */
 export { registerAllBundledSkills } from "./bundled/registry.js";

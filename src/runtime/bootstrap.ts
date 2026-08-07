@@ -281,6 +281,10 @@ export async function createAppDependencies(
   // 模型触发的加载改变后续行为，因此工具按非只读动作走现有权限确认。
   if (skillRegistry.list().length > 0) {
     tools.register(createSkillTool(skillRegistry));
+    // v0.20 Skill Packages：附属资源不设独立工具。manifest 在 discover 阶段构建，
+    // 激活技能后 priority=300 段列出 "Available resources" 清单（完整 workspace 相对路径），
+    // 模型按需用 read_file 读取（read_file 走 workspace 层 resolveSafePath，能读 .warpcode/ 下文件，
+    // 不受目录遍历忽略列表影响）；脚本经 bash + PermissionGate 执行。
   }
 
   // 命令执行工具：风险最高，有独立的 bash-risk 分类器做二级拦截。

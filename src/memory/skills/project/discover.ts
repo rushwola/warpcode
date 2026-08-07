@@ -1,11 +1,13 @@
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { SkillDefinition } from "../types.js";
+import type { SkillManifest } from "./manifest.js";
 import { parseProjectSkill } from "./frontmatter.js";
 import {
   assertSafeSkillEntry,
   assertSafeSkillsRoot,
   isValidSkillName,
+  scanSkillResources,
 } from "./validate.js";
 
 /**
@@ -77,7 +79,20 @@ export async function discoverProjectSkills(
 
       // 启动阶段读取并解析一次完整文件。解析器只支持 v0.13 规定的扁平 frontmatter，
       // 负责 description fallback、when-to-use 和 user-invocable 布尔值校验。
-      const parsed = parseProjectSkill(await readFile(path, "utf8"));
+      const rawSkillMd = await readFile(path, "utf8");
+      const parsed = parseProjectSkill(rawSkillMd);
+
+      // v0.20：扫描附属资源构建 manifest。SKILL.md 字节数计入整包 256KB 上限，
+      // 保证 manifest 与 SKILL.md 共享同一个包大小预算。缺失目录/非法资源只 warn，不阻断技能。
+      const skillMdBytes = Buffer.byteLength(rawSkillMd, "utf8");
+      const { entries, warnings: resourceWarnings } = await scanSkillResources(
+        directory,
+        entry.name,
+        skillMdBytes,
+      );
+      warnings.push(...resourceWarnings);
+      const manifest: SkillManifest | undefined =
+        entries.length > 0 ? { skillName: entry.name, resources: entries } : undefined;
 
       skills.push({
         // 目录名是技能身份的唯一真相来源，frontmatter 不允许重新定义 name，
@@ -87,6 +102,7 @@ export async function discoverProjectSkills(
         whenToUse: parsed.whenToUse,
         userInvocable: parsed.userInvocable,
         source: "project",
+        manifest,
         async getPrompt() {
           // 启动时已经读取并校验；闭包保存正文，激活时不再访问可能漂移的文件。
           // 这样同一 runtime 内 `/skill list` 展示的元数据和真正激活的正文来自同一快照，

@@ -3,7 +3,14 @@
  *
  * SkillDefinition 只描述一个可加载技能；完整正文只有激活时才读取并保存到
  * ActiveSkill，避免启动时把所有专项知识都展开到内存和 system prompt 中。
+ *
+ * v0.20 扩展：SkillDefinition / ActiveSkill 携带可选 manifest（附属资源清单），
+ * SkillListEntry 携带 resourceCount 供 priority=90 段展示 "(N resources)"。
+ * manifest 仅对带多文件资源的 project skill 非空；bundled skill 与 v0.13 风格
+ * 技能为 undefined / 0，行为完全不变。
  */
+
+import type { SkillManifest } from "./project/manifest.js";
 
 export type SkillSource = "built-in" | "project";
 
@@ -26,6 +33,12 @@ export interface SkillDefinition {
   source: SkillSource;
   /** 按需取得完整正文；args 为 v0.13.1 参数替换预留。 */
   getPrompt(args: string): Promise<string>;
+  /**
+   * v0.20：附属资源清单。仅对带多文件资源的 project skill 非空（由 discover 阶段
+   * 扫描 references/templates/examples/scripts 构建）；bundled skill 与无资源
+   * project skill 为 undefined。运行期不变，属启动快照。
+   */
+  manifest?: SkillManifest;
 }
 
 /** 已经读取、校验并截断后的活跃技能快照。 */
@@ -44,6 +57,12 @@ export interface ActiveSkill {
   body: string;
   /** 正文是否因超过 16KB 上限而被截断，供 prompt 添加警告。 */
   truncated: boolean;
+  /**
+   * v0.20：附属资源清单；与 SkillDefinition.manifest 同源，激活时由 registry
+   * 从定义复制进活跃快照。bundled skill 与无资源技能为 undefined。
+   * buildActiveSkillSection 据此决定是否追加 "Available resources" 段。
+   */
+  manifest?: SkillManifest;
 }
 
 /** Runtime/UI 使用的技能列表快照，不暴露加载函数。 */
@@ -60,4 +79,9 @@ export interface SkillListEntry {
   source: SkillSource;
   /** 当前是否为唯一活跃技能，供 CLI/UI 标记状态。 */
   active: boolean;
+  /**
+   * v0.20：附属资源数量，用于 priority=90 段追加 "(N resources)"。
+   * 无 manifest 时为 0；由 registry.list() 从 manifest.resources.length 投影。
+   */
+  resourceCount: number;
 }

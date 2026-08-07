@@ -18,6 +18,7 @@ import type { InstructionScope, LoadedInstruction } from "../memory/instructions
 import { MAX_INSTRUCTION_FILE_SIZE } from "../memory/instructions/load.js";
 import { buildMemoryPromptSection } from "./memory-section.js";
 import type { ActiveSkill, SkillListEntry } from "../memory/skills/types.js";
+import type { SkillManifest } from "../memory/skills/index.js";
 
 /**
  * 核心身份段（priority=10）。
@@ -160,18 +161,29 @@ function buildMemoryEducationSection(
 function buildSkillEducationSection(
   tools: SystemPromptSources["tools"],
 ): PromptSection | null {
-  if (tools.get("skill") === undefined) return null;
+  if (tools.get("skill") === undefined) {
+    return null;
+  }
+
+  const body: string[] = [
+    "Before performing a task that clearly matches an available skill's description or when-to-use guidance, you MUST call the skill tool and load that skill first.",
+    "This requirement applies especially when the user asks for code review, test writing, refactoring, or bug fixing and a matching skill is available. Do not begin the specialized task before the skill tool result succeeds.",
+    "If the request is general explanation, ordinary implementation, or does not clearly match a listed skill, continue without loading one.",
+    "Only one skill can be active at a time. Loading another skill replaces the current one; use name \"unload\" to return to base behavior.",
+    "After a skill loads successfully, its complete guidance becomes active in the next model round. Follow that guidance before continuing the user's task.",
+  ];
+
+  // v0.20：附属资源教育。激活的技能若列出 'Available resources'，模型按需用 read_file 读取
+  // （清单里是完整 workspace 相对路径，可直接传给 read_file）。脚本不自动执行，经 bash。
+  body.push(
+    "When the active skill lists 'Available resources', read them on demand with the `read_file` tool only when a step actually needs them - do not read all resources upfront.",
+    "Resources under `scripts/` are files, not commands. To run a script, read it with `read_file` first to understand what it does, then execute it through the `bash` tool - it goes through the same permission and safety checks as any other command.",
+  );
 
   return {
     heading: "# Skill Tool Usage Guide",
     priority: 45,
-    body: [
-      "Before performing a task that clearly matches an available skill's description or when-to-use guidance, you MUST call the skill tool and load that skill first.",
-      "This requirement applies especially when the user asks for code review, test writing, refactoring, or bug fixing and a matching skill is available. Do not begin the specialized task before the skill tool result succeeds.",
-      "If the request is general explanation, ordinary implementation, or does not clearly match a listed skill, continue without loading one.",
-      "Only one skill can be active at a time. Loading another skill replaces the current one; use name \"unload\" to return to base behavior.",
-      "After a skill loads successfully, its complete guidance becomes active in the next model round. Follow that guidance before continuing the user's task.",
-    ].join("\n"),
+    body: body.join("\n"),
   };
 }
 
@@ -202,7 +214,9 @@ function buildAvailableSkillsSection(skills: SkillListEntry[]): PromptSection | 
   const lines = skills.map((skill) => {
     const when = skill.whenToUse ? ` When to use: ${skill.whenToUse}` : "";
     const visibility = skill.userInvocable ? "" : " [model-only]";
-    return `- ${skill.name} — ${skill.description}${when} (${skill.source})${visibility}`;
+    // v0.20：有附属资源的技能追加 "(N resources)"，让模型在选技能时知道可按需读取更多材料。
+    const resources = skill.resourceCount > 0 ? ` (${skill.resourceCount} resources)` : "";
+    return `- ${skill.name} — ${skill.description}${when} (${skill.source})${visibility}${resources}`;
   });
 
   return {
@@ -217,11 +231,43 @@ function buildActiveSkillSection(activeSkill: ActiveSkill): PromptSection {
   const warning = activeSkill.truncated
     ? "\n\n_[Skill content was truncated at the 16KB limit.]_"
     : "";
+  // v0.20：有 manifest 时追加 "Available resources" 清单段（仅完整路径/description/size，不含正文）。
+  // 清单按 path 排序（manifest 构建时已排序），prompt caching 友好；模型按需用 read_file 读取。
+  const resources = activeSkill.manifest?.resources.length
+    ? buildAvailableResourcesSection(activeSkill.name, activeSkill.manifest.resources)
+    : "";
   return {
     heading: `# Active Skill: ${activeSkill.name}`,
     priority: 300,
-    body: `The following skill is active. Follow its guidance for the current task.\n\n${activeSkill.body}${warning}`,
+    body: `The following skill is active. Follow its guidance for the current task.\n\n${activeSkill.body}${warning}${resources}`,
   };
+}
+
+/**
+ * v0.20：构建活跃技能的附属资源清单段。
+ *
+ * 只列完整 workspace 相对路径/description/size，不读正文（正文由 read_file 按需读取）。
+ * 展示完整路径让模型可直接传给 read_file；明确告知脚本不自动执行，必须经 bash。
+ */
+function buildAvailableResourcesSection(
+  skillName: string,
+  resources: SkillManifest["resources"],
+): string {
+  const lines = resources.map((r) => {
+    const sizeKb = (r.sizeBytes / 1000).toFixed(1);
+    // 展示完整 workspace 相对路径，模型可直接复制给 read_file。
+    const fullPath = `.warpcode/skills/${skillName}/${r.path}`;
+    return `- ${fullPath} - ${r.description} (${sizeKb} KB)`;
+  });
+  return (
+    "\n\n## Available resources\n\n" +
+    "You may read these resources on demand using the `read_file` tool. " +
+    "Only read a resource when you actually need it for the current step.\n\n" +
+    lines.join("\n") +
+    "\n\nScripts under `scripts/` are NOT executed automatically. To run one, read it " +
+    "first with `read_file`, then invoke it through the `bash` tool like any other " +
+    "command. It goes through the same permission and safety checks."
+  );
 }
 
 /**

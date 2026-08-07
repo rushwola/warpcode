@@ -68,6 +68,8 @@ export class SkillRegistry {
         userInvocable: skill.userInvocable,
         source: skill.source,
         active: skill.name === this.activeSkill?.name,
+        // v0.20：资源数从 manifest 投影，供 priority=90 段展示 "(N resources)"。
+        resourceCount: skill.manifest?.resources.length ?? 0,
       }))
       .sort((a, b) => a.name.localeCompare(b.name));
   }
@@ -109,6 +111,9 @@ export class SkillRegistry {
       source: skill.source,
       body: limited.value,
       truncated: limited.truncated,
+      // v0.20：把定义上的 manifest 复制进活跃快照。manifest 是启动快照、运行期不变，
+      // 浅拷贝即可；buildActiveSkillSection 据此追加 "Available resources" 段。
+      manifest: skill.manifest,
     };
 
     // 最后一步才提交新状态，使整个加载过程具备失败原子性。
