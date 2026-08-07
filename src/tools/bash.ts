@@ -67,6 +67,8 @@ type BashExecution = {
   signal: string | null;
   /** 是否因为超时被 harness 主动终止。 */
   timedOut: boolean;
+  /** v0.19：是否因为 turn 被用户中断而终止（非超时、非 spawn 失败）。 */
+  cancelled: boolean;
   /** spawn 失败信息，例如命令不存在；正常执行时为 undefined。 */
   spawnError?: string;
   stdout: CapturedStream;
@@ -261,6 +263,8 @@ function runBashCommand(parsed: ParsedBashInput, riskLevel: BashRiskLevel, conte
     const stderr = createStreamCollector();
     /** 是否因为超时被 harness 主动终止；影响最终 isError 和 content 文案。 */
     let timedOut = false;
+    /** v0.19：是否因为 turn 被用户中断而终止（非超时）。cancelled 不算 isError。 */
+    let cancelled = false;
     /**
      * Promise 是否已 resolve，防止重复 settle。
      *
@@ -288,6 +292,26 @@ function runBashCommand(parsed: ParsedBashInput, riskLevel: BashRiskLevel, conte
     }, parsed.timeoutMs);
 
     /**
+     * v0.19：turn 中断时复用同一条进程树终止路径（与超时一致）。
+     * signal 由 runtime 注入到 businessContext；abort 到达时立即 kill，不等待命令自然完成。
+     * 清理时移除监听，避免泄漏；settled 守卫保证只 settle 一次。
+     */
+    const onAbort = () => {
+      cancelled = true;
+      if (child.pid !== undefined) {
+        shell.terminateProcessTree(child.pid, "SIGTERM");
+      }
+    };
+    const signal = context.signal;
+    if (signal) {
+      if (signal.aborted) onAbort();
+      else signal.addEventListener("abort", onAbort, { once: true });
+    }
+    const cleanupSignal = () => {
+      if (signal) signal.removeEventListener("abort", onAbort);
+    };
+
+    /**
      * 监听 stdout / stderr 的 "data" 事件，逐块累积输出。
      *
      * 这里的 .on 挂在 child.stdout / child.stderr（可读流）上，和下面挂在 child 上的
@@ -308,11 +332,13 @@ function runBashCommand(parsed: ParsedBashInput, riskLevel: BashRiskLevel, conte
       }
       settled = true;
       clearTimeout(timer);
+      cleanupSignal();
       resolve(
         buildResult(parsed, riskLevel, {
           exitCode: null,
           signal: null,
           timedOut: false,
+          cancelled: false,
           spawnError: error.message,
           stdout: stdout.collect(),
           stderr: stderr.collect(),
@@ -335,11 +361,13 @@ function runBashCommand(parsed: ParsedBashInput, riskLevel: BashRiskLevel, conte
       }
       settled = true;
       clearTimeout(timer);
+      cleanupSignal();
       resolve(
         buildResult(parsed, riskLevel, {
           exitCode: code,
           signal,
           timedOut,
+          cancelled,
           stdout: stdout.collect(),
           stderr: stderr.collect(),
         }),
@@ -460,7 +488,10 @@ function formatContent(parsed: ParsedBashInput, execution: BashExecution): strin
    */
   const lines: string[] = [`Command: ${redactSecrets(parsed.command).text}`];
 
-  if (execution.timedOut) {
+  if (execution.cancelled) {
+    // v0.19：被用户中断终止。已收集到的 stdout/stderr 仍带回，便于模型判断命令进展。
+    lines.push("Command cancelled by user.");
+  } else if (execution.timedOut) {
     lines.push(`Command timed out after ${parsed.timeoutMs}ms.`);
   } else {
     lines.push(`Exit code: ${execution.exitCode ?? "null"}`);
@@ -516,6 +547,7 @@ function createResultMetadata(parsed: ParsedBashInput, riskLevel: BashRiskLevel,
     exitCode: execution.exitCode,
     signal: execution.signal,
     timedOut: execution.timedOut,
+    cancelled: execution.cancelled,
     stdoutBytes: execution.stdout.bytes,
     stderrBytes: execution.stderr.bytes,
     stdoutTruncated: execution.stdout.truncated,

@@ -20,7 +20,12 @@ import {
 } from "../session/manager.js";
 import { AgentRuntime } from "./agent-runtime.js";
 import type { CreateRuntimeOptions } from "./types.js";
-export type { CreateRuntimeOptions, RuntimeEvents } from "./types.js";
+export type {
+  CreateRuntimeOptions,
+  RuntimeEvents,
+  TurnStatus,
+  TurnOutcome,
+} from "./types.js";
 
 /**
  * 创建一个 AgentRuntime 实例。
@@ -47,6 +52,11 @@ export async function createRuntime(
 // Re-export 核心类和类型
 export { AgentRuntime } from "./agent-runtime.js";
 export { TypedEventEmitter } from "./typed-emitter.js";
+
+// v0.19 Turn 生命周期：TurnController 供内核/tests 用，TurnStatus/TurnOutcome/RuntimeBusyError
+// 供入口层订阅 statusChanged / 区分 turn 忙错误。入口层不直接构造 TurnController。
+export { TurnController, TurnAbortedError } from "./turn-controller.js";
+export { RuntimeBusyError } from "./errors.js";
 
 // 会话管理 API（list/read/rename/delete/clear/readEvents）
 export {

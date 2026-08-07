@@ -55,17 +55,24 @@ export function summarizeSubagentResult(
     .map((message) => getMessageText(message).trim())
     .find((text) => text.length > 0);
 
-  // 状态映射：stopReason 来自共享 ReAct 循环，三个值与子 Agent 的三态一一对应。
+  // 状态映射：stopReason 来自共享 ReAct 循环，与子 Agent 的状态一一对应。
+  // v0.19：aborted（被主 turn 中断）-> cancelled，摘要标注中断。
   const status = result.stopReason === "done"
     ? "completed"
     : result.stopReason === "max_turns"
       ? "max_turns"
-      : "error";
+      : result.stopReason === "aborted"
+        ? "cancelled"
+        : "error";
+
+  // v0.19：被中断的子 Agent 摘要末尾标注 cancelled，让主 Agent 知道探索未完成。
+  const cancelledSuffix = status === "cancelled" ? " [cancelled by user]" : "";
+  const baseSummary = lastAssistantText ?? EMPTY_SUMMARY;
 
   return {
     task,
     status,
-    summary: lastAssistantText ?? EMPTY_SUMMARY,
+    summary: baseSummary + cancelledSuffix,
     // 去重：同一个文件中可能被多次 read_file，但主 Agent 只需要知道“读过了”。
     filesAccessed: [...new Set(filesAccessed)],
     stats: {

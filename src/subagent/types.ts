@@ -39,7 +39,7 @@ export type SubagentStats = {
 /** 单个子任务返回给主 Agent 的结构化结果。 */
 export type SubagentResult = {
   task: string;
-  status: "completed" | "max_turns" | "error";
+  status: "completed" | "max_turns" | "error" | "cancelled";
   /** 子 Agent 最后一条有文本的 assistant 消息。 */
   summary: string;
   /** 仅包含成功执行的 read_file 路径，不把搜索候选误称为已读取文件。 */

@@ -54,6 +54,17 @@ export type SessionLogEvent =
       from: PermissionMode;
       to: PermissionMode;
       reason: string;
+    }
+  | {
+      /** v0.19：turn 开始边界。不进入 LLM 上下文，仅用于 replay/审计定位 turn 边界。 */
+      type: "turn_started";
+      turnId: string;
+    }
+  | {
+      /** v0.19：turn 被用户中断后收敛回 idle 的边界。不进入 LLM 上下文。 */
+      type: "turn_aborted";
+      turnId: string;
+      reason: string;
     };
 
 /**

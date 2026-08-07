@@ -42,6 +42,8 @@ export class HookExecutor {
       matcher?: string;
       /** false 时跳过来自 hooks.json 的命令，但仍执行进程内注册的 callback。 */
       includeProjectHooks?: boolean;
+      /** v0.19：turn 中断信号；abort 时 kill 正在运行的 command hook 进程树。 */
+      signal?: AbortSignal;
     },
   ): Promise<HookBatchResult> {
     /** 同一 executor 内不允许 callback Hook 递归触发第二轮 Hook。 */
@@ -65,7 +67,7 @@ export class HookExecutor {
 
       for (const registered of matchedHooks) {
         const execution = registered.hook.type === "command"
-          ? await this.runCommand(registered, event, context, options.mode)
+          ? await this.runCommand(registered, event, context, options.mode, options.signal)
           : await this.runCallback(registered.hook, registered.match, event, context, options.mode);
 
         results.push(execution.result);
@@ -98,6 +100,7 @@ export class HookExecutor {
     event: HookEvent,
     context: Record<string, unknown>,
     mode: HookExecutionMode,
+    signal?: AbortSignal,
   ): Promise<{ result: HookExecutionResult; log: HookExecutionLog }> {
     const hook = registered.hook as CommandHookConfig;
     const startedAt = new Date();
@@ -131,10 +134,22 @@ export class HookExecutor {
       child.stdin?.on("error", () => {});
       child.stdin?.end(stdinJson);
 
+      // v0.19：turn 中断时 kill 正在运行的 hook 命令进程树（与超时同路径）。
+      // hook 可能在模型流/工具执行前（rejecting 类）跑外部命令；中断要尽早终止它。
+      const onAbort = () => {
+        if (child.pid !== undefined) shell.terminateProcessTree(child.pid, "SIGTERM");
+      };
+      if (signal) {
+        if (signal.aborted) onAbort();
+        else signal.addEventListener("abort", onAbort, { once: true });
+      }
+
       const outcome = await waitForChild(child, timeoutMs, (pid) => {
         timedOut = true;
         shell.terminateProcessTree(pid, "SIGTERM");
       });
+
+      if (signal) signal.removeEventListener("abort", onAbort);
 
       stdout = stdoutCollector.text();
       stderr = stderrCollector.text();

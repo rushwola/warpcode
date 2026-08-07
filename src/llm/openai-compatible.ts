@@ -121,6 +121,11 @@ export class OpenAICompatibleProvider implements LlmProvider {
         tools: request.tools?.map(toOpenAITool),
         stream: true,
         stream_options: { include_usage: true },
+      }, {
+        // v0.19：把 turn 的 AbortSignal 透传给底层 SDK（RequestOptions.signal）。
+        // SDK 在 abort 时终止底层 HTTP 请求并停止 yield；runOneModelTurn 也在
+        // for-await 中检测 signal.aborted 提前 break。signal 在 options 而非 body。
+        signal: request.signal,
       });
 
       /**
@@ -138,6 +143,9 @@ export class OpenAICompatibleProvider implements LlmProvider {
        * 都是 OpenAI-compatible 协议细节，只能在 adapter 内部出现。
        */
       for await (const chunk of stream) {
+        // v0.19：用户中断 -> 提前结束流消费（SDK 也会因 signal abort 停止 yield）。
+        if (request.signal?.aborted) break;
+
         // 累积 token 用量（通常在最后一个 chunk）
         if (chunk.usage) {
           totalUsage = {
@@ -214,17 +222,23 @@ export class OpenAICompatibleProvider implements LlmProvider {
        *
        * 完整 assistant message 必须包含本轮生成的文本和工具调用 block。main loop 会把
        * 这条完整 message 写入 LlmMessage[]，作为下一轮模型请求的上下文。
+       *
+       * 若本轮既没有文本也没有工具调用（典型场景：首个内容 token 到达前被中断，流走 break
+       * 而非抛错的竞态），则不 yield 空 message_done——否则会向下游推送一条 content: []
+       * 的非法 assistant 消息，下一轮 API 调用会被 400 拒绝。
        */
-      yield {
-        type: "message_done",
-        message: {
-          role: "assistant",
-          content: [
-            ...(assistantText ? [{ type: "text" as const, text: assistantText }] : []),
-            ...toolCalls,
-          ],
-        },
-      };
+      if (assistantText || toolCalls.length > 0) {
+        yield {
+          type: "message_done",
+          message: {
+            role: "assistant",
+            content: [
+              ...(assistantText ? [{ type: "text" as const, text: assistantText }] : []),
+              ...toolCalls,
+            ],
+          },
+        };
+      }
     } catch (error) {
       /**
        * 这里把 SDK 或网络层错误统一转换成 Warpcode 内部 error 事件。

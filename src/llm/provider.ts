@@ -148,6 +148,15 @@ export type LlmChatRequest = {
   model: string;
   messages: LlmMessage[];
   tools?: LlmToolDefinition[];
+  /**
+   * v0.19：可选的中断信号。
+   *
+   * 用户发起中断（Stop / 中断重发）时，runtime 把当前 turn 的 AbortSignal 透传到这里。
+   * provider adapter 应把它映射到底层 SDK 的 AbortSignal（例如 OpenAI SDK 的
+   * `chat.completions.create({ signal })`），并在流式 for-await 中检测 signal.aborted
+   * 提前 break，同时关闭 response body / reader，防止连接悬挂。
+   */
+  signal?: AbortSignal;
 };
 
 /**

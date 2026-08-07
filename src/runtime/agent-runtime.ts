@@ -36,6 +36,8 @@ import { buildStaticSystemPrompt } from "../prompt/system-prompt.js";
 import { TypedEventEmitter } from "./typed-emitter.js";
 import type { RuntimeEvents, SessionPreparationResult } from "./types.js";
 import type { PermissionMode } from "../permissions/types.js";
+import { TurnController, type TurnStatus, type TurnOutcome } from "./turn-controller.js";
+import { RuntimeBusyError } from "./errors.js";
 
 /**
  * 单个 agent 会话的 runtime 实例。
@@ -70,6 +72,21 @@ export class AgentRuntime {
   /** runtime 是否已关闭 */
   private closed = false;
 
+  // ─── v0.19 Turn 生命周期状态机 ─────────────────────────────
+  /**
+   * 当前 turn 生命周期状态。runtime 是 status 的唯一真相源：
+   * 所有 status 变迁只在 transition() 中发生并经 statusChanged 广播，
+   * UI 层只订阅、不推导（偿还 v0.18 遗留的"host 与 shared adapter 各自推导 status"技术债）。
+   *
+   * 与 PermissionMode 正交：权限模式仍由 PermissionGate 独立持有，禁止合并进本 FSM。
+   */
+  private turnStatus: TurnStatus = "idle";
+  /**
+   * 当前进行中的 turn 句柄。turn 结束（含清理）后在 finally 置空，
+   * 保证 error/abort 后用户能立即发下一条消息（不变量 6）。
+   */
+  private current: TurnController | null = null;
+
   constructor(deps: AppDependencies, sessionResult: SessionPreparationResult) {
     this.deps = deps;
     this.runningSession = sessionResult.runningSession;
@@ -86,6 +103,38 @@ export class AgentRuntime {
   }
 
   // ─── 状态查询方法 ─────────────────────────────────────────
+
+  /**
+   * v0.19：获取当前 turn 生命周期状态。
+   *
+   * 供入口层在初始化时 seed UI（runtime 启动时为 idle，但尚未发过 statusChanged）。
+   * 运行中状态变化一律通过 statusChanged 事件广播，UI 不应轮询此方法。
+   */
+  getStatus(): TurnStatus {
+    return this.turnStatus;
+  }
+
+  // ─── v0.19 Turn 状态机 ─────────────────────────────────────
+
+  /**
+   * 集中式状态转换。断言当前状态允许该转换，否则抛编程错误，尽早发现 bug
+   * （例如 aborting 状态下又收到 turnComplete、或重复触发同一状态）。
+   *
+   * 合法转换表见 design v0.19 §4.2。每次成功转换都经 statusChanged 广播一次，
+   * 是 status 的唯一出口。
+   */
+  private transition(next: TurnStatus): void {
+    if (next === this.turnStatus) {
+      throw new Error(`Turn transition: already in "${next}" (duplicate transition)`);
+    }
+    if (!ALLOWED_TRANSITIONS[this.turnStatus].includes(next)) {
+      throw new Error(
+        `Illegal turn transition: "${this.turnStatus}" -> "${next}"`,
+      );
+    }
+    this.turnStatus = next;
+    this.events.emit("statusChanged", next);
+  }
 
   /** 会话 ID（用于 session list/resume 等） */
   getSessionId(): string {
@@ -219,9 +268,14 @@ export class AgentRuntime {
   /**
    * 发送一条用户消息并等待 agent 处理完成。
    *
+   * v0.19：turn 生命周期入口。先做单 turn 互斥（current 已存在则抛 RuntimeBusyError），
+   * 创建 TurnController 并经 transition("running") 进入 running，再委托 runTurn 执行。
+   * 无论 completed / error /（Stage 2 起）aborted，finally 都清空 current 并 settle，
+   * 保证用户能立即发下一条消息（不变量 1、6）。
+   *
    * 处理过程中会触发 textDelta/toolCall/toolResult/usage/todoUpdated/
-   * contextTrimmed/permissionRequested 等事件。
-   * 完成后触发 turnComplete 事件。
+   * contextTrimmed/permissionRequested/turnStarted/statusChanged 等事件。
+   * 结束时触发 turnComplete 事件。
    *
    * @param text - 用户输入文本
    */
@@ -229,7 +283,97 @@ export class AgentRuntime {
     if (this.closed) {
       throw new Error("Runtime is closed. Create a new runtime to continue.");
     }
+    // 单 turn 互斥：current 存在即有 turn 在跑。直接调用方应走 cancelTurn->sendUserMessage
+    // 两步中断重发（UI 正常路径），而非并发调用。
+    if (this.current) {
+      throw new RuntimeBusyError();
+    }
 
+    // 创建 turn 句柄并进入 running（在任何 await 之前完成，确保并发调用立刻被拒）。
+    const turn = new TurnController(generateTurnId());
+    this.current = turn;
+    this.transition("running");
+    await this.runningSession.recordTurnStarted(turn.id);
+    this.events.emit("turnStarted", { turnId: turn.id });
+
+    let outcome: TurnOutcome = "completed";
+    try {
+      outcome = await this.runTurn(text, turn);
+      // v0.19：aborted 结局由 runTurn 已发 turnAborted，这里补 aborting -> idle 终态转换。
+      if (outcome === "aborted") {
+        this.transition("idle");
+      }
+    } catch (err) {
+      // runTurn 内部已处理 provider 错误（stopReason=error，不抛）与 aborted（不抛）；
+      // 这里只兜底真正未预期的异常。runtime 必须回到可恢复状态（不变量 6），因此不 rethrow。
+      const message = err instanceof Error ? err.message : String(err);
+      if (turn.isAborted) {
+        // 异常发生在中断过程中：按 aborted 收敛，不当作 error。
+        await this.runningSession.recordTurnAborted(
+          turn.id,
+          turn.reason ?? "user_cancelled",
+        );
+        this.events.emit("turnAborted", {
+          turnId: turn.id,
+          reason: turn.reason ?? "user_cancelled",
+          usage: this.runningSession.currentUsage,
+        });
+        outcome = "aborted";
+        if (this.turnStatus === "aborting") this.transition("idle");
+      } else {
+        this.events.emit("error", message);
+        outcome = "error";
+        if (this.turnStatus === "running" || this.turnStatus === "waiting_permission") {
+          this.transition("error");
+        }
+        // 仍发 turnComplete，让 UI 标记 streaming 结束、turn 边界结束。
+        this.events.emit("turnComplete", {
+          stopReason: "error",
+          turnCount: this.runningSession.currentTurnCount,
+          providerError: message,
+        });
+      }
+    } finally {
+      turn.complete(outcome);
+      this.current = null;
+    }
+  }
+
+  /**
+   * v0.19：中断当前正在进行的 turn（Stop 按钮或中断重发）。
+   *
+   * 幂等：aborting 状态下重复调用直接返回已有 settled，不重复 kill（边界场景 #2）。
+   * transition(running|waiting_permission -> aborting) 后 abort 信号，信号传播到模型流 /
+   * 工具 / ShellProvider / 权限等待（Case C）；runAgent 检测到后修复 transcript 并返回 aborted，
+   * runTurn 发 turnAborted，sendUserMessage 补 aborting -> idle。
+   *
+   * 先 transition 再 abort：requestPermission 桥的 abort 监听不再尝试转回 running，
+   * cancelTurn 与 approve 的竞态由状态机裁定（边界场景 #1：abort 优先，approve 忽略）。
+   *
+   * @returns turn 结局；无运行中的 turn 时返回 undefined。
+   */
+  async cancelTurn(reason = "user_cancelled"): Promise<TurnOutcome | undefined> {
+    if (this.closed) {
+      throw new Error("Runtime is closed. Create a new runtime to continue.");
+    }
+    if (!this.current) return undefined;
+    if (this.turnStatus === "aborting") return this.current.settled;
+    this.transition("aborting");
+    this.current.abort(reason);
+    return this.current.settled;
+  }
+
+  /**
+   * v0.19：单次 turn 的实际执行体（由 sendUserMessage 在 running 状态下调用）。
+   *
+   * 负责构造用户消息、auto-name、hooks、toolExecutionContext、调用 runAgent，
+   * 并把 turn.signal 穿透给 runAgent / provider / 工具。runAgent 在 abort 时已修复
+   * transcript（design §7）；这里只在退出后按结局发事件，终态转换由 sendUserMessage 统一做。
+   *
+   * @param turn 当前 turn 句柄（含 AbortSignal）
+   * @returns turn 结局（completed / error / aborted）
+   */
+  private async runTurn(text: string, turn: TurnController): Promise<TurnOutcome> {
     // 1. 构造用户消息，追加到历史
     const userMessage: LlmMessage = {
       id: generateMessageId(),
@@ -250,6 +394,8 @@ export class AgentRuntime {
           { name: autoName },
           { cwd: this.deps.workspace.root },
         );
+        // 通知 UI（chat 顶部标题）刷新会话名；历史列表下次读盘也会拿到一致的名字。
+        this.events.emit("sessionRenamed", autoName);
       }
       this.hasAutoNamed = true;
     }
@@ -324,7 +470,9 @@ export class AgentRuntime {
 
     // 4. 构造权限应答桥：ToolExecutionContext.requestPermission 实现为事件触发
     const toolExecutionContext: ToolExecutionContext = {
-      businessContext: this.deps.toolBusinessContext,
+      // v0.19：把 turn.signal 注入 businessContext，流到 tool.run/prepare/commit 与
+      // ToolExecutor 的权限等待（Case C）。spread 而非改 deps，避免组合根依赖变可变。
+      businessContext: { ...this.deps.toolBusinessContext, signal: turn.signal },
       hooks: {
         beforeToolCall: async ({ toolCall, isReadOnly }) => {
           const batch = await this.executeHooks(
@@ -345,11 +493,33 @@ export class AgentRuntime {
         },
       },
       requestPermission: async (request) => {
+        // v0.19：进入权限审批时切到 waiting_permission 子状态（仍占用 turn slot）。
+        // 仅从 running 进入；若已在 waiting_permission（嵌套审批，理论不发生）则不重复转换。
+        if (this.turnStatus === "running") {
+          this.transition("waiting_permission");
+        }
         // 等待 UI 层通过事件应答
         return new Promise<{ status: "approved" | "rejected" }>((resolve) => {
+          // v0.19 Case C：turn 被中断时，pending 审批立即结算为 rejected（cancelTurn
+          // 已 transition 到 aborting，这里的 waiting_permission 守卫不再 transition）。
+          // 这保证 requestPermission 不会无限挂起，且 tool_use 有对应 result。
+          const onAbort = () => resolve({ status: "rejected" });
+          if (turn.signal.aborted) {
+            onAbort();
+            return;
+          }
+          turn.signal.addEventListener("abort", onAbort, { once: true });
           this.events.emit("permissionRequested", request, {
-            approve: () => resolve({ status: "approved" }),
-            deny: () => resolve({ status: "rejected" }),
+            approve: () => {
+              turn.signal.removeEventListener("abort", onAbort);
+              if (this.turnStatus === "waiting_permission") this.transition("running");
+              resolve({ status: "approved" });
+            },
+            deny: () => {
+              turn.signal.removeEventListener("abort", onAbort);
+              if (this.turnStatus === "waiting_permission") this.transition("running");
+              resolve({ status: "rejected" });
+            },
           });
         });
       },
@@ -369,6 +539,8 @@ export class AgentRuntime {
         toolExecutionContext,
         runningSession: this.runningSession,
         hooks: runAgentHooks,
+        // v0.19：把 turn 的 AbortSignal 穿透给 runAgent（模型流 / 工具 / transcript 修复）。
+        signal: turn.signal,
         callbacks: {
           onTextDelta: (text) => this.events.emit("textDelta", text),
           onToolCall: (toolCall) => this.events.emit("toolCall", toolCall),
@@ -415,7 +587,23 @@ export class AgentRuntime {
     // 7. 记录轮次
     await this.runningSession.recordTurn();
 
+    // v0.19：cancel 已发起则一律算 aborted（即使 runAgent 正常返回，race 下也按中断处理）。
+    // runAgent 在 abort 时已修复 transcript；正常返回则 transcript 本就合法，无需修复。
+    if (turn.isAborted) {
+      await this.runningSession.recordTurnAborted(
+        turn.id,
+        turn.reason ?? "user_cancelled",
+      );
+      this.events.emit("turnAborted", {
+        turnId: turn.id,
+        reason: turn.reason ?? "user_cancelled",
+        usage: this.runningSession.currentUsage,
+      });
+      return "aborted";
+    }
+
     // 8. provider/agent 错误先触发 onError Hook，再通知 UI；Hook 失败不会覆盖原始错误。
+    let outcome: TurnOutcome = "completed";
     if (result.stopReason === "error" && result.providerError) {
       await this.executeHooks(
         "onError",
@@ -423,6 +611,7 @@ export class AgentRuntime {
         "observing",
       );
       this.events.emit("error", result.providerError);
+      outcome = "error";
     }
 
     // 9. user turn 的同步 Hook 全部结束后，UI 才收到 turnComplete。
@@ -437,11 +626,20 @@ export class AgentRuntime {
       "observing",
     );
 
+    // 在 hooks 之后、turnComplete 之前切到终态：让 UI 同时收到 statusChanged(idle/error)
+    // 与 turnComplete，避免"hook 还在跑却已显示 idle"。runAgent 返回时已回到 running
+    //（waiting_permission 在审批 resolve 时已切回）。aborted 已提前 return，不走到这里。
+    this.transition(outcome === "error" ? "error" : "idle");
+
+    // turnComplete 在 normal 与 error 两种结局都发出：前者是"turn 正常结束"，
+    // 后者让 UI 标记 streaming 结束、turn 边界结束（statusChanged 已携带 error 终态）。
     this.events.emit("turnComplete", {
       stopReason: result.stopReason,
       turnCount: result.turnCount,
       providerError: result.providerError,
     });
+
+    return outcome;
   }
 
   /**
@@ -508,6 +706,8 @@ export class AgentRuntime {
       mode,
       includeProjectHooks,
       ...(matcher !== undefined ? { matcher } : {}),
+      // v0.19：把当前 turn 的 AbortSignal 传给 hook 执行器，中断时 kill 命令 hook。
+      signal: this.current?.signal,
     });
 
     for (const log of batch.logs) {
@@ -541,10 +741,21 @@ export class AgentRuntime {
 
   /**
    * 关闭 runtime，释放 session log 等资源。
-   * 关闭后不能再调用 sendUserMessage。
+   * 关闭后不能再调用 sendUserMessage / cancelTurn。
+   *
+   * v0.19：若有 turn 仍在跑，先中断它（边界场景 #13），避免 close 后 turn 继续向
+   * 已移除的 listeners 发事件（Node EE 无 error 监听时 emit 会抛）。
    */
   async close(): Promise<void> {
     if (this.closed) return;
+    // 先中断进行中的 turn（若有）；cancelTurn 在 closed 置 true 之前调用，不会被拒。
+    if (this.current) {
+      try {
+        await this.cancelTurn("runtime_closed");
+      } catch {
+        // 中断失败不阻断 close；turn 会被后续 removeAllListeners 隔离。
+      }
+    }
     this.closed = true;
     this.events.removeAllListeners();
     await this.runningSession.sessionLog.close();
@@ -702,4 +913,33 @@ function readMemoryWrittenEntry(
   }
 
   return entry as MemoryEntry;
+}
+
+/**
+ * v0.19 Turn 状态机合法转换表（design v0.19 §4.2）。
+ *
+ * 显式列举所有合法转换，其余一律视为编程错误（在 transition() 中抛错），
+ * 帮助尽早发现状态错乱（例如 aborting 下又收到 turnComplete）。
+ *
+ * 要点：
+ * - idle / error 都能开新 turn（-> running）；error 仅多一个错误条显示。
+ * - running <-> waiting_permission 可来回（每遇需确认工具暂停、审批后恢复）。
+ * - aborting 是单向终途过渡态：只能走向 idle（清理成功）或 error（清理失败），绝不回 running。
+ * - running / waiting_permission 都能因异常 -> error，或因中断 -> aborting。
+ */
+const ALLOWED_TRANSITIONS: Record<TurnStatus, TurnStatus[]> = {
+  idle: ["running"],
+  running: ["idle", "waiting_permission", "error", "aborting"],
+  waiting_permission: ["running", "aborting", "error"],
+  aborting: ["idle", "error"],
+  error: ["running"],
+};
+
+/**
+ * 生成 turn id，写入 session log 用于 replay/审计定位 turn 边界。
+ *
+ * 与 generateMessageId 同构（时间戳 + 随机），前缀 "turn-" 便于在日志里区分。
+ */
+function generateTurnId(): string {
+  return `turn-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }

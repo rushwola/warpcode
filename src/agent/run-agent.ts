@@ -55,6 +55,8 @@ export const AgentStopReasons = {
   Done: "done",
   MaxTurns: "max_turns",
   Error: "error",
+  /** v0.19：用户中断（Stop / 中断重发），transcript 已修复。 */
+  Aborted: "aborted",
 } as const;
 
 /**
@@ -140,6 +142,11 @@ export async function runAgent(
   );
 
   for (let turnIndex = 0; turnIndex < maxTurns; turnIndex++) {
+    // v0.19：轮间检查中断。上一轮的工具结果已完整回灌，messages 合法，直接退出。
+    if (input.signal?.aborted) {
+      return { messages, stopReason: AgentStopReasons.Aborted, turnCount: turnIndex };
+    }
+
     /**
      * v0.13：如果提供了 system prompt getter，当前 round 开始前刷新第一条消息。
      * skill tool 通过 onToolResult 回调执行后已经在 Runtime 端重建了 prompt，
@@ -181,6 +188,48 @@ export async function runAgent(
     }
 
     /**
+     * v0.19 Case A / B-variant：中断发生在模型流式输出过程中（message_done 未到达，
+     * 已用累积文本构造文本消息），或流刚结束、工具未执行（message_done 已到达，
+     * assistant 消息含 tool_calls）。
+     *
+     * 把已收到的 assistant 消息写入历史；若含 tool_calls（尚未执行），为每个 tool_use
+     * 合成 cancelled result，保证 transcript 中每个 tool_use 都有配对 tool_result。
+     */
+    if (input.signal?.aborted) {
+      if (hasAssistantContent(turn.assistantMessage)) {
+        const assistantMsgWithId: LlmMessage = {
+          ...turn.assistantMessage!,
+          id: turn.assistantMessage!.id ?? generateMessageId(),
+        };
+        messages.push(assistantMsgWithId);
+        await input.runningSession?.recordMessage(assistantMsgWithId);
+
+        const pendingToolCalls =
+          turn.toolCalls.length > 0
+            ? turn.toolCalls
+            : getToolCalls(assistantMsgWithId);
+        if (pendingToolCalls.length > 0) {
+          const cancelledResults = pendingToolCalls.map((tc) =>
+            synthesizeCancelledResult(tc, "[Cancelled by user before execution]"),
+          );
+          for (const r of cancelledResults) {
+            await input.runningSession?.recordToolResult(r);
+            await input.callbacks?.onToolResult?.(r);
+          }
+          const toolResultMessage: LlmMessage = {
+            id: generateMessageId(),
+            role: "user",
+            content: cancelledResults,
+          };
+          messages.push(toolResultMessage);
+          await input.runningSession?.recordMessage(toolResultMessage);
+        }
+      }
+      // 无 token 输出即中断（abort 在第一个 token 前）：不创建消息，transcript 保持合法。
+      return { messages, stopReason: AgentStopReasons.Aborted, turnCount: turnIndex + 1 };
+    }
+
+    /**
      * message_done 里的完整 assistant message 是 LLM 对话上下文的 source of truth。
      * 即使本轮中已经通过 tool_call_done 事件看到了工具调用，也仍然要把完整
      * assistant message 写入 messages，保证下一轮请求的上下文完整。
@@ -189,10 +238,10 @@ export async function runAgent(
      *
      * v0.8：给 assistant message 加 id，用于 API round 分组。
      */
-    if (turn.assistantMessage) {
+    if (hasAssistantContent(turn.assistantMessage)) {
       const assistantMsgWithId: LlmMessage = {
-        ...turn.assistantMessage,
-        id: turn.assistantMessage.id ?? generateMessageId(),
+        ...turn.assistantMessage!,
+        id: turn.assistantMessage!.id ?? generateMessageId(),
       };
       messages.push(assistantMsgWithId);
       await input.runningSession?.recordMessage(assistantMsgWithId);
@@ -221,6 +270,7 @@ export async function runAgent(
       runningSession: input.runningSession,
       callbacks: input.callbacks,
       hooks: input.hooks,
+      signal: input.signal,
     });
 
     /**
@@ -235,6 +285,15 @@ export async function runAgent(
     };
     messages.push(toolResultMessage);
     await input.runningSession?.recordMessage(toolResultMessage);
+
+    /**
+     * v0.19 Case B：中断发生在工具执行期间。executeToolCalls 已保证每个 tool_use
+     * 都有配对 result（在途工具被 abort 后的真实/终止结果 + 未启动工具的合成 cancelled），
+     * transcript 合法，直接退出。
+     */
+    if (input.signal?.aborted) {
+      return { messages, stopReason: AgentStopReasons.Aborted, turnCount: turnIndex + 1 };
+    }
   }
 
   return {
@@ -285,6 +344,13 @@ async function runOneModelTurn(input: {
    * 等整个 stream 消费完后再返回给外层 runAgent，由外层统一决定是否写入 messages。
    */
   let assistantMessage: LlmMessage | undefined;
+
+  /**
+   * v0.19 Case A：模型流式输出过程中若被中断，message_done 不会到达，
+   * assistantMessage 不会被设置。此时用已 stream 出的文本构造一条完整 assistant
+   * 文本消息写入历史（design §7.1：保留真实输出，向用户与 resume 诚实）。
+   */
+  let accumulatedText = "";
 
   /**
    * 本轮模型调用过程中产生的工具调用请求。
@@ -351,38 +417,69 @@ async function runOneModelTurn(input: {
     };
   }
 
-  for await (const event of config.provider.streamChat({
-    model: config.model,
-    messages: modelInput.messages,
-    tools: modelInput.tools,
-  })) {
-    /**
-     * 统一事件分发。
-     *
-     * handleStreamEvent 只处理 Warpcode 内部的 LlmStreamEvent，不关心底层 SDK chunk。
-     * 它会把 text_delta 发给 CLI，把 tool_call_done 收集起来，把 message_done 写入
-     * assistantMessage 暂存变量。
-     */
-    await handleStreamEvent(event, {
-      callbacks: runInput.callbacks,
-      toolCalls: toolCallsFromEvents,
-      runningSession: runInput.runningSession,
-      setAssistantMessage(message) {
-        assistantMessage = message;
-      },
-    });
+  /**
+   * v0.19：把 turn 的 AbortSignal 透传给 provider。adapter 应把它映射到底层 SDK
+   * 的 AbortSignal，并在 signal abort 时停止 yield / 关闭 response body，防止连接悬挂。
+   */
+  const signal = runInput.signal;
+  try {
+    for await (const event of config.provider.streamChat({
+      model: config.model,
+      messages: modelInput.messages,
+      tools: modelInput.tools,
+      signal,
+    })) {
+      /**
+       * 统一事件分发。
+       *
+       * handleStreamEvent 只处理 Warpcode 内部的 LlmStreamEvent，不关心底层 SDK chunk。
+       * 它会把 text_delta 发给 CLI，把 tool_call_done 收集起来，把 message_done 写入
+       * assistantMessage 暂存变量。
+       */
+      await handleStreamEvent(event, {
+        callbacks: runInput.callbacks,
+        toolCalls: toolCallsFromEvents,
+        runningSession: runInput.runningSession,
+        setAssistantMessage(message) {
+          assistantMessage = message;
+        },
+      });
 
-    /**
-     * provider 已经把底层 SDK 异常转换成 error 事件。
-     * main loop 只需要看到统一 error 事件并停止本次 run。
-     */
-    if (event.type === "error") {
-      return {
-        toolCalls: [],
-        stopReason: AgentStopReasons.Error,
-        providerError: event.error.message,
-      };
+      // v0.19 Case A：累积已 stream 文本，供中断时构造完整 assistant 文本消息。
+      if (event.type === "text_delta") {
+        accumulatedText += event.text;
+      }
+
+      /**
+       * provider 已经把底层 SDK 异常转换成 error 事件。
+       * main loop 只需要看到统一 error 事件并停止本次 run。
+       */
+      if (event.type === "error") {
+        return {
+          toolCalls: [],
+          stopReason: AgentStopReasons.Error,
+          providerError: event.error.message,
+        };
+      }
+
+      // v0.19：用户中断 -> 提前结束流消费（adapter 也应停止 yield）。
+      if (signal?.aborted) break;
     }
+  } catch (err) {
+    // adapter 在 abort 时可能抛 AbortError；signal 已 aborted 则视为正常中断而非错误。
+    if (!signal?.aborted) throw err;
+  }
+
+  /**
+   * v0.19 Case A：message_done 未到达即中断。用已 stream 文本构造完整 assistant
+   * 文本消息（无 tool_calls，天然合法）。无 token 输出即中断则不创建消息。
+   */
+  const abortedMidStream = Boolean(signal?.aborted) && !assistantMessage;
+  if (abortedMidStream && accumulatedText) {
+    assistantMessage = {
+      role: "assistant",
+      content: [{ type: "text", text: accumulatedText }],
+    };
   }
 
   /**
@@ -393,18 +490,30 @@ async function runOneModelTurn(input: {
    *
    * 这里保留 fallback：如果某个 provider 只在 message_done 里放 tool_call，
    * 也可以从完整 message 中提取 tool_call，避免 main loop 对 provider 行为过度敏感。
+   *
+   * v0.19 Case A（abortedMidStream）：丢弃未完成的 tool_call_done 事件，返回空 toolCalls。
+   * 文本消息不含 tool_use，无需配对 result；部分 tool_call 的参数未完整，不可执行。
    */
-  const toolCalls = toolCallsFromEvents.length > 0
-    ? toolCallsFromEvents
-    : assistantMessage
-      ? getToolCalls(assistantMessage)
-      : [];
+  const toolCalls = abortedMidStream
+    ? []
+    : toolCallsFromEvents.length > 0
+      ? toolCallsFromEvents
+      : assistantMessage
+        ? getToolCalls(assistantMessage)
+        : [];
 
   /** afterModelRound 只覆盖正常完成的模型请求；provider error 由 onError Hook 处理。 */
   await runInput.hooks?.afterModelRound?.({
     roundIndex: input.roundIndex,
     toolCallCount: toolCalls.length,
   });
+
+  // 归一化：adapter 在"首个内容 token 到达前被中断"时可能 yield 一条 content: [] 的空
+  // message_done（流走 break 而非抛错的竞态）。没有文本也没有 tool_call 的 assistant
+  // 消息对 LLM API 非法，统一丢弃，等同"没有产生消息"，上层据此不写入历史。
+  if (assistantMessage && !hasAssistantContent(assistantMessage)) {
+    assistantMessage = undefined;
+  }
 
   return { assistantMessage, toolCalls };
 }
@@ -469,14 +578,30 @@ async function executeToolCalls(input: {
   runningSession?: RunningSession;
   callbacks?: RunAgentCallbacks;
   hooks?: RunAgentHooks;
+  /** v0.19：turn 中断信号。abort 后未启动的工具不再执行，合成 cancelled result。 */
+  signal?: AbortSignal;
 }): Promise<LlmToolResultContent[]> {
   const results: LlmToolResultContent[] = [];
 
   // 标记本轮是否有 update_todo 调用——Agent 层统一分发 UI 回调，
   // 不让 tool 层感知 UI（保持工具层纯净、可复用）。
   let todoChanged = false;
+  /** v0.19 Case B：本轮工具执行期间是否已发生中断。一旦置位，后续工具不再启动。 */
+  let aborted = false;
 
   for (const toolCall of input.toolCalls) {
+    if (aborted) {
+      // v0.19 Case B：中断后尚未开始执行的工具，绝不启动，直接合成 cancelled result。
+      // 每个 tool_use 都必须有配对 tool_result，否则下一轮 API 会 400。
+      const cancelled = synthesizeCancelledResult(
+        toolCall,
+        "[Cancelled by user before execution]",
+      );
+      results.push(cancelled);
+      await input.runningSession?.recordToolResult(cancelled);
+      await input.callbacks?.onToolResult?.(cancelled);
+      continue;
+    }
     const result = await input.toolExecutor.execute(toolCall, input.toolExecutionContext);
 
     /**
@@ -497,6 +622,10 @@ async function executeToolCalls(input: {
     if (toolCall.name === "update_todo" && !result.isError) {
       todoChanged = true;
     }
+
+    // v0.19：本轮工具执行后若 turn 已被中断，标记后续工具不再启动。
+    // 在途工具已通过 businessContext.signal 收到 abort 并返回真实/终止结果。
+    if (input.signal?.aborted) aborted = true;
   }
 
   // update_todo 改变了内存 state，从 RunningSession 读取最新 state 并通知 UI。
@@ -507,6 +636,40 @@ async function executeToolCalls(input: {
   }
 
   return results;
+}
+
+/**
+ * v0.19：判断一条 assistant 消息是否含有任何可见 content block（文本或 tool_call）。
+ *
+ * transcript 铁律：assistant 消息必须带 content 或 tool_calls 之一，否则下一轮请求会被
+ * API 以 400 拒绝（"content or tool_calls must be set"）。中断可能发生在"流已建立、
+ * 首个内容 token 到达之前"，此时 adapter 仍可能 yield 一条 content: [] 的空 message_done。
+ * 写入历史前必须用这个守卫过滤掉，等价于"第一个 token 前中断 = 不创建消息"。
+ */
+function hasAssistantContent(message: LlmMessage | undefined): boolean {
+  if (!message) return false;
+  return message.content.some(
+    (block) =>
+      block.type === "tool_call" ||
+      (block.type === "text" && block.text.length > 0),
+  );
+}
+
+/**
+ * v0.19：合成一个 cancelled 类的 tool_result，用于中断时为未执行/未完成的 tool_use
+ * 配对，保证 transcript 对 LLM API 合法（每个 tool_use 都有对应 tool_result）。
+ */
+function synthesizeCancelledResult(
+  toolCall: LlmToolCallContent,
+  content: string,
+): LlmToolResultContent {
+  return {
+    type: "tool_result",
+    toolCallId: toolCall.id,
+    content,
+    isError: true,
+    metadata: { cancelled: true },
+  };
 }
 
 /**

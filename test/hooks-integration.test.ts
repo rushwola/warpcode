@@ -149,6 +149,8 @@ describe("Hooks lifecycle integration", () => {
       recordHookExecution: async (log: unknown) => { hookLogs.push(log); },
       recordUsage: async () => {},
       recordTurn: async () => {},
+      recordTurnStarted: async () => {},
+      recordTurnAborted: async () => {},
       get currentTurnCount() { return 0; },
       get currentUsage() { return { inputTokens: 0, outputTokens: 0, totalTokens: 0 }; },
     } as unknown as RunningSession;

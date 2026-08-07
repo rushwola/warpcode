@@ -1,4 +1,4 @@
-> 对应版本：v0.17
+> 对应版本：v0.18
 
 # Warpcode 产品迭代规划
 
@@ -54,15 +54,17 @@ Warpcode 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 | v0.9 | Plan & Todo | ✅ 完成 | 结构化任务状态管理（update_todo + 注入 + CLI 展示 + 恢复） | [stages/v0.9](stages/v0.9-plan-and-todo.md) |
 | v0.10 | Git Workflow | ✅ 完成 | Git 提交推送工作流（只读自动放行 + git 专项护栏 + gh 能力检测） | [stages/v0.10](stages/v0.10-git-workflow.md) |
 | v0.11 | Project Instructions | ✅ 完成 | 项目指令文件（启动时自动加载 AGENTS.md，兼容 CLAUDE.md/.cursorrules）+ 认知架构目录重构 | [stages/v0.11](stages/v0.11-project-instructions.md) |
-| v0.11.5 | Agent Runtime | ✅ 完成 | Harness 对外契约层（AgentRuntime 类 + 10 个 typed 事件，含 v0.12 memoryWritten），CLI 变纯 IO 适配器，为未来 Web/TUI/IDE 入口打基础 | — |
+| v0.11.5 | Agent Runtime | ✅ 完成 | Harness 对外契约层（AgentRuntime 类 + 14 个 typed 事件，含 v0.12 memoryWritten、v0.13 skillLoaded/skillUnloaded、v0.14 hookExecuted、v0.16.1 modeChanged），入口变纯 IO 适配器，为 Web/TUI/IDE 入口打基础 | — |
 | v0.12 | Auto-Memory | ✅ 完成 | AI 自主记忆（项目本地四分类、write_memory 强制确认、静态加载 + 漂移警告） | [stages/v0.12](stages/v0.12-auto-memory.md) |
 | v0.13 | Skills | ✅ 完成 | 任务技能机制（两层渐进披露、内置/项目技能、CLI 与模型按需加载） | [stages/v0.13](stages/v0.13-skills.md) |
-| v0.14 | Hooks | 📋 待开始 | 生命周期扩展点 | — |
-| v0.15 | Read-only Subagent | 📋 待开始 | 最小子 Agent（只读并行探索） | — |
-| v0.16 | Minimal TUI | 📋 待开始 | 终端交互界面 | — |
-| v0.16.1 | Plan Mode | 📋 待开始 | 只读规划模式（v0.16 之后） | — |
-| v0.17 | 开源可用版本 | 📋 待开始 | 第一个可公开推荐试用的 MVP 版本 | — |
-| v0.18 | Skill Packages | 📋 待开始 | MVP 后扩展多文件技能包（references/templates/examples/scripts） | — |
+| v0.14 | Hooks | ✅ 完成 | 生命周期扩展点（八类钩子 + hooks.json + 信任确认） | [stages/v0.14](stages/v0.14-hooks.md) |
+| v0.15 | Read-only Subagent | ✅ 完成 | 只读并行子 Agent（独立上下文 + 摘要回传） | [stages/v0.15](stages/v0.15-read-only-subagent.md) |
+| v0.16 | TUI 重新设计 | ✅ 完成 | 基于 Ink 重写终端界面（布局/输入/消息/状态/滚动） | [stages/v0.16](stages/v0.16-tui-redesign.md) |
+| v0.16.1 | Plan Mode | ✅ 完成 | 只读规划模式（enter/exit_plan_mode + plan 权限模式） | [stages/v0.16.1](stages/v0.16.1-plan-mode.md) |
+| v0.17 | 开源可用版本 | ✅ 完成 | 第一个可公开推荐试用的 MVP（doctor/preflight/Windows shell/文档套件） | [stages/v0.17](stages/v0.17-open-source-release.md) |
+| v0.18 | VSCode 扩展入口 | ✅ 完成 | VSCode 侧边栏界面（chat/会话历史/权限审批/bash 终端），**成为主要界面** | [stages/v0.18](stages/v0.18-vscode-extension.md) |
+| v0.19 | Turn 生命周期与可中断执行 | ✅ 完成 | turn 互斥 + AbortSignal 全链路中断 + transcript 修复 + 中断重发（治本：修复 agent 运行时仍可发送消息的并发问题） | [stages/v0.19](stages/v0.19-turn-lifecycle-cancellation.md) |
+| v0.20 | Skill Packages | 📋 待开始 | MVP 后扩展多文件技能包（references/templates/examples/scripts） | — |
 
 ### v1.x 中长期路线
 
@@ -74,8 +76,8 @@ Warpcode 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 | v1.3 | MCP 支持 | 标准外部工具生态 |
 | v1.4 | Plugin System | 社区扩展能力 |
 | v1.5 | Project Index | 大项目理解（文件/symbol/依赖索引） |
-| v1.6 | IDE Integration | 编辑器工作流（VSCode 扩展） |
-| v1.7 | Advanced Orchestration | 复杂 agent 协作（多 subagent、reviewer/planner/verifier） |
+| v1.6 | IDE Integration | 编辑器工作流深化（v0.18 已实现 VSCode 扩展初版；剩余：diff apply、selection context、diagnostics context） |
+| v1.7 | Advanced Orchestration | 复杂 agent 协作（v0.15 已实现只读并行 subagent；剩余：reviewer/planner/verifier agent、workflow orchestration） |
 
 ---
 
@@ -263,7 +265,7 @@ Warpcode 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 
 让 Warpcode 在长任务中显式维护计划和进度，解决 philosophy.md "目标准确性"中的**目标记忆 + 进度追踪**。
 
-**术语澄清**：v0.9 只做**结构化 Todo**（类似 Claude Code 的 TodoWrite 工具），**不做 Plan Mode**（Shift+Tab 只读规划模式）。Plan Mode 涉及工具集运行时切换和模式 UI，改动量约等于再做一个 v0.9，放到 v0.15.1。
+**术语澄清**：v0.9 只做**结构化 Todo**（类似 Claude Code 的 TodoWrite 工具），**不做 Plan Mode**（Shift+Tab 只读规划模式）。Plan Mode 涉及工具集运行时切换和模式 UI，改动量约等于再做一个 v0.9，放到 v0.16.1（已实现）。
 
 **核心范围**：
 - **结构化 TodoState**：`TodoItem[]`（content/status/activeForm），完全覆盖式更新（无 id、无 CRUD）
@@ -341,7 +343,7 @@ Warpcode 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 6. ~/.warpcode/AGENTS.md ← 用户全局指令（跨项目偏好）
 ```
 
-> 为什么主文件名选 AGENTS.md 而非 LOOPFORGE.md：agent 生态正在碎片化（Claude Code/Cursor/Copilot/Codex/Warpcode…），用户不可能为每个工具维护一份指令文件。AGENTS.md 是面向"agent"这个角色而非特定产品的命名，类似 `.gitignore` 不叫 `.githubignore`。最好的标准就是所有工具都认的那个。
+> 为什么主文件名选 AGENTS.md 而非 WARPCODE.md：agent 生态正在碎片化（Claude Code/Cursor/Copilot/Codex/Warpcode…），用户不可能为每个工具维护一份指令文件。AGENTS.md 是面向"agent"这个角色而非特定产品的命名，类似 `.gitignore` 不叫 `.githubignore`。最好的标准就是所有工具都认的那个。
 
 **核心范围**：
 - 启动时从 workspace 根目录按上述优先级链发现并加载指令文件
@@ -412,25 +414,33 @@ Warpcode 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 
 ## v0.14 Hooks：生命周期扩展点
 
-**状态**：📋 待开始
+**状态**：✅ 完成 | **详细文档**：[stages/v0.14-hooks.md](stages/v0.14-hooks.md)
 
 让 Warpcode 具备可扩展的 harness 生命周期事件。
 
-**核心范围**：before_agent_turn / after_agent_turn / before_tool_call / after_tool_call / before_file_write / after_file_write 等钩子点、hook config、hook log。
+**核心范围（已实现）**：
+- 八类钩子：`beforeModelRound` / `afterModelRound` / `beforeToolCall` / `afterToolCall` / `afterFileWrite` / `afterCommand` / `onError` / `afterUserTurn`
+- `.warpcode/hooks.json` 配置（event → command 映射），`WARPCODE_DISABLE_HOOKS=1` 禁用
+- 首次加载项目 hooks 需用户信任确认（hook_trust 权限提示），`hookExecuted` runtime 事件
+- `src/hooks/` 模块：registry（注册表）/ config（配置读取）/ executor（命令执行）/ types（事件类型）
 
 **学习重点**：harness 如何开放扩展点、hooks 和 tools 的区别、如何让外部逻辑插入 agent runtime、自动化和安全边界。
 
-**验收**：配置 `{"hooks": {"after_file_write": "npm run format"}}`，文件修改后自动执行格式化或至少记录 hook 事件。
+**验收**：配置 `{"hooks": {"after_file_write": "npm run format"}}`，文件修改后自动执行格式化并记录 hook 执行事件。
 
 ---
 
 ## v0.15 Read-only Subagent：最小子 Agent
 
-**状态**：📋 待开始
+**状态**：✅ 完成 | **详细文档**：[stages/v0.15-read-only-subagent.md](stages/v0.15-read-only-subagent.md)
 
 引入 subagent，但只做只读场景，避免一开始复杂化。
 
-**核心范围**：`runSubagent`、subagent system prompt、只允许 read/grep/glob、subagent result summary、主 agent 调用 subagent、最大轮数限制。
+**核心范围（已实现）**：
+- `run_subagent` 工具 + `src/subagent/` 模块（run-subagent / result-summary / tool-filter / config / types）
+- 只允许只读工具（read_file / list_files / glob / grep 等），独立上下文、最大轮数限制
+- 只回传结果摘要，避免探索细节污染主上下文
+- 主 agent 可并行启动多个子 agent 探索不同维度
 
 **学习重点**：为什么需要 subagent、上下文隔离、并行探索、主 agent 与子 agent 的职责边界、subagent 不是"多个模型聊天"而是 harness orchestration。
 
@@ -438,33 +448,31 @@ Warpcode 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 
 ---
 
-## v0.16 Minimal TUI：终端交互界面
+## v0.16 TUI 重新设计：终端交互界面
 
-**状态**：📋 待开始
+**状态**：✅ 完成 | **详细文档**：[stages/v0.16-tui-redesign.md](stages/v0.16-tui-redesign.md)
 
-在核心能力稳定后，再改善终端体验。
+基于 Ink 重写终端界面，改善核心体验。
 
-**核心范围**：chat 区域、tool call 区域、todo 区域、diff preview 区域、status line、approve/reject 操作、keyboard shortcuts；定义 `UiEvent`/`CliEvent` 区分持久化事件和展示事件；定义 `InteractionPort` 将 CLI/TUI/Web/SDK 入口与 harness runtime 解耦。
+**核心范围（已实现）**：chat 区域、tool call 区域、todo 区域、diff preview 区域、status line、approve/reject 操作、keyboard shortcuts；多行输入、光标定位、消息视觉区分、状态信息（耗时/token）、平滑滚动。
 
-**学习重点**：CLI 和 TUI 的区别、agent 工具调用如何可视化、用户如何在长任务中保持控制感、终端产品体验设计。
-
-**验收**：不再只是流式打印，而是有基本终端布局。
+> ⚠️ **现状**：v0.17 起 macOS Terminal.app 下 TUI + 中文 IME 会闪退，`npm run dev` 自动降级为 CLI；v0.18 VSCode 扩展成为主要界面后，TUI/CLI 均不再主动维护。
 
 ---
 
 ## v0.16.1 Plan Mode：只读规划模式
 
-**状态**：📋 待开始（依赖 v0.16 TUI）
+**状态**：✅ 完成 | **详细文档**：[stages/v0.16.1-plan-mode.md](stages/v0.16.1-plan-mode.md)
 
-引入用户可切换的 Plan Mode（对齐 Claude Code 同名功能）：进入后 agent 只读、不写，让用户在大改动前先审阅方案，批准后才退出模式动手。
+引入用户可切换的 Plan Mode：进入后 agent 只读、不写，让用户在大改动前先审阅方案，批准后才退出模式动手。
 
-这是 harness 第一次引入"运行模式（Mode）"抽象——不是加工具，而是**根据模式约束整个 agent 行为**。
+**核心范围（已实现）**：
+- `plan` 作为第五种 PermissionMode（`default` / `dontAsk` / `acceptEdits` / `bypassPermissions` / `plan`），非只读工具在权限检查链最前端被短路拒绝
+- `enter_plan_mode` / `exit_plan_mode` 工具；exit_plan_mode 提交计划（plan 全文 + 结构化 Todo 步骤），经用户批准后恢复到进入前的模式
+- `/plan` / `/normal` 斜杠命令切换；`modeChanged` runtime 事件；resume 时恢复进入前的权限模式
+- `src/working-memory/plan-mode/` 动态注入模块
 
-**前置依赖**：v0.9 结构化 Todo（Plan 输出用 Todo 承载）、v0.16 TUI（模式切换需视觉状态）。
-
-**核心范围**：`AgentMode`（normal/plan）、工具集运行时切换（Plan Mode 只暴露只读工具）、`ExitPlanMode` 工具提交计划、计划展示 & 审批 UI、`/plan` 命令切换、status line 显示当前模式、session log 记录模式切换事件。
-
-**学习重点**：什么是"运行模式"——harness 层行为约束；Mode vs Permission（Permission 是"这个操作要不要允许"，Mode 是"整个 agent 现在能不能这么想"）；为什么"研究 vs 执行"要分开；工具集运行时切换的坑。
+**学习重点**：什么是"运行模式"——harness 层行为约束；Mode vs Permission（Permission 是"这个操作要不要允许"，Mode 是"整个 agent 现在能不能这么想"）；工具集运行时切换的坑。
 
 **验收**：`/plan 帮我重构整个 auth 模块` → 进入 Plan Mode → agent 只读探索 → 输出分步计划 → 用户 Approve → 退出 Plan Mode → 开始执行。
 
@@ -472,23 +480,44 @@ Warpcode 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 
 ## v0.17 开源可用版本
 
-**状态**：📋 待开始
+**状态**：✅ 完成（v0.17.0-beta.x 已发布）| **详细文档**：[stages/v0.17-open-source-release.md](stages/v0.17-open-source-release.md)
 
 形成第一个可以公开推荐别人试用的版本。
 
-**核心范围**：安装文档、快速开始、示例项目、安全说明、FAQ、Roadmap、Contributing、Issue templates、Release notes、完整 Windows shell 支持（Git Bash/WSL/PowerShell/路径转换）。
+**核心范围（已实现）**：`warpcode doctor` 自检命令、preflight 启动检查、首启欢迎 banner、多级 `.env` 加载（cwd 优先 + `~/.warpcode/.env` 全局兜底）、Windows shell 支持（Git Bash / WSL / 实验性 PowerShell + `WARPCODE_SHELL` 覆盖）、跨平台 CI（GitHub Actions）、完整文档套件（quickstart/configuration/usage/security/faq/troubleshooting）、examples/ 示例项目、`warpcode doctor --json`。
 
-**学习重点**：开源项目维护、文档驱动开发、用户反馈闭环、如何把学习项目变成可用工具。
+> 📌 **v0.17.0-beta.0 起项目由 LoopForge 改名为 Warpcode**：环境变量 `LOOPFORGE_*` → `WARPCODE_*`，配置目录 `.loopforge/` → `.warpcode/`（见 [CHANGELOG.md](../CHANGELOG.md)）。
 
 **验收**：新用户通过 README 在 10 分钟内安装并运行 Warpcode，完成一次简单代码阅读或修改任务。
 
 ---
 
-## v0.18 Skill Packages：多文件技能包
+## v0.18 VSCode 扩展入口
 
-**状态**：📋 待开始（v0.17 MVP 之后）
+**状态**：✅ 完成 | **详细文档**：[stages/v0.18-vscode-extension.md](stages/v0.18-vscode-extension.md)
 
-在 instruction-only Skills 已经过真实使用验证后，再扩展完整的多文件 Skill Package。这个阶段不阻塞首个 MVP 发布。
+把 Warpcode 带进 VSCode，作为扩展提供完整的 chat + 编辑 + 审批体验。**v0.18 起 VSCode 扩展是主要界面**（TUI 在 macOS Terminal.app 下有无法在应用层解决的 IME 闪退问题，VSCode 扩展的输入框由 Chromium 处理，中文输入法原生可用）。
+
+**核心范围（已实现）**：
+- `src/entrypoints/vscode/`：extension.ts（激活入口）、webview/provider.ts（WebviewViewProvider）、webview/runtime-host.ts（runtime 事件 ↔ postMessage 桥接）、components/（Preact：Chat、ToolCard、SettingsPage/SetupForm）、lib/markdown.ts（轻量 Markdown 渲染器）
+- bash-pty.ts：Pseudoterminal 实现，bash 工具输出实时显示在终端面板
+- config.ts：以 `~/.warpcode/.env` 为唯一配置真相源（与 CLI 共享，读取优先级 process.env > 全局 .env）；ui-settings.ts、logger.ts
+- 会话历史、外观设置、工具结果一键打开文件
+- 构建产物 `vscode/dist/`，vsix 打包 `npm run package:vscode`
+
+---
+
+## v0.19 Turn 生命周期与可中断执行
+
+**状态**：✅ 完成 | **详细文档**：[stages/v0.19-turn-lifecycle-cancellation.md](stages/v0.19-turn-lifecycle-cancellation.md)
+
+彻底解决"LLM 生成中用户仍能发送消息导致 turn 并发"的问题。在 runtime 层建立 turn 生命周期状态机（idle/running/waiting_permission/aborting/error），用 TurnController 保证单 turn 互斥，AbortSignal 全链路穿透到模型流/工具/ShellProvider/子 agent/hook，并在中断时修复 transcript 保证 tool_use/tool_result 配对合法。并发策略采用"中断重发"（运行中发送 = 中断当前 turn 后启动新 turn），runtime 通过 `statusChanged` 成为状态唯一真相源。
+
+## v0.20 Skill Packages：多文件技能包
+
+**状态**：📋 待开始（MVP 之后）
+
+在 instruction-only Skills 已经过真实使用验证后，再扩展完整的多文件 Skill Package。这个阶段不阻塞当前发布。
 
 **核心范围**：
 - 支持 `SKILL.md` 同目录下的 `references/`、`templates/`、`examples/` 和 `scripts/`
@@ -536,9 +565,13 @@ Warpcode 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 
 进入编辑器工作流：VSCode extension、diff apply、selection context、diagnostics context、terminal bridge。
 
+> 📌 v0.18 已实现 VSCode 扩展初版（侧边栏 chat + 会话历史 + 权限审批 + bash 终端集成），成为主要界面。v1.6 剩余工作：diff apply（直接在编辑器应用 diff）、selection context（把选中代码带入对话）、diagnostics context（结合编辑器诊断信息）。
+
 ## v1.7 Advanced Agent Orchestration
 
 复杂 agent 协作：多 subagent、reviewer/test/planner/verifier agent、workflow orchestration。
+
+> 📌 v0.15 已实现只读并行 subagent（主 agent 调度多个只读子 agent 并行探索、隔离上下文、只回传摘要）。v1.7 剩余工作：更多 agent 形态（reviewer/planner/verifier）、跨 agent 工作流编排。
 
 ---
 
@@ -561,19 +594,24 @@ Warpcode 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 12. context manager（v0.8）
 13. todo（v0.9）
 14. git workflow（v0.10）
-15. project instructions（v0.11）    ← 项目指令文件（LOOPFORGE.md）
+15. project instructions（v0.11）    ← 项目指令文件（AGENTS.md）
 16. auto-memory（v0.12）            ← AI 自主跨会话记忆
 17. skills（v0.13）
-18. hooks（v0.14）
-19. subagent（v0.15）
+18. hooks（v0.14）                  ← 生命周期扩展点
+19. subagent（v0.15）               ← 只读并行子 agent
 20. TUI（v0.16）
 21. plan mode（v0.16.1）
-22. OS-level shell sandbox（v1.1）
-23. multi-provider factory（v1.2）
-24. MCP（v1.3）
+22. 开源可用版本（v0.17）
+23. VSCode 扩展（v0.18）           ← 主要界面
+24. Skill Packages（v0.20）
+25. OS-level shell sandbox（v1.1）
+26. multi-provider factory（v1.2）
+27. MCP（v1.3）
 ```
 
 **不要跳过第 2 步（Manual Tool Loop）。** 这是整个项目最重要的学习节点。
+
+> 📌 截至 v0.19，第 1–24 步均已实现；v0.20 Skill Packages 与 v1.x 阶段待开始。
 
 # 每个阶段的学习产物
 

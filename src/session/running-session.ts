@@ -184,6 +184,26 @@ export class RunningSession {
     await this.sessionLog.write({ type: "permission_mode_change", from, to, reason });
   }
 
+  /**
+   * v0.19：记录一次 turn 开始边界。
+   *
+   * 不属于对话消息，resume 时 session-reader 只重建 message 事件会自然跳过。
+   * 仅供 replay/审计定位 turn 边界，与 turnStarted runtime 事件一一对应。
+   */
+  async recordTurnStarted(turnId: string): Promise<void> {
+    await this.sessionLog.write({ type: "turn_started", turnId });
+  }
+
+  /**
+   * v0.19：记录一次 turn 被中断后收敛回 idle 的边界。
+   *
+   * 中断产生的合成 cancelled tool_result 以 message 事件单独写入（保证 resume 合法），
+   * 这里只记录中断本身的审计标记，不携带消息内容。
+   */
+  async recordTurnAborted(turnId: string, reason: string): Promise<void> {
+    await this.sessionLog.write({ type: "turn_aborted", turnId, reason });
+  }
+
   // ========================================================================
   // 只读访问器
   // ========================================================================

@@ -73,7 +73,7 @@ Each sub-agent returns a summary and a list of files it examined. Maximum ${MAX_
     // 工具内部自行管理并发（Promise.allSettled），不依赖外部编排。
     isConcurrencySafe: false,
 
-    async run(input): Promise<ToolResult> {
+    async run(input, context): Promise<ToolResult> {
       // 校验输入：空 tasks 返回空 batch，不视为错误。
       if (!Array.isArray(input.tasks) || input.tasks.length === 0) {
         return {
@@ -121,13 +121,15 @@ Each sub-agent returns a summary and a list of files it examined. Maximum ${MAX_
       const descriptions = input.tasks.map((task) => task.description.trim());
 
       // 并发执行：Promise.allSettled 保证单个子 Agent 失败后其他任务仍继续。
+      // v0.19：把主 turn 的 AbortSignal 穿透给每个子 Agent；中断时子循环停止。
+      // context 在直接单测调用时可能缺省，用可选链兜底。
+      const subagentOptions = {
+        ...(maxTurns !== undefined ? { maxTurns } : {}),
+        signal: context?.signal,
+      };
       const settled = await Promise.allSettled(
         descriptions.map((description) =>
-          runner(
-            description.slice(0, MAX_TASK_LENGTH),
-            deps,
-            maxTurns !== undefined ? { maxTurns } : {},
-          ),
+          runner(description.slice(0, MAX_TASK_LENGTH), deps, subagentOptions),
         ),
       );
 

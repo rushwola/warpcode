@@ -391,7 +391,7 @@ export class RuntimeToUiAdapter {
           summary: summarizeToolInputForUi(toolCall.name, toolCall.input),
         });
       }
-      this.port.emit({ type: "status_changed", status: "tooling" });
+      // v0.19：status 由 runtime statusChanged 单点广播，不再在此推导 tooling。
     });
 
     // ─── 工具调用完成 → tool_succeeded / tool_failed ──────
@@ -486,11 +486,11 @@ export class RuntimeToUiAdapter {
       const requestId = `perm-${++this.permissionRequestSeq}`;
       this.pendingPermissions.set(requestId, response);
       this.port.emit({ type: "permission_requested", requestId, prompt });
-      this.port.emit({ type: "status_changed", status: "waiting_permission" });
+      // v0.19：status 由 runtime statusChanged 单点广播，不再在此推导 waiting_permission。
     });
 
     // ─── 用户轮次完成 ────────────────────────────────────
-    // agent 回答完毕，通知 UI：assistant 消息结束 + 轮次计数 + 恢复 idle
+    // agent 回答完毕，通知 UI：assistant 消息结束 + 轮次计数
     on("turnComplete", (result) => {
       this.port.emit({ type: "assistant_message_complete" });
       this.port.emit({
@@ -498,13 +498,26 @@ export class RuntimeToUiAdapter {
         turnCount: result.turnCount,
         stopReason: result.stopReason,
       });
-      this.port.emit({ type: "status_changed", status: "idle" });
+      // v0.19：status 由 runtime statusChanged 单点广播，不再在此推导 idle。
+    });
+
+    // v0.19：turn 被中断 -> 标记 streaming 结束（与 turnComplete 一致），避免 TUI 永远显示 typing。
+    // CLI/TUI 不实现中断重发，仅做最小适配（statusChanged 已切回 idle）。
+    on("turnAborted", () => {
+      this.port.emit({ type: "assistant_message_complete" });
     });
 
     // ─── Provider/Agent 错误 ─────────────────────────────
     on("error", (message) => {
       this.port.emit({ type: "error_occurred", message });
-      this.port.emit({ type: "status_changed", status: "error" });
+      // v0.19：status 由 runtime statusChanged 单点广播，不再在此推导 error。
+    });
+
+    // ─── v0.19：turn 状态机权威 status（唯一真相源） ──────
+    // 取代原先在 toolCall/permissionRequested/turnComplete/error/user_message 各处
+    // 推导 status 的分散逻辑；CLI/TUI 只订阅、不再推导。
+    on("statusChanged", (status) => {
+      this.port.emit({ type: "status_changed", status });
     });
 
     // ─── 技能加载/卸载 ───────────────────────────────────
@@ -559,15 +572,16 @@ export class RuntimeToUiAdapter {
 
       switch (event.type) {
         case "user_message": {
-          // 先通知 UI 用户消息已发送，状态变为 thinking
+          // 通知 UI 用户消息已发送。v0.19：status 变迁由 runtime statusChanged 广播，
+          // 不再在此推导 thinking（runtime 进入 running 时会发 statusChanged）。
           this.port.emit({ type: "user_message", text: event.text });
-          this.port.emit({ type: "status_changed", status: "thinking" });
           // fire-and-forget：不 await，避免权限应答死锁
           void this.runtime.sendUserMessage(event.text).catch((error) => {
             const message =
               error instanceof Error ? error.message : String(error);
             this.port.emit({ type: "error_occurred", message });
-            this.port.emit({ type: "status_changed", status: "error" });
+            // v0.19：status 由 runtime statusChanged 广播，不再在此推导 error。
+            // （并发 send 抛 RuntimeBusyError 时也走这里，message 已说明原因。）
           });
           break;
         }

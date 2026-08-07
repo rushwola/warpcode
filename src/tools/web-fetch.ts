@@ -40,9 +40,11 @@ export const webFetchTool: ToolDefinition<WebFetchInput> = {
   isConcurrencySafe: false,
   inputSchema: webFetchInputSchema,
 
-  async prepare(input): Promise<PreparedToolAction> {
+  async prepare(input, context): Promise<PreparedToolAction> {
     /** prepare 校验 / 归一化 URL，不发起请求。 */
     const url = parseWebFetchInput(input);
+    /** v0.19：捕获 turn 中断信号，commit 时与超时信号合并喂给 fetch。 */
+    const turnSignal = context.signal;
 
     return {
       prompt: {
@@ -53,7 +55,7 @@ export const webFetchTool: ToolDefinition<WebFetchInput> = {
       },
       metadata: createPreparedMetadata(url),
       commit() {
-        return runWebFetch(url);
+        return runWebFetch(url, turnSignal);
       },
     };
   },
@@ -95,10 +97,15 @@ function parseWebFetchInput(input: WebFetchInput): string {
 }
 
 /** 真正发起抓取，并把结果格式化成回灌给模型的 ToolResult。 */
-async function runWebFetch(url: string): Promise<ToolResult> {
+async function runWebFetch(url: string, turnSignal?: AbortSignal): Promise<ToolResult> {
   /** 用 AbortController 实现超时，Node fetch 默认不带超时。 */
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), DEFAULT_WEB_TIMEOUT_MS);
+  /**
+   * v0.19：合并超时与 turn 中断信号，任一 abort 即取消 fetch（AbortSignal.any，Node 20+）。
+   * turn 被 Stop / 中断重发时，HTTP 请求立即取消，不悬挂连接。
+   */
+  const signal = turnSignal ? AbortSignal.any([controller.signal, turnSignal]) : controller.signal;
 
   let response: Response;
   try {
@@ -109,12 +116,16 @@ async function runWebFetch(url: string): Promise<ToolResult> {
        * 跨站跳转并返回信息。
        */
       redirect: "manual",
-      signal: controller.signal,
+      signal,
       headers: { "user-agent": userAgent() },
     });
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
-      return errorResult(url, `Request timed out after ${DEFAULT_WEB_TIMEOUT_MS}ms.`);
+      // v0.19：区分超时与用户中断的提示文案。
+      const reason = turnSignal?.aborted
+        ? "Request cancelled by user."
+        : `Request timed out after ${DEFAULT_WEB_TIMEOUT_MS}ms.`;
+      return errorResult(url, reason);
     }
     return errorResult(url, `Request failed: ${normalizeError(error)}`);
   } finally {

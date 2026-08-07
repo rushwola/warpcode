@@ -21,6 +21,7 @@ import type { HookExecutionResult } from "../hooks/types.js";
 import type { MemoryEntry, LoadedMemory } from "../memory/episodic/types.js";
 import type { SessionMetadata } from "../persistence/session-metadata.js";
 import type { SessionLogEvent } from "../persistence/session-log.js";
+import type { TurnStatus, TurnOutcome } from "./turn-controller.js";
 
 // Re-export 事件系统共享的数据类型，供 entrypoints 层使用。
 // entrypoints/ 只应该依赖 runtime/，不直接 import agent/llm/permissions 等核心模块。
@@ -41,6 +42,8 @@ export type {
   LoadedMemory,
   SessionMetadata,
   SessionLogEvent,
+  TurnStatus,
+  TurnOutcome,
 };
 
 /**
@@ -97,6 +100,29 @@ export interface RuntimeEvents extends Record<string, unknown[]> {
     result: { stopReason: AgentStopReason; turnCount: number; providerError?: string },
   ];
 
+  /**
+   * v0.19：turn 进入 running 时发出。turnId 也写入 session log，
+   * 用于 replay/审计时定位某次 turn 的边界。
+   */
+  turnStarted: [payload: { turnId: string }];
+
+  /**
+   * v0.19：turn 被用户中断（Stop 按钮或中断重发）后，aborting 收敛回 idle 时发出。
+   * 此时 transcript 已修复、session log 已写完。usage 携带中断那一轮已消耗的累计用量。
+   */
+  turnAborted: [
+    payload: { turnId: string; reason: string; usage?: LlmUsage },
+  ];
+
+  /**
+   * v0.19：turn 状态机发生状态迁移时发出，是 status 的唯一真相源。
+   *
+   * UI 层（VSCode webview / CLI / TUI）只订阅此事件渲染状态栏，
+   * 不再从 toolCall/permissionRequested/turnComplete 自行推导 status
+   * （偿还 v0.18 遗留的"status 逻辑在 host 与 shared adapter 重复"技术债）。
+   */
+  statusChanged: [status: TurnStatus];
+
   /** provider 错误（模型服务返回错误、网络问题等）。在 turnComplete 之前触发。 */
   error: [message: string];
 
@@ -116,6 +142,14 @@ export interface RuntimeEvents extends Record<string, unknown[]> {
    * UI 层据此更新状态栏指示器；reason 标记来源（user_command / tool_call / plan_approved）。
    */
   modeChanged: [mode: PermissionMode, previous: PermissionMode, reason: string];
+
+  /**
+   * 会话名称变更。
+   *
+   * 触发来源：第一条用户消息时的自动命名（取前 20 字符）。手动重命名当前会话
+   * 也可复用此事件。UI 据此更新顶部标题；历史列表重新读盘时也会拿到一致的名字。
+   */
+  sessionRenamed: [name: string | null];
 }
 
 /**

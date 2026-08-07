@@ -4,10 +4,11 @@
 
 import { h, Fragment } from "preact";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
-import type { PermissionPrompt, PermissionMode } from "../../../../runtime/types.js";
+import type { PermissionPrompt, PermissionMode, TodoItem } from "../../../../runtime/types.js";
 // components/ → webview/ → vscode/ → entrypoints/ → src/ → runtime/types
 import type { TimelineItem, ToolItem } from "./types.js";
 import { ToolCard } from "./ToolCard.js";
+import { TodoPanel } from "./TodoPanel.js";
 import { WelcomeMessage } from "./WelcomeMessage.js";
 import { renderMarkdown } from "../lib/markdown.js";
 import { formatClockTime } from "../lib/time.js";
@@ -20,10 +21,12 @@ type Props = {
   status: string;
   error: string | null;
   permission: { requestId: string; prompt: PermissionPrompt } | null;
-  mode: PermissionMode | null;
+  mode: PermissionMode;
   version: string;
   sessionName: string | null;
+  todos: TodoItem[];
   onSend: (text: string) => void;
+  onCancel: () => void;
   onRespondPermission: (approved: boolean) => void;
   onChangeMode: (mode: PermissionMode) => void;
   onClear: () => void;
@@ -34,8 +37,8 @@ type Props = {
 
 export function Chat(props: Props) {
   const {
-    items, status, error, permission, mode, version, sessionName,
-    onSend, onRespondPermission, onChangeMode, onClear, onOpenSettings,
+    items, status, error, permission, mode, version, sessionName, todos,
+    onSend, onCancel, onRespondPermission, onChangeMode, onClear, onOpenSettings,
     onOpenHistory, onNewSession,
   } = props;
   const [input, setInput] = useState("");
@@ -48,12 +51,13 @@ export function Chat(props: Props) {
   }, [items]);
 
   const submit = useCallback(() => {
-    if (permission) return;
+    // v0.19 阶段 3：不再因 permission 阻止发送——运行中/审批中发消息 = 中断重发。
+    // aborting 下输入框已禁用，不会走到这里。
     const text = input.trim();
     if (!text) return;
     onSend(text);
     setInput("");
-  }, [input, onSend, permission]);
+  }, [input, onSend]);
 
   const onKeyDown = useCallback(
     (e: KeyboardEvent) => {
@@ -132,6 +136,7 @@ export function Chat(props: Props) {
           onDeny: () => onRespondPermission(false),
         })
       : null,
+    h(TodoPanel, { key: "todos", items: todos }),
     h("div", { key: "input-area" }, [
       h("div", { key: "status", class: "status", style: "display:flex;justify-content:space-between;align-items:center" }, [
         h("span", null, statusLabel(status)),
@@ -152,28 +157,86 @@ export function Chat(props: Props) {
             ])
           : null,
       ]),
-      h("textarea", {
-        key: "ta",
-        value: input,
-        placeholder: permission
-          ? "Waiting for your approval..."
-          : "Ask anything... (Enter to send, Shift+Enter for newline, / for commands)",
-        onInput: (e: Event) => setInput((e.target as HTMLTextAreaElement).value),
-        onKeyDown,
-        disabled: !!permission,
-        rows: 3,
-      }),
+      h("div", { key: "input-row", style: "display:flex;gap:6px;align-items:flex-end" }, [
+        h("textarea", {
+          key: "ta",
+          value: input,
+          placeholder: inputPlaceholder(status),
+          onInput: (e: Event) => setInput((e.target as HTMLTextAreaElement).value),
+          onKeyDown,
+          disabled: isInputDisabled(status),
+          rows: 3,
+        }),
+        // v0.19 阶段 3：发送/Stop 按钮按状态互换（design §9-2）。
+        //   idle/error -> ▲ Send（与 Enter 等价）
+        //   running/waiting_permission -> ■ Stop（纯中断）
+        //   aborting -> ⏳ spinner（清理中，禁用）
+        (status === "running" || status === "waiting_permission"
+          ? h("button", {
+              key: "stop",
+              class: "icon-btn",
+              onClick: onCancel,
+              title: "Stop (Esc)",
+              style: "height:fit-content;padding:6px 10px",
+            }, "■")
+          : status === "aborting"
+            ? h("button", {
+                key: "stopping",
+                class: "icon-btn",
+                disabled: true,
+                title: "Stopping",
+                style: "height:fit-content;padding:6px 10px;opacity:0.6",
+              }, "⏳")
+            : h("button", {
+                key: "send",
+                class: "icon-btn",
+                onClick: submit,
+                title: "Send",
+                style: "height:fit-content;padding:6px 10px",
+              }, "▲")),
+      ]),
     ]),
   ]);
 }
 
 function statusLabel(status: string): string {
   switch (status) {
-    case "thinking": return "● Thinking...";
-    case "tooling": return "● Running tool...";
+    case "idle": return "○ Ready";
+    // v0.19：thinking/tooling 统一收敛为 running（status 唯一真相源）。
+    // 二级细节（Thinking vs Running tool）可由 toolCall 事件补充，但 status 本身唯一。
+    case "running": return "● Working...";
     case "waiting_permission": return "● Waiting for approval";
+    case "aborting": return "● Stopping...";
     case "error": return "● Error";
+    // 未知状态兜底：未来 runtime 新增 status 而 UI 未及时更新时不至于显示空白。
     default: return "○ Ready";
+  }
+}
+
+/**
+ * v0.19 阶段 3：运行中保持输入可用（中断重发），仅 aborting 过渡态短暂禁用。
+ *
+ * runtime 已在 sendUserMessage 层拒绝并发（抛 RuntimeBusyError）；host 的 send_message
+ * 对运行中发送做 cancelTurn -> sendUserMessage 两步编排，实现"停下并听我说"。
+ * waiting_permission 下也能输入（隐式取消待审批 + 中断 + 发新消息，design §5.2）。
+ */
+function isInputDisabled(status: string): boolean {
+  return status === "aborting";
+}
+
+/** placeholder 随状态变化，让用户清楚当前能否输入、按 Enter 会发生什么。 */
+function inputPlaceholder(status: string): string {
+  switch (status) {
+    case "running":
+      return "Agent is working... Enter to interrupt and send, Shift+Enter for newline";
+    case "waiting_permission":
+      return "Waiting for approval... (send to cancel and redirect)";
+    case "aborting":
+      return "Stopping...";
+    case "error":
+      return "Ask anything... (previous turn errored, ready to continue)";
+    default:
+      return "Ask anything... (Enter to send, Shift+Enter for newline, / for commands)";
   }
 }
 

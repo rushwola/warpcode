@@ -303,7 +303,7 @@ describe("RuntimeToUiAdapter", () => {
     expect(usageEvent?.type === "usage_updated" && usageEvent.usage).toEqual(usage);
   });
 
-  it("maps turnComplete to turn_completed + assistant_message_complete + status idle", async () => {
+  it("maps turnComplete to turn_completed + assistant_message_complete", async () => {
     const startPromise = startAdapter(adapter, port);
     mocks.runtime.events.emit("turnComplete", { stopReason: "done", turnCount: 3 });
     await new Promise((r) => setTimeout(r, 0));
@@ -314,11 +314,10 @@ describe("RuntimeToUiAdapter", () => {
     const turnEvent = port.lastEvent("turn_completed");
     expect(turnEvent?.type === "turn_completed" && turnEvent.turnCount).toBe(3);
     expect(port.eventsOfType("assistant_message_complete").length).toBeGreaterThan(0);
-    const statusEvent = port.lastEvent("status_changed");
-    expect(statusEvent?.type === "status_changed" && statusEvent.status).toBe("idle");
+    // v0.19：status 不再从 turnComplete 推导（统一由 statusChanged 广播）。
   });
 
-  it("maps error to error_occurred + status error", async () => {
+  it("maps error to error_occurred", async () => {
     const startPromise = startAdapter(adapter, port);
     mocks.runtime.events.emit("error", "Something broke");
     await new Promise((r) => setTimeout(r, 0));
@@ -328,8 +327,28 @@ describe("RuntimeToUiAdapter", () => {
 
     const errEvent = port.lastEvent("error_occurred");
     expect(errEvent?.type === "error_occurred" && errEvent.message).toBe("Something broke");
-    const statusEvent = port.lastEvent("status_changed");
-    expect(statusEvent?.type === "status_changed" && statusEvent.status).toBe("error");
+    // v0.19：status 不再从 error 推导（统一由 statusChanged 广播）。
+  });
+
+  it("v0.19: maps statusChanged to status_changed (single source of truth)", async () => {
+    const startPromise = startAdapter(adapter, port);
+    mocks.runtime.events.emit("statusChanged", "running");
+    mocks.runtime.events.emit("statusChanged", "waiting_permission");
+    mocks.runtime.events.emit("statusChanged", "idle");
+    await new Promise((r) => setTimeout(r, 0));
+    adapter.stop();
+    port.endInput();
+    await startPromise;
+
+    const statusEvents = port.eventsOfType("status_changed");
+    expect(statusEvents.length).toBe(3);
+    expect(
+      statusEvents.every((e) => e.type === "status_changed"),
+    ).toBe(true);
+    const statuses = statusEvents.map((e) =>
+      e.type === "status_changed" ? e.status : null,
+    );
+    expect(statuses).toEqual(["running", "waiting_permission", "idle"]);
   });
 
   it("maps skillLoaded/skillUnloaded to skill_loaded/skill_unloaded", async () => {

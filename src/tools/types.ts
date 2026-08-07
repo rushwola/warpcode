@@ -45,6 +45,20 @@ export type ToolBusinessContext = {
    * 普通文件/网络工具不需要关心这个字段，只有 harness 内部状态工具会使用。
    */
   sessionState?: SessionState;
+
+  /**
+   * v0.19：当前 turn 的中断信号（按 turn 注入，不属于 bootstrap 静态依赖）。
+   *
+   * runtime 在 sendUserMessage 时把 current.signal spread 进 businessContext，
+   * 因此 signal 流到 tool.run / tool.prepare / preparedAction.commit 三处。
+   * ToolExecutor 经 context.businessContext.signal 自用（权限等待的中断）。
+   *
+   * 工具按可中断性响应：
+   * - 可中断长任务（bash / web_fetch / web_search / run_subagent）：监听 abort，立即终止。
+   * - 瞬时只读工具（read_file 等）：signal 到达时通常已完成，真实结果保留。
+   * - 已提交副作用的工具（edit/write/write_memory）：abort 前已落盘的不回滚，如实记录真实结果。
+   */
+  signal?: AbortSignal;
 };
 
 export type ToolExecutionContext = {

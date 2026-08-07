@@ -19,6 +19,7 @@ import type {
   LlmToolResultContent,
   LlmMessage,
   SessionMetadata,
+  TurnStatus,
 } from "../../../runtime/types.js";
 import type { UiSettings } from "../ui-settings.js";
 
@@ -52,9 +53,11 @@ export type HostToWebviewMessage =
       prompt: PermissionPrompt;
     }
   | { type: "permission_resolved"; requestId: string; approved: boolean }
-  | { type: "status"; status: "idle" | "thinking" | "tooling" | "waiting_permission" | "error" }
+  | { type: "status"; status: TurnStatus }
   | { type: "usage"; usage: LlmUsage }
   | { type: "turn_complete"; turnCount: number; stopReason: string }
+  /** v0.19：turn 被用户中断（Stop / 中断重发）后发出，UI 据此标记 streaming 结束 + Stopped 尾标。 */
+  | { type: "turn_aborted"; reason: string }
   | { type: "error"; message: string }
   | { type: "mode_changed"; mode: PermissionMode }
   | { type: "runtime_ready" }
@@ -62,8 +65,9 @@ export type HostToWebviewMessage =
   | { type: "config_saved" }
   /** 对 get_config 的响应，包含当前所有配置值和配置文件路径。 */
   | { type: "config_data"; model: string; baseUrl: string; apiKey: string; provider: string; configPath: string }
-  /** Webview 加载时由 host 下发一次，携带版本号、UI 设置等元信息。 */
-  | { type: "initial_state"; version: string; uiSettings: UiSettingsPayload }
+  /** Webview 加载时由 host 下发一次，携带版本号、UI 设置、初始 mode 等元信息。
+   *  mode 在 runtime 懒加载启动前就需要显示，因此由 host 同步从配置读出发送。 */
+  | { type: "initial_state"; version: string; uiSettings: UiSettingsPayload; mode: PermissionMode }
   /** 对 list_sessions 的响应，返回所有会话列表。 */
   | { type: "session_list"; sessions: SessionMetadata[] }
   /** 切换/新建会话成功，返回新会话 ID 和名称。 */
@@ -198,6 +202,14 @@ export class VscodeRuntimeHost {
         // the sent message immediately even if the model call is slow.
         this.postMessage({ type: "user_message", text: message.text });
         try {
+          // v0.19 中断重发：若有 turn 在跑（running / waiting_permission / aborting），
+          // 先中断并等其 settle（transcript 已修复），再发新消息。cancelTurn 幂等，
+          // aborting 下直接 await 已有 settled。这样用户在运行中发消息 = "停下并听我说"，
+          // 一个符合直觉的原子动作（design §5.2）。
+          const status = this.runtime.getStatus();
+          if (status !== "idle" && status !== "error") {
+            await this.runtime.cancelTurn();
+          }
           // runtime.sendUserMessage resolves when the turn completes; errors
           // are already emitted via the 'error' event.
           await this.runtime.sendUserMessage(message.text);
@@ -223,10 +235,12 @@ export class VscodeRuntimeHost {
         return;
       }
       case "cancel": {
-        // Runtime doesn't yet expose a first-class abort; closing and
-        // recreating is too aggressive for MVP. We at least surface this
-        // as a no-op; the user can press Escape to stop generation once
-        // we add AbortSignal plumbing (see TODO).
+        // v0.19：中断当前 turn（Stop 按钮 / 中断重发）。cancelTurn 幂等，
+        // 无运行中 turn 时返回 undefined；运行中则 abort 信号、修复 transcript、
+        // 经 aborting 收敛回 idle 并发 turnAborted。
+        if (this.runtime) {
+          await this.runtime.cancelTurn();
+        }
         return;
       }
       case "clear": {
@@ -411,13 +425,26 @@ export class VscodeRuntimeHost {
         stopReason: result.stopReason,
       });
       this.postMessage({ type: "assistant_done" });
-      this.postMessage({ type: "status", status: "idle" });
+      // v0.19：status 不再从 turnComplete 推导，统一由 statusChanged 广播。
+    });
+
+    // v0.19：turn 被中断后标记 streaming 结束（与 turnComplete 一致），避免 UI 永远显示 typing。
+    // statusChanged("idle") 已由 runtime 在 aborting -> idle 转换时广播。
+    runtime.events.on("turnAborted", (payload) => {
+      // v0.19：中断重发时若有待审批权限卡片，立即取消并消失（design §9-5）。
+      // bridge 的 onAbort 已把 pending 审批结算为 rejected，这里只通知 UI 清卡。
+      for (const requestId of this.pendingPermissions.keys()) {
+        this.postMessage({ type: "permission_resolved", requestId, approved: false });
+      }
+      this.pendingPermissions.clear();
+      this.postMessage({ type: "assistant_done" });
+      this.postMessage({ type: "turn_aborted", reason: payload.reason });
     });
 
     runtime.events.on("error", (message: string) => {
       error("runtime error event:", message);
       this.postMessage({ type: "error", message });
-      this.postMessage({ type: "status", status: "error" });
+      // v0.19：status 不再从 error 推导，统一由 statusChanged 广播。
     });
 
     runtime.events.on("permissionRequested", (request, response) => {
@@ -431,14 +458,31 @@ export class VscodeRuntimeHost {
         requestId,
         prompt: request,
       });
-      this.postMessage({ type: "status", status: "waiting_permission" });
+      // v0.19：status 不再从 permissionRequested 推导，统一由 statusChanged 广播。
+    });
+
+    // v0.19：turn 状态机的权威 status 事件。runtime 是 status 的唯一真相源，
+    // host 只转发；webview 不再从 toolCall/permissionRequested/turnComplete 自行推导。
+    runtime.events.on("statusChanged", (status: TurnStatus) => {
+      this.postMessage({ type: "status", status });
     });
 
     runtime.events.on("modeChanged", (mode) => {
       this.postMessage({ type: "mode_changed", mode });
     });
 
-    // Reflect initial state
-    this.postMessage({ type: "status", status: "idle" });
+    // 第一条用户消息自动命名会话后，runtime 发 sessionRenamed；桥接成已有的
+    // session_renamed 消息，webview 据此刷新 chat 顶部标题（手动重命名也走同一消息）。
+    runtime.events.on("sessionRenamed", (name) => {
+      this.postMessage({ type: "session_renamed", name });
+    });
+
+    // v0.19：status 唯一真相源是 runtime 的 statusChanged。初始化时用当前状态 seed
+    // 一次（runtime 启动为 idle，尚未发过 statusChanged）；后续变迁全靠 statusChanged。
+    this.postMessage({ type: "status", status: runtime.getStatus() });
+
+    // seed 一次当前 todos：恢复会话时若上一轮有未完成任务，面板应在历史灌人前就就绪，
+    // 而不是等下一次 update_todo。空数组时 TodoPanel 自行隐藏，发送无副作用。
+    this.postMessage({ type: "todo_updated", items: runtime.getTodos() });
   }
 }

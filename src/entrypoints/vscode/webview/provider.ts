@@ -13,6 +13,7 @@ import {
   clearAllSessions,
 } from "../../../runtime/index.js";
 import { ensureEnv, readConfig, writeConfig, getConfigPath } from "../config.js";
+import { readDefaultPermissionMode } from "../default-mode.js";
 import { readUiSettings, writeUiSettings } from "../ui-settings.js";
 import { BashPseudoTerminal } from "../bash-pty.js";
 import { log, error } from "../logger.js";
@@ -71,10 +72,15 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
   private sendInitialState(): void {
     const version = vscode.extensions.getExtension("rushwola.warpcode")?.packageJSON?.version ?? "";
     const uiSettings = readUiSettings(this.context);
+    // runtime 还没启动（懒加载），同步读一次项目默认 mode，让输入框上方的
+    // mode 选择器在首屏就渲染出来，而不是等第一条消息后才出现。
+    const cwd = this.getCwd();
+    const mode = readDefaultPermissionMode(cwd);
     void this.view?.webview.postMessage({
       type: "initial_state",
       version,
       uiSettings,
+      mode,
     } satisfies HostToWebviewMessage);
   }
 
@@ -422,6 +428,19 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
     .perm { background: var(--tool-bg); border: 1px solid var(--vscode-inputValidation-warningBorder, orange); padding: 8px; border-radius: 4px; margin: 6px 0; }
     .perm button { margin-right: 6px; }
     .status { font-size: 11px; opacity: 0.7; padding: 4px 12px; border-top: 1px solid var(--border); }
+    /* Todo 任务面板（固定在输入框上方） */
+    .todo-panel { border-top: 1px solid var(--border); background: var(--tool-bg); font-size: 12px; }
+    .todo-header { display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; background: transparent; color: var(--fg); border: 0; padding: 4px 12px; cursor: pointer; font-size: 11px; opacity: 0.85; border-radius: 0; }
+    .todo-header:hover { background: var(--vscode-list-hoverBackground, rgba(255,255,255,0.05)); }
+    .todo-chevron { font-size: 9px; width: 12px; display: inline-block; opacity: 0.7; }
+    .todo-list { list-style: none; margin: 0; padding: 2px 12px 8px; display: flex; flex-direction: column; gap: 3px; }
+    .todo-item { display: flex; align-items: flex-start; gap: 8px; line-height: 1.4; }
+    .todo-icon { flex-shrink: 0; width: 14px; text-align: center; }
+    .todo-icon-done { color: var(--vscode-charts-green, #4ec9b0); }
+    .todo-icon-active { color: var(--vscode-charts-blue, #3794ff); }
+    .todo-icon-pending { color: var(--info); }
+    .todo-completed .todo-text { color: var(--info); text-decoration: line-through; }
+    .todo-active .todo-text { color: var(--fg); font-weight: 500; }
     #input-area { border-top: 1px solid var(--border); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
     textarea { width: 100%; min-height: 44px; max-height: 160px; resize: vertical; background: var(--input-bg); color: var(--input-fg); border: 1px solid var(--input-border); padding: 6px 8px; border-radius: 3px; font-family: inherit; font-size: var(--input-font-size, 13px); }
     textarea:focus { outline: 1px solid var(--vscode-focusBorder); }

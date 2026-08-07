@@ -28,7 +28,7 @@ export function normalizeSubagentMaxTurns(value: number | undefined): number {
 export async function runSubagent(
   task: string,
   deps: SubagentDeps,
-  options: { maxTurns?: number } = {},
+  options: { maxTurns?: number; signal?: AbortSignal } = {},
 ): Promise<SubagentResult> {
   if (typeof task !== "string" || task.trim() === "") {
     throw new WarpcodeError("Subagent task description must be a non-empty string.");
@@ -37,6 +37,10 @@ export async function runSubagent(
   const maxTurns = normalizeSubagentMaxTurns(options.maxTurns);
   const config = createReadOnlySubagentConfig(deps, maxTurns);
   const runInput = createSubagentRunInput(task.trim(), config, deps);
+
+  // v0.19：把主 turn 的 AbortSignal 穿透给子 Agent 的 runAgent。中断时子循环立即停止，
+  // 丢弃未完成子轮次，摘要标注 cancelled（design §10 #7）。
+  runInput.signal = options.signal;
 
   let inputTokens = 0;
   let outputTokens = 0;

@@ -57,6 +57,15 @@ export type AgentRunInput = {
   callbacks?: RunAgentCallbacks;
   /** 生命周期 Hook 窄接口。 */
   hooks?: RunAgentHooks;
+  /**
+   * v0.19：本次运行的中断信号。
+   *
+   * 用户发起中断（Stop / 中断重发）时，runtime 把当前 turn 的 AbortSignal 透传到这里。
+   * runAgent 在每轮开头与模型流消费中检测 signal.aborted，提前退出并修复 transcript
+   * （见 design v0.19 §7）。signal 也经 toolExecutionContext.businessContext.signal
+   * 流到各工具。
+   */
+  signal?: AbortSignal;
 };
 
 /** Agent loop 对外暴露的运行时事件回调。 */

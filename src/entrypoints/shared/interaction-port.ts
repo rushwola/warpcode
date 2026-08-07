@@ -24,10 +24,16 @@ import type {
   PermissionMode,
   HookExecutionResult,
   MemoryEntry,
+  TurnStatus,
 } from "../../runtime/types.js";
 
-/** runtime 状态，用于 status line 展示。 */
-export type AgentUiStatus = "idle" | "thinking" | "tooling" | "waiting_permission" | "error";
+/**
+ * runtime 状态，用于 status line 展示。
+ *
+ * v0.19：与 runtime 的 TurnStatus 完全一致（idle/running/waiting_permission/aborting/error）。
+ * 原先的 thinking/tooling 已统一收敛为 running，status 由 runtime statusChanged 单点广播。
+ */
+export type AgentUiStatus = TurnStatus;
 
 /**
  * UI 展示事件：入口层消费这些事件来渲染界面。

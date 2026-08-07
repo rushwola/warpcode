@@ -11,7 +11,7 @@ import type { HostToWebviewMessage } from "./runtime-host.js";
 import { Chat } from "./components/Chat.js";
 import { SettingsPage } from "./components/SettingsPage.js";
 import { SessionHistoryPage } from "./components/SessionHistoryPage.js";
-import type { PermissionPrompt, PermissionMode } from "../../../runtime/types.js";
+import type { PermissionPrompt, PermissionMode, TodoItem } from "../../../runtime/types.js";
 import type { TimelineItem } from "./components/types.js";
 import type { UiSettingsPayload } from "./runtime-host.js";
 
@@ -41,13 +41,17 @@ export function App() {
   const [status, setStatus] = useState<string>("idle");
   const [error, setError] = useState<string | null>(null);
   const [permission, setPermission] = useState<PermissionRequest | null>(null);
-  const [mode, setMode] = useState<PermissionMode | null>(null);
+  // 初始值用 "default" 兜底，host 会在 initial_state 里带上真正的项目默认 mode；
+  // runtime 启动后还会再发 mode_changed 同步一次，三者一致即可。
+  const [mode, setMode] = useState<PermissionMode>("default");
   // 当前视图：chat / settings / history
   const [view, setView] = useState<"chat" | "settings" | "history">("chat");
   // 版本号由 host 在 initial_state 中下发
   const [version, setVersion] = useState<string>("");
   // 当前会话名称（null 表示未命名/无名称未启动，标题显示 "New chat"
   const [sessionName, setSessionName] = useState<string | null>(null);
+  // 当前任务列表（runtime 全量覆盖推送；空数组 = 无任务，面板自动隐藏）。
+  const [todos, setTodos] = useState<TodoItem[]>([]);
 
   useEffect(() => {
     const handler = (event: MessageEvent<HostToWebviewMessage>) => {
@@ -58,6 +62,8 @@ export function App() {
         case "initial_state":
           setVersion(msg.version ?? "");
           if (msg.uiSettings) applyUiSettings(msg.uiSettings);
+          // 让 mode 选择器在首屏（runtime 还懒加载着）就显示正确的项目默认值。
+          setMode(msg.mode);
           break;
         case "runtime_ready":
           setError(null);
@@ -72,6 +78,7 @@ export function App() {
           // 会话切换完成（新建或恢复），切回 chat 视图并清空消息
           setItems([]);
           setError(null);
+          setTodos([]);
           setSessionName(msg.name ?? null);
           // 只有新建会话（空 sessionId）时才强制切回 chat；
           // resume 时已经在切换流程里处理视图了
@@ -124,8 +131,9 @@ export function App() {
           break;
         }
         case "assistant_done":
-        case "turn_complete": {
-          // 流式结束：把最后一段未完成的 assistant_text 标为 done
+        case "turn_complete":
+        case "turn_aborted": {
+          // 流式结束（含被中断）：把最后一段未完成的 assistant_text 标为 done
           setItems((prev) =>
             prev.map((it, i) =>
               i === prev.length - 1 && it.kind === "assistant_text" && !it.done
@@ -189,8 +197,10 @@ export function App() {
           setMode(msg.mode);
           break;
         case "usage":
+          break;
         case "todo_updated":
-          // MVP: no dedicated UI yet; tools/todos visible via tool cards
+          // runtime 全量覆盖推送当前任务列表，直接替换；空数组时 TodoPanel 自行隐藏。
+          setTodos(msg.items);
           break;
         case "ui_settings_data":
           // UI 设置保存后回发，实时应用到 DOM
@@ -210,6 +220,27 @@ export function App() {
     if (!text.trim()) return;
     api.postMessage({ type: "send_message", text });
   }, []);
+
+  // v0.19：Stop 按钮 -> 中断当前 turn（纯中断，不发新消息）。
+  const cancel = useCallback(() => {
+    api.postMessage({ type: "cancel" });
+  }, []);
+
+  // Esc 中断当前 turn：仅在 chat 视图且 turn 运行中（running/waiting_permission）生效，
+  // 语义与点 ■ 按钮完全一致。用 window 级监听，保证焦点不在输入框时也能用。
+  // 不拦截 IME 组字中的 Esc（用户可能在用 Esc 取消输入法候选词）。
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.isComposing) return;
+      if (view !== "chat") return;
+      if (status !== "running" && status !== "waiting_permission") return;
+      e.preventDefault();
+      e.stopPropagation();
+      cancel();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [view, status, cancel]);
 
   const respondPermission = useCallback((approved: boolean) => {
     if (!permission) return;
@@ -239,6 +270,7 @@ export function App() {
   const handleNewSession = useCallback(() => {
     setItems([]);
     setError(null);
+    setTodos([]);
     setSessionName(null);
     api.postMessage({ type: "new_session" });
   }, []);
@@ -247,6 +279,7 @@ export function App() {
   const handleResumeSession = useCallback((sessionId: string) => {
     setItems([]);
     setError(null);
+    setTodos([]);
     api.postMessage({ type: "resume_session", sessionId });
     setView("chat");
   }, []);
@@ -267,7 +300,9 @@ export function App() {
     mode,
     version,
     sessionName,
+    todos,
     onSend: send,
+    onCancel: cancel,
     onRespondPermission: respondPermission,
     onChangeMode: setPermissionMode,
     onClear: clearChat,
