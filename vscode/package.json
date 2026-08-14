@@ -2,7 +2,7 @@
   "name": "warpcode",
   "displayName": "Warpcode",
   "description": "A from-scratch local coding agent harness — chat with an AI that can read/write files, run commands, and search your code, all from the sidebar.",
-  "version": "0.19.0",
+  "version": "0.21.0",
   "publisher": "rushwola",
   "license": "MIT",
   "icon": "media/icon.png",

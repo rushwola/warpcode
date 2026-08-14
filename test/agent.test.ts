@@ -485,7 +485,7 @@ describe("runAgent", () => {
 });
 
 class MockProvider implements LlmProvider {
-  readonly id = "custom" as const;
+  readonly id = "openai-compatible" as const;
   readonly requests: LlmChatRequest[] = [];
 
   constructor(private readonly turns: LlmStreamEvent[][]) {}

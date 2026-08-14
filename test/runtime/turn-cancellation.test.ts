@@ -46,7 +46,7 @@ afterEach(async () => {
  * （中断发生在模型流式输出过程中）。
  */
 class AbortAwareProvider implements LlmProvider {
-  readonly id = "custom" as const;
+  readonly id = "openai-compatible" as const;
   readonly requests: LlmChatRequest[] = [];
   private turns: { events: LlmStreamEvent[]; hangUntilAbort?: boolean }[] = [];
 
@@ -86,6 +86,8 @@ function stubRunningSession(): RunningSession {
     recordModeChange: async () => {},
     recordTurnStarted: async () => {},
     recordTurnAborted: async () => {},
+    recordModelSwitch: async () => {},
+    flushPendingModelMeta: async () => {},
     get currentTurnCount() {
       return 0;
     },
@@ -109,8 +111,13 @@ async function makeRuntime(
   const hookRegistry = new HookRegistry();
   const toolExecutor = new ToolExecutor(tools, new PermissionGate(DEFAULT_PERMISSION_POLICY));
   const deps = {
-    env: { model: "test" },
-    provider,
+    // v0.21：agent-runtime 改读 mainModel（已解析的 provider + 上游 model id）与 config。
+    mainModel: { provider, providerId: "test", modelId: "test", upstreamModelId: "test", contextWindow: 128_000 },
+    subagentModel: { provider, providerId: "test", modelId: "test", upstreamModelId: "test", contextWindow: 128_000 },
+    config: {
+      runtime: { contextWindow: null, shell: "auto", contextDebug: false },
+      features: { memory: true, todo: true, hooks: true, projectInstructions: true, webSearch: false },
+    },
     workspace,
     tools,
     toolExecutor,

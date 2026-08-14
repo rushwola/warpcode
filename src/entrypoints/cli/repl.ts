@@ -74,8 +74,10 @@ function renderTodoUpdate(todos: TodoItem[]): void {
  */
 function renderInstructionsBanner(
   instructions: LoadedProjectInstructions | null,
+  enabled: boolean,
 ): void {
-  if (process.env.WARPCODE_DISABLE_PROJECT_INSTRUCTIONS === "1") return;
+  // v0.21：feature flag 来自 runtime.config.features.projectInstructions，不再直读 process.env。
+  if (!enabled) return;
 
   if (instructions && instructions.instructions.length > 0) {
     console.log("\n📋 Loaded project instructions:");
@@ -110,8 +112,9 @@ function renderInstructionsBanner(
 }
 
 /** v0.12：展示启动时加载的项目本地经验记忆。 */
-function renderMemoryBanner(memory: LoadedMemory | null): void {
-  if (process.env.WARPCODE_DISABLE_MEMORY === "1" || !memory) return;
+function renderMemoryBanner(memory: LoadedMemory | null, enabled: boolean): void {
+  // v0.21：feature flag 来自 runtime.config.features.memory，不再直读 process.env。
+  if (!enabled || !memory) return;
 
   const sizeKB = (memory.totalBytes / 1000).toFixed(1);
   console.log(
@@ -393,8 +396,11 @@ export async function runCliRuntime(runtime: AgentRuntime): Promise<void> {
     renderResumeContext(initialMessages, runtime.getTodos());
   }
 
-  renderInstructionsBanner(runtime.getProjectInstructions());
-  renderMemoryBanner(runtime.getMemory());
+  renderInstructionsBanner(
+    runtime.getProjectInstructions(),
+    runtime.config.features.projectInstructions,
+  );
+  renderMemoryBanner(runtime.getMemory(), runtime.config.features.memory);
 
   console.log("Warpcode");
   console.log("A from-scratch local coding agent harness.");

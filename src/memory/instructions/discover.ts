@@ -119,11 +119,14 @@ export async function discoverInstructionFiles(
   options?: {
     /** 额外的指令文件路径（绝对路径），覆盖 WARPCODE_EXTRA_INSTRUCTIONS 环境变量 */
     extraPaths?: string[];
-    /** 是否禁用（WARPCODE_DISABLE_PROJECT_INSTRUCTIONS=1），禁用时返回空数组 */
+    /**
+     * 是否禁用项目指令。v0.21：由 bootstrap 据 config.features.projectInstructions 传入，
+     * 不再在此直读 WARPCODE_DISABLE_PROJECT_INSTRUCTIONS。
+     */
     disabled?: boolean;
   },
 ): Promise<Array<{ path: string; scope: InstructionScope }>> {
-  if (options?.disabled || process.env.WARPCODE_DISABLE_PROJECT_INSTRUCTIONS === "1") {
+  if (options?.disabled) {
     return [];
   }
 

@@ -1,6 +1,6 @@
 # FAQ
 
-> 最后更新：warpcode v0.17.0-beta.1
+> 最后更新：warpcode v0.21
 
 ## 它和 Claude Code / Cursor / Aider / opencode 的区别？
 
@@ -10,11 +10,11 @@
 
 ## 支持哪些模型服务商？
 
-任何提供 OpenAI-compatible Chat Completions API 的服务：OpenAI、DeepSeek、Moonshot、通义千问、智谱、本地 vLLM/Ollama/LM Studio 等。在 `.env` 配置 `WARPCODE_BASE_URL` / `WARPCODE_MODEL` / `WARPCODE_API_KEY`。
+任何提供 OpenAI-compatible Chat Completions API 的服务：OpenAI、OpenRouter、DeepSeek、Groq、Moonshot、通义千问、智谱、本地 vLLM/Ollama/LM Studio 等。在 `warpcode.jsonc` 的 `providers` 里声明，内置 provider 写空对象即可，自定义端点提供 `api` + `baseURL`。用 `warpcode config set-key <id>` 配置密钥。详见 [configuration.md](configuration.md)。
 
 ## 我的 API Key 会发到哪里？
 
-只发到你配置的 `WARPCODE_BASE_URL`。Warpcode 不收集任何遥测数据。shell 子进程不会继承 API Key（环境变量白名单）。详见 [security.md](security.md)。
+只发到你所配置的模型 provider 的 `baseURL`。Warpcode 不收集任何遥测数据。密钥存在 `~/.warpcode/auth.json`（0600），shell 子进程不会继承 API Key（环境变量白名单）。详见 [security.md](security.md)。
 
 ## 可以离线用吗？
 
@@ -40,7 +40,7 @@ Agent 推理需要模型服务，但你可以：
 
 ## 怎么禁用联网？
 
-不设置 `WARPCODE_WEB_SEARCH_PROVIDER` 即可——`web_search` / `web_fetch` 工具不会被注册。
+在 `warpcode.jsonc` 里设 `"features": { "webSearch": false }`（默认就是关闭）即可——`web_search` / `web_fetch` 工具不会被注册。
 
 ## 怎么在 Windows 上跑？
 

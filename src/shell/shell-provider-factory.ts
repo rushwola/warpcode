@@ -15,6 +15,7 @@
 
 
 import { WarpcodeError } from "../utils/errors.js";
+import type { ShellPreference } from "../config/types.js";
 import { BashShellProvider } from "./bash-shell-provider.js";
 import { GitBashShellProvider, detectGitBashPath } from "./git-bash-provider.js";
 import { PowerShellProvider, detectPowerShellPath, warnPowerShellExperimentalOnce } from "./powershell-provider.js";
@@ -41,16 +42,22 @@ export function setShellProvider(provider: ShellProvider): void {
   cached = provider;
 }
 
-function resolveShellOverride(): ShellType | "auto" {
-  const raw = process.env.WARPCODE_SHELL?.trim().toLowerCase();
-  if (!raw) return "auto";
-  if (raw === "auto" || raw === "bash" || raw === "git-bash" || raw === "wsl" || raw === "powershell") {
-    return raw;
+/** 把配置里的 shell 偏好收敛为内部类型；"auto" 单独表示按平台探测。 */
+function normalizeShellPreference(
+  preference: ShellPreference | undefined,
+): ShellType | "auto" {
+  if (!preference || preference === "auto") return "auto";
+  const allowed: ShellType[] = ["bash", "git-bash", "wsl", "powershell"];
+  if (!allowed.includes(preference as ShellType)) {
+    throw new WarpcodeError(
+      `Unsupported shell preference: ${preference}.`,
+      {
+        hint:
+          'Set "runtime.shell" in warpcode.jsonc to one of: auto, bash, git-bash, wsl, powershell.',
+      },
+    );
   }
-  throw new WarpcodeError(
-    `Unsupported WARPCODE_SHELL value: ${raw}`,
-    { hint: "Allowed values: auto, bash, git-bash, wsl, powershell." },
-  );
+  return preference as ShellType;
 }
 
 function createPosixBash(): ShellProvider {
@@ -117,13 +124,16 @@ function createForced(type: ShellType): ShellProvider {
 /**
  * 获取当前进程使用的 ShellProvider（懒加载 + 缓存）。
  *
- * 第一次调用时按 WARPCODE_SHELL / process.platform 决策，并打印一行 `[shell] using ...` 到 stderr，
- * 方便用户反馈问题时贴出 shell 类型。
+ * v0.21：shell 偏好在 bootstrap 早期从 config.runtime.shell 传入（已合并 WARPCODE_SHELL
+ * 环境覆盖），本函数不再直读 process.env。首次调用决策后缓存实例，bash 工具/hook 执行器/
+ * VSCode pty 后续无参调用拿到同一个 provider。
+ *
+ * @param preference 配置的 shell 偏好（首次调用时由 bootstrap 传入）；缓存命中时忽略。
  */
-export function getShellProvider(): ShellProvider {
+export function getShellProvider(preference?: ShellPreference): ShellProvider {
   if (cached) return cached;
 
-  const override = resolveShellOverride();
+  const override = normalizeShellPreference(preference);
   const platform = process.platform;
 
   let provider: ShellProvider;

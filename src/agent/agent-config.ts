@@ -22,8 +22,24 @@ import type { TodoItem } from "../working-memory/todo/types.js";
 export type AgentConfig = {
   /** 与具体模型 SDK 无关的 provider 抽象。 */
   provider: LlmProvider;
-  /** 当前 Agent 使用的模型名。 */
+  /** 当前 Agent 使用的模型名（真正发给上游 API 的 ID）。 */
   model: string;
+  /**
+   * 当前模型已解析好的 context window。
+   *
+   * 由配置层在 resolveModelRef 时算出（含 model.limit.context 与全局覆盖）。提供时
+   * runAgent 直接用它做裁剪，不再用 model 名反查 provider——这在"别名 ≠ 上游 id"
+   * （ModelConfig.id 映射）时尤其重要：provider 的 context 映射按别名建键，用上游 id
+   * 反查会查不到而错误回退到 128K。缺省时退回 provider.getContextWindowSize(model)。
+   */
+  contextWindow?: number;
+  /**
+   * 单次生成的最大输出 token 数（来自 model.limit.output）。
+   *
+   * 提供时：① 作为上下文裁剪的输出预留（reserveForOutput），给输入留更多空间；
+   * ② 作为 max_tokens 透传给上游 API。缺省时裁剪用默认 20K 预留、请求不传 max_tokens。
+   */
+  maxOutputTokens?: number;
   /** 当前 Agent 对模型暴露的工具集合。 */
   tools: ToolRegistry;
   /** 当前 Agent 的工具执行入口，内部已经绑定 PermissionGate。 */
@@ -37,6 +53,11 @@ export type AgentConfig = {
    * 可以省略，继续使用 messages 中的第一条 system 消息。
    */
   getStaticSystemPrompt?: () => LlmMessage;
+  /**
+   * v0.21：是否打印上下文裁剪 debug 日志（来自 config.runtime.contextDebug）。
+   * 透传给 assembler；agent loop 不直接读 process.env。
+   */
+  contextDebug?: boolean;
 };
 
 /**

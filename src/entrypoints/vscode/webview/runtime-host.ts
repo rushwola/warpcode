@@ -13,6 +13,7 @@ import type { AgentRuntime } from "../../../runtime/index.js";
 import type {
   PermissionPrompt,
   PermissionMode,
+  RuntimeModelInfo,
   TodoItem,
   LlmUsage,
   LlmToolCallContent,
@@ -60,11 +61,42 @@ export type HostToWebviewMessage =
   | { type: "turn_aborted"; reason: string }
   | { type: "error"; message: string }
   | { type: "mode_changed"; mode: PermissionMode }
+  /**
+   * v0.21：当前会话的模型变化。runtime 启动后下发一次当前模型，之后用户切换时下发。
+   * webview 据此刷新 chat 头部模型选择器的选中态。
+   */
+  | { type: "model_changed"; model: RuntimeModelInfo }
   | { type: "runtime_ready" }
   | { type: "runtime_failed"; error: string }
   | { type: "config_saved" }
-  /** 对 get_config 的响应，包含当前所有配置值和配置文件路径。 */
-  | { type: "config_data"; model: string; baseUrl: string; apiKey: string; provider: string; configPath: string }
+  | { type: "config_error"; message: string; hint?: string }
+  /**
+   * v0.21 配置状态快照：当前生效 model、provider 列表（含凭证状态）、
+   * feature 开关、两个 jsonc 路径、是否已就绪。对 get_config_state 的响应。
+   */
+  | {
+      type: "config_state";
+      model: string;
+      configured: boolean;
+      providers: Array<{ id: string; name: string; baseURL: string; hasCredential: boolean; builtin: boolean; keyless: boolean; orphan: boolean }>;
+      /**
+       * v0.21：可供 chat 头部模型选择器挑选的模型清单（catalog + jsonc 声明 + 当前默认）。
+       * 运行时实际选中模型以 model_changed 消息为准，这里只提供下拉选项。
+       */
+      models: Array<{ ref: string; providerId: string; modelId: string; upstreamModelId: string; providerName: string; modelName?: string; hasCredential: boolean }>;
+      features: { memory: boolean; todo: boolean; hooks: boolean; projectInstructions: boolean; webSearch: boolean };
+      projectConfigPath: string;
+      globalConfigPath: string;
+      /**
+       * loadConfig 失败时的错误信息（如 model 指向未定义的 provider）。这是配置"状态"错误，
+       * 不是某次写操作失败；各 tab 自行决定展示方式。undefined 表示配置加载正常。
+       */
+      configError?: string;
+    }
+  /** 对 read_raw_config 的响应：某个 scope 的 jsonc 原文与路径。 */
+  | { type: "raw_config"; scope: "project" | "global"; text: string; path: string }
+  /** 对 validate_config 的响应：实时校验错误列表。 */
+  | { type: "config_validation"; errors: Array<{ path: string; message: string }> }
   /** Webview 加载时由 host 下发一次，携带版本号、UI 设置、初始 mode 等元信息。
    *  mode 在 runtime 懒加载启动前就需要显示，因此由 host 同步从配置读出发送。 */
   | { type: "initial_state"; version: string; uiSettings: UiSettingsPayload; mode: PermissionMode }
@@ -86,10 +118,29 @@ export type WebviewToHostMessage =
   | { type: "cancel" }
   | { type: "clear" }
   | { type: "set_mode"; mode: PermissionMode }
+  /**
+   * v0.21：切换当前会话模型。persist=true 时由 provider 先把 model 字段写入项目
+   * jsonc（设为默认），再调 host.setModel 实时生效；persist=false 只切本会话，不写配置。
+   */
+  | { type: "set_model"; ref: string; persist?: boolean }
   | { type: "open_file"; path: string; line?: number }
   | { type: "show_terminal" }
-  | { type: "get_config" }
-  | { type: "save_config"; model: string; baseUrl: string; apiKey: string; provider: string }
+  /** v0.21：请求配置状态快照（model/providers/features/路径/就绪标志）。 */
+  | { type: "get_config_state" }
+  /** v0.21：写入/更新一个 api_key 凭证（auth.json，0600）。 */
+  | { type: "set_credential"; id: string; key: string }
+  /** v0.21：删除一个凭证。 */
+  | { type: "unset_credential"; id: string }
+  /** v0.21：读取某个 scope 的 jsonc 原文。 */
+  | { type: "read_raw_config"; scope: "project" | "global" }
+  /** v0.21：整段写回某个 scope 的 jsonc（写前校验）。 */
+  | { type: "write_raw_config"; scope: "project" | "global"; text: string }
+  /** v0.21：字段级更新 jsonc（保留注释）。 */
+  | { type: "update_config_field"; scope: "project" | "global"; path: string[]; value: unknown }
+  /** v0.21：实时校验一段 jsonc 文本。 */
+  | { type: "validate_config"; text: string }
+  /** v0.21：生成最小配置模板。 */
+  | { type: "init_config"; global: boolean; force: boolean }
   | { type: "list_sessions" }
   | { type: "resume_session"; sessionId: string }
   | { type: "new_session"; name?: string }
@@ -119,14 +170,34 @@ export class VscodeRuntimeHost {
   private resumeSessionId: string | undefined;
   /** 可选：新会话的名称。首次启动时用。 */
   private newSessionName: string | undefined;
+  /**
+   * 可选：runtime 启动前用户在选择器里预选的模型/权限模式。
+   *
+   * 模型/权限切换不再急着拉起 runtime（否则用户只是挑个模型就会建会话、建终端）。
+   * 这些预选值在首次 createRuntime 之后、attachEventListeners/seed 事件之前应用，
+   * 这样 seed 出去的 model_changed/mode_changed 已经是用户选的值，不会闪一下默认值。
+   * 仅对新会话生效；resume 以 session log 还原的状态为准。
+   */
+  private initialModelRef: string | undefined;
+  private initialPermissionMode: PermissionMode | undefined;
 
   constructor(
     private readonly cwd: string,
     private readonly postMessage: (msg: HostToWebviewMessage) => void,
-    options?: { resumeSessionId?: string; sessionName?: string },
+    options?: {
+      resumeSessionId?: string;
+      sessionName?: string;
+      initialModelRef?: string;
+      initialPermissionMode?: PermissionMode;
+    },
   ) {
     this.resumeSessionId = options?.resumeSessionId;
     this.newSessionName = options?.sessionName;
+    // resume 以历史记录为准，忽略预选值。
+    if (!options?.resumeSessionId) {
+      this.initialModelRef = options?.initialModelRef;
+      this.initialPermissionMode = options?.initialPermissionMode;
+    }
   }
 
   /**
@@ -146,10 +217,22 @@ export class VscodeRuntimeHost {
           resumeSessionId: this.resumeSessionId,
           sessionName: this.newSessionName,
         });
+        // 应用启动前的预选模型/权限模式。必须在 attachEventListeners 之前：此时切换不会
+        // 被转发成事件，随后的 seed 消息直接读回切换后的值，UI 不会先闪默认再被覆盖。
+        if (this.initialModelRef) {
+          this.runtime.setModel(this.initialModelRef, "user_command");
+          this.initialModelRef = undefined;
+        }
+        if (this.initialPermissionMode) {
+          this.runtime.setPermissionMode(this.initialPermissionMode, "user_command");
+          this.initialPermissionMode = undefined;
+        }
         this.attachEventListeners(this.runtime);
         log("runtime created, sending runtime_ready");
         this.postMessage({ type: "runtime_ready" });
         this.postMessage({ type: "mode_changed", mode: this.runtime.getPermissionMode() });
+        // seed 一次当前模型（resume 后可能是会话里上次选的模型，而非 config 默认）。
+        this.postMessage({ type: "model_changed", model: this.runtime.getCurrentModel() });
 
         // 读 metadata 拿会话名
         const sessionId = this.runtime.getSessionId();
@@ -259,9 +342,6 @@ export class VscodeRuntimeHost {
         // Handled by the provider (it has access to vscode.commands), not here.
         return;
       }
-      case "save_config":
-        // Handled by the provider before starting the runtime; not needed here.
-        return;
     }
   }
 
@@ -270,6 +350,25 @@ export class VscodeRuntimeHost {
    */
   getSessionId(): string {
     return this.runtime?.getSessionId() ?? "";
+  }
+
+  /**
+   * v0.21：切换当前会话模型（下一轮 turn 生效）。
+   *
+   * 只做运行时切换，不写配置——持久化（"设为默认"）由 provider 先写 jsonc 再调这里。
+   * runtime 未启动时是空操作（选择器只在 runtime 就绪后可交互）。校验失败（未知 provider /
+   * 缺凭证）由 runtime 抛 WarpcodeError，调用方（provider）负责转成 error 消息回传 webview。
+   */
+  setModel(ref: string, reason: "user_command" | "persisted" = "user_command"): void {
+    this.runtime?.setModel(ref, reason);
+  }
+
+  /**
+   * 切换当前会话权限模式。provider 在 runtime 已启动时调用；未启动时由 provider 记成
+   * pending 预选值，不经过这里。
+   */
+  setMode(mode: PermissionMode, reason = "user_command"): void {
+    this.runtime?.setPermissionMode(mode, reason);
   }
 
   /**
@@ -469,6 +568,11 @@ export class VscodeRuntimeHost {
 
     runtime.events.on("modeChanged", (mode) => {
       this.postMessage({ type: "mode_changed", mode });
+    });
+
+    // v0.21：会话模型切换（用户在选择器里选了另一个模型，或"设为默认"持久化）。
+    runtime.events.on("modelChanged", (model) => {
+      this.postMessage({ type: "model_changed", model });
     });
 
     // 第一条用户消息自动命名会话后，runtime 发 sessionRenamed；桥接成已有的

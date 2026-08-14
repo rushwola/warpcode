@@ -263,27 +263,12 @@ describe("compressToolResult", () => {
 });
 
 describe("getContextWindowSize", () => {
-  it("returns known size for Claude 3.5 Sonnet", () => {
-    expect(getContextWindowSize("claude-3-5-sonnet-20240620")).toBe(200_000);
-  });
-
-  it("returns known size for GPT-4o", () => {
-    expect(getContextWindowSize("gpt-4o")).toBe(128_000);
-  });
-
   it("returns default for unknown model", () => {
     expect(getContextWindowSize("unknown-model")).toBe(128_000);
   });
 
   it("supports env override", () => {
     expect(getContextWindowSize("gpt-4o", 64_000)).toBe(64_000);
-  });
-
-  it("does fuzzy match", () => {
-    // 模糊匹配：包含已知模型名称的字符串
-    expect(getContextWindowSize("anthropic/claude-3-5-sonnet-20240620")).toBe(
-      200_000,
-    );
   });
 });
 

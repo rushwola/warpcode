@@ -11,7 +11,6 @@ import {
 } from "../src/memory/episodic/types.js";
 
 const tempDirs: string[] = [];
-const originalDisable = process.env.WARPCODE_DISABLE_MEMORY;
 
 async function makeTempDir(): Promise<string> {
   const dir = await mkdtemp(path.join(os.tmpdir(), "warpcode-memory-load-"));
@@ -39,11 +38,6 @@ async function writeMemory(
 }
 
 afterEach(async () => {
-  if (originalDisable === undefined) {
-    delete process.env.WARPCODE_DISABLE_MEMORY;
-  } else {
-    process.env.WARPCODE_DISABLE_MEMORY = originalDisable;
-  }
   vi.restoreAllMocks();
   await Promise.all(
     tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })),
@@ -145,8 +139,8 @@ describe("loadEpisodicMemory", () => {
   it("returns null when disabled", async () => {
     const root = await makeTempDir();
     await writeMemory(root, "user", "preference", "Concise responses.");
-    process.env.WARPCODE_DISABLE_MEMORY = "1";
 
-    expect(await loadEpisodicMemory(root)).toBeNull();
+    // v0.21：feature flag 由 config.features.memory 经 bootstrap 传入，内核不再直读 WARPCODE_DISABLE_MEMORY。
+    expect(await loadEpisodicMemory(root, { enabled: false })).toBeNull();
   });
 });

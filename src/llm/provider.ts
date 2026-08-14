@@ -7,12 +7,13 @@
  */
 
 /**
- * 当前配置选择的 provider adapter 类型。
+ * Provider adapter 类型。
  *
- * v0.2 仍然只实现 OpenAI-compatible adapter。保留 `custom` 是为了给后续本地模型、
- * 私有模型服务或其他自定义 adapter 留扩展空间，同时避免 main loop 绑定具体服务。
+ * v0.21 起，多 provider 通过 warpcode.jsonc 的 providers 注册表表达，所有内置/自定义
+ * provider 都走 openai-compatible adapter；自定义服务用配置里的 `api: "openai-compatible"`
+ * 表达，不再有 "custom" 占位。未来新增原生 Anthropic adapter 时扩展此联合。
  */
-export type LlmProviderId = "openai-compatible" | "custom";
+export type LlmProviderId = "openai-compatible";
 
 /**
  * Warpcode 内部对话记录中允许出现的角色。
@@ -146,8 +147,14 @@ export type LlmStreamEvent =
  */
 export type LlmChatRequest = {
   model: string;
+  
   messages: LlmMessage[];
   tools?: LlmToolDefinition[];
+  /**
+   * 单次生成的最大输出 token 数（来自 model.limit.output）。
+   * undefined 时不传 max_tokens，交由上游默认；adapter 负责映射到具体 API 字段。
+   */
+  maxTokens?: number;
   /**
    * v0.19：可选的中断信号。
    *

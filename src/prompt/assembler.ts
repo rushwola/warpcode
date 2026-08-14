@@ -46,6 +46,11 @@ export interface AssembleModelInputOptions {
    * - 测试时直接传一个数字即可，不需要 mock provider
    */
   contextWindowSize: number;
+  /**
+   * 为模型输出预留的 token 数。来自 model.limit.output；缺省时 prepareForInference
+   * 用内置默认 20K。声明了输出上限的模型应据此少预留，给输入留更多空间。
+   */
+  reserveForOutput?: number;
   /** 工具注册表 */
   tools: ToolRegistry;
   /** 当前 todo state（从 RunningSession 获取） */
@@ -56,6 +61,12 @@ export interface AssembleModelInputOptions {
    * 为 "plan" 时在 messages 末尾追加 Plan Mode 只读约束提示。
    */
   mode: PermissionMode;
+  /**
+   * v0.21：是否打印上下文裁剪 debug 日志。
+   *
+   * 由调用方从 config.runtime.contextDebug 传入；assembler 不再直接读 process.env。
+   */
+  contextDebug?: boolean;
 }
 
 /**
@@ -89,10 +100,11 @@ export function assembleModelInput(
   const contextResult = prepareForInference({
     messages: fullMessages,
     contextWindowSize: options.contextWindowSize,
+    reserveForOutput: options.reserveForOutput,
   });
 
-  // 详细 debug 日志（WARPCODE_CONTEXT_DEBUG=1 时打印）
-  if (process.env.WARPCODE_CONTEXT_DEBUG === "1") {
+  // 详细 debug 日志（config.runtime.contextDebug=true 时打印）
+  if (options.contextDebug) {
     console.log(
       `[context:debug] tokens=${contextResult.tokenCount}/${options.contextWindowSize} ` +
         `(before=${contextResult.tokenCountBeforeTrim}) ` +

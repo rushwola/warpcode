@@ -22,6 +22,23 @@ import type { MemoryEntry, LoadedMemory } from "../memory/episodic/types.js";
 import type { SessionMetadata } from "../persistence/session-metadata.js";
 import type { SessionLogEvent } from "../persistence/session-log.js";
 import type { TurnStatus, TurnOutcome } from "./turn-controller.js";
+import type { ResolvedModel } from "../config/types.js";
+
+/**
+ * 当前会话所用模型的可序列化快照，供 modelChanged 事件和 UI 展示使用。
+ *
+ * 与内核的 ResolvedModel 区别：不含 LlmProvider 实例（不可序列化、UI 不需要），
+ * 额外带一个 canonical "provider/model" 引用字符串，方便 UI 选中态判断和回传。
+ */
+export type RuntimeModelInfo = {
+  /** 规范引用 "providerId/modelId"（modelId 可能含 "/"）。 */
+  ref: string;
+  providerId: string;
+  /** jsonc 里写的模型别名；也是 ref 中 `/` 之后的部分。 */
+  modelId: string;
+  /** 真正发给上游 API 的模型 ID（可能经 ModelConfig.id 映射）。 */
+  upstreamModelId: string;
+};
 
 // Re-export 事件系统共享的数据类型，供 entrypoints 层使用。
 // entrypoints/ 只应该依赖 runtime/，不直接 import agent/llm/permissions 等核心模块。
@@ -150,6 +167,20 @@ export interface RuntimeEvents extends Record<string, unknown[]> {
    * 也可复用此事件。UI 据此更新顶部标题；历史列表重新读盘时也会拿到一致的名字。
    */
   sessionRenamed: [name: string | null];
+
+  /**
+   * v0.21：当前会话的模型被切换。
+   *
+   * 触发来源：用户在 chat 头部模型选择器里选了另一个模型（或"设为默认"持久化）。
+   * 与 config 的默认模型不同：这是会话级、运行时可变的选择，下一条消息生效，
+   * 不写配置（除非 persist=true）。UI 据此刷新选择器选中态；reason 标记来源
+   * （user_command / resumed / persisted），便于区分首次恢复与用户主动切换。
+   */
+  modelChanged: [
+    model: RuntimeModelInfo,
+    previous: RuntimeModelInfo | null,
+    reason: string,
+  ];
 }
 
 /**
@@ -173,4 +204,12 @@ export interface SessionPreparationResult {
   initialMessages: LlmMessage[];
   /** v0.16.1：resume 时恢复的权限模式（无模式切换事件时为 undefined）。 */
   restoredMode?: PermissionMode;
+  /**
+   * v0.21：resume 时从 session log 最后一条 model_switched 恢复的模型。
+   *
+   * * 无切换记录时为 undefined，runtime 沿用 config.model（deps.mainModel）。
+   * * 若记录的 ref 已无法解析（provider 被删/凭证被撤），manager 回退到 undefined
+   *   而不是让整个 resume 失败——会话仍能打开，只是用当前默认模型继续。
+   */
+  restoredModel?: ResolvedModel;
 }

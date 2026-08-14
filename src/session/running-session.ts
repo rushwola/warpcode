@@ -26,6 +26,18 @@ export class RunningSession {
   private totalUsage: LlmUsage;
 
   /**
+   * v0.21：待刷盘的模型元数据。
+   *
+   * 用户在下拉里切模型只往 JSONL append 一条审计事件（便宜），不立刻重写 metadata 文件；
+   * 把最新的 provider/model/modelRef 暂存在这里，等 recordTurn()（每轮结束必然写一次
+   * metadata）时顺带 flush，避免每点一下下拉就整文件重写。JSONL 里的 model_switched
+   * 才是 resume 的真相源，metadata 里的模型字段仅供会话列表展示，晚一拍完全可接受。
+   */
+  private pendingModelMeta:
+    | { provider: string; model: string; modelRef: string }
+    | undefined;
+
+  /**
    * v0.9 新增：当前会话的 Todo 状态。
    *
    * 存内存中，不写入单独文件：
@@ -104,7 +116,10 @@ export class RunningSession {
     await writeSessionMetadata(this.sessionId, {
       turnCount: this.turnCount,
       lastActiveAt: new Date().toISOString(),
+      // 顺带把本轮期间切换的模型 flush 到 metadata（见 pendingModelMeta 说明）。
+      ...(this.pendingModelMeta ?? {}),
     }, { cwd: this.cwd });
+    this.pendingModelMeta = undefined;
   }
 
   /**
@@ -202,6 +217,48 @@ export class RunningSession {
    */
   async recordTurnAborted(turnId: string, reason: string): Promise<void> {
     await this.sessionLog.write({ type: "turn_aborted", turnId, reason });
+  }
+
+  /**
+   * v0.21：记录一次会话级模型切换。
+   *
+   * 只往 JSONL append 一条 model_switched 审计事件（resume 时取最后一条恢复模型选择），
+   * 并把最新模型暂存为 pendingModelMeta，等本轮 recordTurn() 顺带 flush 到 metadata。
+   * 不在每次切换时整文件重写 metadata——下拉快速切换会产生多次调用，append JSONL 便宜得多。
+   * reason 标记来源（user_command / persisted / resumed）。
+   */
+  async recordModelSwitch(input: {
+    ref: string;
+    providerId: string;
+    modelId: string;
+    reason: string;
+  }): Promise<void> {
+    await this.sessionLog.write({
+      type: "model_switched",
+      ref: input.ref,
+      providerId: input.providerId,
+      modelId: input.modelId,
+      reason: input.reason,
+    });
+    this.pendingModelMeta = {
+      provider: input.providerId,
+      model: input.modelId,
+      modelRef: input.ref,
+    };
+  }
+
+  /**
+   * 把待刷盘的模型元数据立刻写盘。
+   *
+   * 供 runtime 关闭（dispose/close）时调用：用户可能切了模型但没再发一轮就关掉，
+   * 此时没有 recordTurn 来 flush，这里兜底把最新模型写进 metadata，保证会话列表展示正确。
+   * 无 pending 时是空操作。
+   */
+  async flushPendingModelMeta(): Promise<void> {
+    if (!this.pendingModelMeta) return;
+    const meta = this.pendingModelMeta;
+    this.pendingModelMeta = undefined;
+    await writeSessionMetadata(this.sessionId, meta, { cwd: this.cwd });
   }
 
   // ========================================================================

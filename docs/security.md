@@ -1,6 +1,6 @@
 # 安全说明
 
-> 最后更新：warpcode v0.17.0-beta.1
+> 最后更新：warpcode v0.21
 
 Warpcode 会执行 shell 命令、读写文件、访问网络。理解它的安全模型能帮你决定在什么场景下使用它。
 
@@ -15,13 +15,14 @@ Warpcode 的所有工具调用都经过 `PermissionGate`：
 
 ## Secret 保护
 
-- shell 子进程只继承**环境变量白名单**（PATH/HOME/LANG 等），`WARPCODE_API_KEY`、`WARPCODE_WEB_SEARCH_API_KEY` 等 secret 不会传给子进程
+- shell 子进程只继承**环境变量白名单**（PATH/HOME/LANG 等），`WARPCODE_API_KEY_*`、`auth.json` 里的密钥、web search key 等 secret 不会传给子进程
 - 命令输出在回灌给模型前经 secret 脱敏（匹配 key 模式）
+- 密钥独立存放在 `~/.warpcode/auth.json`（权限 0600）；`warpcode.jsonc` schema 不提供任何明文字段，因此项目配置可以不加思索地 `git add`
 - `.env` 不会被 git 跟踪，也不会被打进 npm 包（`files` 白名单）
 
 ## 网络
 
-- 网络检索是**可选能力**，未配置 `WARPCODE_WEB_SEARCH_PROVIDER` 时不注册 `web_search` / `web_fetch` 工具
+- 网络检索是**可选能力**，`warpcode.jsonc` 里 `features.webSearch` 为 `false`（默认）时不注册 `web_search` / `web_fetch` 工具
 - `web_fetch` 抓回的内容被视为**不可信数据**：转文本、Unicode 净化、截断、边界包裹，不直接当作指令执行
 - 不自动跟随跨站重定向
 

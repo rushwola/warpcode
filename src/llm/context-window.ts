@@ -1,74 +1,52 @@
 /**
- * 已知模型的 context window 大小（tokens）
- * 用于 Context Manager 的阈值判断
+ * Context window 解析。
+ *
+ * v0.21 起，已知模型的 context window 不再维护一张"模型名 → 大小"的模糊匹配表，
+ * 而是由 provider catalog + 用户在 warpcode.jsonc 里声明的 model.limit.context 提供
+ * （见 src/config/catalog/）。模糊匹配会掩盖配置错误（拼错模型名却默默用了别的值），
+ * catalog + 显式声明更可靠。
+ *
+ * 本模块只剩一个纯函数：按"全局覆盖 → 模型声明值 → 兜底"的优先级解析。
  */
-const KNOWN_CONTEXT_WINDOWS: Record<string, number> = {
-  // Claude 系列
-  "claude-3-5-sonnet-20240620": 200_000,
-  "claude-3-opus-20240229": 200_000,
-  "claude-3-sonnet-20240229": 200_000,
-  "claude-3-haiku-20240307": 200_000,
-
-  // GPT 系列
-  "gpt-4o": 128_000,
-  "gpt-4o-mini": 128_000,
-  "gpt-4-turbo": 128_000,
-
-  // 国内模型
-  "deepseek-chat": 128_000,
-  "qwen-plus": 128_000,
-  "deepseek-v4-flash": 1_000_000,
-  "deepseek-v4-pro": 1_000_000,
-};
-
-const DEFAULT_CONTEXT_WINDOW = 128_000;
+import { FALLBACK_CONTEXT_WINDOW } from "../config/types.js";
 
 /**
- * 获取模型的 context window 大小
+ * 解析单个模型实际使用的 context window。
  *
- * 匹配策略（宽松匹配，防止大小写笔误）：
- * 1. 用户通过环境变量覆盖 → 直接返回
- * 2. 精确匹配（转小写后）→ 返回对应大小
- * 3. 模糊匹配（转小写后 includes）→ 返回第一个匹配的大小
- * 4. 兜底：返回默认值，并打印警告让用户知道
- *
- * 注意：这里做的规范化只用于查表，传给 provider 的 model 参数应保持原样，
- * 因为部分 API 对模型 ID 大小写敏感。
- *
- * @param model 模型名称
- * @param envOverride 用户通过环境变量强制覆盖的值（可选）
+ * @param model 模型别名（传给上游 API 的 ID）
+ * @param modelContext 该 provider 已知模型的 context window 映射（来自 catalog + 用户 patch）
+ * @param globalOverride runtime.contextWindow，数字强制覆盖；null/undefined 表示不覆盖
  * @returns context window 大小（tokens）
+ */
+export function resolveContextWindow(
+  model: string,
+  modelContext: Record<string, number | undefined> | undefined,
+  globalOverride: number | null | undefined,
+): number {
+  if (typeof globalOverride === "number" && globalOverride > 0) {
+    return globalOverride;
+  }
+
+  const declared = modelContext?.[model];
+  if (typeof declared === "number" && declared > 0) {
+    return declared;
+  }
+
+  // 未声明模型：兜底 128K，并打印一次 info 提示用户可在配置里显式声明。
+  console.warn(
+    `[config] model "${model}" has no declared context window, falling back to ${FALLBACK_CONTEXT_WINDOW}.` +
+    ` Set "providers.<id>.models.${model}.limit.context" in warpcode.jsonc to silence this.`,
+  );
+  return FALLBACK_CONTEXT_WINDOW;
+}
+
+/**
+ * @deprecated v0.21 起使用 {@link resolveContextWindow}。保留该导出仅为过渡，
+ * 内部不再有模糊匹配表。
  */
 export function getContextWindowSize(
   model: string,
   envOverride?: number,
 ): number {
-  if (envOverride) {
-    return envOverride;
-  }
-
-  // 规范化模型名：转小写，方便大小写不敏感匹配
-  // 兼容用户配置 "DeepSeek-Chat" / "DEEPSEEK-CHAT" 等大小写变体
-  const normalized = model.toLowerCase();
-
-  // 精确匹配
-  if (KNOWN_CONTEXT_WINDOWS[normalized]) {
-    return KNOWN_CONTEXT_WINDOWS[normalized];
-  }
-
-  // 模糊匹配（如 "anthropic/claude-3-5-sonnet-20240620" 匹配 "claude-3-5-sonnet-20240620"）
-  for (const [name, size] of Object.entries(KNOWN_CONTEXT_WINDOWS)) {
-    if (normalized.includes(name)) {
-      return size;
-    }
-  }
-
-  // 兜底：返回默认值，并警告用户
-  // 未知模型静默用默认值容易导致 Context Manager 判断失误
-  // （比如实际是 200K 却按 128K 算 → 白白损失 72K 空间）
-  console.warn(
-    `[context-window] 模型 "${model}" 未在已知列表中，使用默认值 ${DEFAULT_CONTEXT_WINDOW} tokens。` +
-    ` 如果实际大小不是这个值，请设置 WARPCODE_CONTEXT_WINDOW 环境变量。`,
-  );
-  return DEFAULT_CONTEXT_WINDOW;
+  return resolveContextWindow(model, undefined, envOverride ?? null);
 }

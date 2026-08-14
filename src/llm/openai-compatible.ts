@@ -16,18 +16,28 @@ import {
   type LlmToolDefinition,
   type LlmToolResultContent,
 } from "./provider.js";
-import { getContextWindowSize as getContextWindowSizeBase } from "./context-window.js";
+import { resolveContextWindow } from "./context-window.js";
 
 /**
  * OpenAI-compatible provider 的初始化参数。
  *
  * 这里仍然使用通用字段名，而不是某个模型服务的专属名称。调用方只需要传入
- * Warpcode 配置层解析后的 apiKey / baseUrl，adapter 内部再把它们交给 OpenAI SDK。
+ * Warpcode 配置层解析后的字面值，adapter 内部再把它们交给 OpenAI SDK。
  */
 export type OpenAICompatibleProviderOptions = {
   apiKey: string;
   baseUrl: string;
-  contextWindow?: number;
+  /**
+   * 该 provider 已知模型的 context window 映射（model alias → tokens）。
+   * 来自 catalog + 用户 warpcode.jsonc 的 model.limit.context 合并结果。
+   */
+  modelContext?: Record<string, number>;
+  /** 全局强制覆盖（runtime.contextWindow）；数字时覆盖一切模型声明值。 */
+  contextWindowOverride?: number | null;
+  /** 附加到每个请求的静态 headers（{env:} 插值已在加载期解析为字面值）。 */
+  headers?: Record<string, string>;
+  /** 附加到每个请求 body 的静态字段。 */
+  body?: Record<string, unknown>;
 };
 
 /**
@@ -53,27 +63,34 @@ export class OpenAICompatibleProvider implements LlmProvider {
   readonly id = "openai-compatible" as const;
 
   private readonly client: OpenAI;
-  private readonly contextWindowOverride?: number;
+  private readonly modelContext: Record<string, number>;
+  private readonly contextWindowOverride: number | null;
+  private readonly extraBody: Record<string, unknown>;
 
   constructor(options: OpenAICompatibleProviderOptions) {
     /**
      * OpenAI SDK 允许通过 baseURL 指向任意 OpenAI-compatible 服务。
-     * 这个 SDK 细节只应该存在于 adapter 内部，不应该泄漏到 CLI 或 main loop。
+     * defaultHeaders 让自建网关可以注入 X-Org 等静态头；这些 {env:} 插值已在
+     * 配置加载期解析为字面值，adapter 不再触碰 process.env。
      */
     this.client = new OpenAI({
       apiKey: options.apiKey,
       baseURL: options.baseUrl,
+      defaultHeaders: options.headers,
     });
-    this.contextWindowOverride = options.contextWindow;
+    this.modelContext = options.modelContext ?? {};
+    this.contextWindowOverride = options.contextWindowOverride ?? null;
+    this.extraBody = options.body ?? {};
   }
 
   /**
-   * 获取模型的 context window 大小
-   * 如果用户通过环境变量指定了覆盖值，则使用该值
-   * 否则根据模型名称从已知列表匹配
+   * 获取模型的 context window 大小。
+   *
+   * v0.21：解析优先级为"全局覆盖 → 该 provider 已知模型声明值 → 128K 兜底"，
+   * 不再按模型名做模糊匹配（拼错模型名不应默默命中别的值）。
    */
   getContextWindowSize(model: string): number {
-    return getContextWindowSizeBase(model, this.contextWindowOverride);
+    return resolveContextWindow(model, this.modelContext, this.contextWindowOverride);
   }
 
   /**
@@ -121,6 +138,11 @@ export class OpenAICompatibleProvider implements LlmProvider {
         tools: request.tools?.map(toOpenAITool),
         stream: true,
         stream_options: { include_usage: true },
+        // provider.request.body 里的静态字段（经 {env:} 插值后）展开进每个请求。
+        ...this.extraBody,
+        // v0.21：model.limit.output 映射为 max_tokens。放在 extraBody 之后，使更具体的
+        // 单模型上限覆盖 provider 级静态 body；undefined 时不传，交由上游默认。
+        ...(request.maxTokens !== undefined ? { max_tokens: request.maxTokens } : {}),
       }, {
         // v0.19：把 turn 的 AbortSignal 透传给底层 SDK（RequestOptions.signal）。
         // SDK 在 abort 时终止底层 HTTP 请求并停止 yield；runOneModelTurn 也在

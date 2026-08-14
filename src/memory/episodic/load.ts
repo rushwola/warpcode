@@ -29,8 +29,11 @@ import {
  */
 export async function loadEpisodicMemory(
   workspaceRoot: string,
+  options: { enabled?: boolean } = {},
 ): Promise<LoadedMemory | null> {
-  if (process.env.WARPCODE_DISABLE_MEMORY === "1") return null;
+  // v0.21：开关由 bootstrap 据 config.features.memory 传入，不再在此直读 process.env。
+  // enabled 缺省视为 true（独立调用方/测试的默认行为不变）。
+  if (options.enabled === false) return null;
 
   const discovered = await discoverMemoryFiles(workspaceRoot);
   if (discovered.length === 0) return null;

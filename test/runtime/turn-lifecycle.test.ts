@@ -37,7 +37,7 @@ afterEach(async () => {
  * 每轮消费一个 script（shift），避免跨轮重复读取同一脚本造成竞态。
  */
 class ScriptedProvider implements LlmProvider {
-  readonly id = "custom" as const;
+  readonly id = "openai-compatible" as const;
   readonly requests: LlmChatRequest[] = [];
   block: Promise<void> = Promise.resolve();
   private turns: LlmStreamEvent[][] = [];
@@ -100,8 +100,13 @@ async function makeRuntime(provider: ScriptedProvider, opts: { withWriteTool?: b
   const hookRegistry = new HookRegistry();
   const toolExecutor = new ToolExecutor(tools, new PermissionGate(DEFAULT_PERMISSION_POLICY));
   const deps = {
-    env: { model: "test" },
-    provider,
+    // v0.21：agent-runtime 改读 mainModel（已解析的 provider + 上游 model id）与 config。
+    mainModel: { provider, providerId: "test", modelId: "test", upstreamModelId: "test", contextWindow: 128_000 },
+    subagentModel: { provider, providerId: "test", modelId: "test", upstreamModelId: "test", contextWindow: 128_000 },
+    config: {
+      runtime: { contextWindow: null, shell: "auto", contextDebug: false },
+      features: { memory: true, todo: true, hooks: true, projectInstructions: true, webSearch: false },
+    },
     workspace,
     tools,
     toolExecutor,

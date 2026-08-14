@@ -65,6 +65,18 @@ export type SessionLogEvent =
       type: "turn_aborted";
       turnId: string;
       reason: string;
+    }
+  | {
+      /**
+       * v0.21：会话级模型切换。不进入 LLM 上下文，只用于 resume 时恢复用户上次
+       * 选择的模型（取最后一条该事件的 ref）以及 replay 审计。
+       */
+      type: "model_switched";
+      /** 规范引用 "providerId/modelId"。 */
+      ref: string;
+      providerId: string;
+      modelId: string;
+      reason: string;
     };
 
 /**

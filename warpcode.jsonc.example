@@ -1,0 +1,70 @@
+{
+  // JSON schema：给 VSCode 等编辑器提供补全和校验。
+  "$schema": "https://warpcode.dev/schemas/warpcode.json",
+
+  // 默认模型，"provider/model" 引用语法。
+  // 按第一个 "/" 切分：左边是 providers 里的 id，右边是该 provider 的模型 id。
+  // model id 自身可以含 "/"（如 openrouter/openai/gpt-5）。
+  "model": "openai/gpt-4o",
+
+  // Provider 注册表。内置 provider（openai/openrouter/deepseek/groq/ollama）
+  // 写空对象即可启用 catalog 默认值；自定义 provider 必须给 api + baseURL。
+  "providers": {
+    "openai": {},
+
+    // 内置 provider 也可以局部覆盖：声明模型别名、映射上游 model id、调 context 上限。
+    "deepseek": {
+      "models": {
+        "chat": { "id": "deepseek-chat", "limit": { "context": 128000 } }
+      }
+    },
+
+    // 自定义 OpenAI-compatible 端点。
+    "internal": {
+      "name": "Internal Gateway",
+      "api": "openai-compatible",
+      "baseURL": "https://llm.internal.example.com/v1",
+      // 密钥从环境变量读取（{env:VAR} 插值只允许出现在 request.headers/body）。
+      "env": ["INTERNAL_LLM_KEY"],
+      "request": {
+        "headers": { "X-API-Key": "{env:INTERNAL_LLM_KEY}" }
+      }
+    },
+
+    // 本地无 key provider（ollama）：catalog 已声明 env=[]，无需任何密钥。
+    "ollama": {}
+  },
+
+  // Agent 模型绑定（v0.15 AgentConfig 薄抽象的首次兑现）。
+  // 子 agent（只读并行探索）可以用更便宜/更快的模型；不写则继承主模型。
+  "agents": {
+    "subagent": { "model": "openai/gpt-4o-mini" }
+  },
+
+  // 权限策略（原 .warpcode/config.json 的 permissions 段并入此处）。
+  "permissions": {
+    "defaultMode": "default"
+  },
+
+  // Feature 开关：全部默认 true，可整体关闭某项能力。
+  "features": {
+    "memory": true,
+    "todo": true,
+    "hooks": true,
+    "projectInstructions": true,
+    "webSearch": false
+  },
+
+  // Runtime 设置。
+  "runtime": {
+    "shell": "auto",
+    "contextWindow": null,
+    "contextDebug": false
+  }
+
+  // 网络检索（可选；features.webSearch 为 true 时生效）。
+  // "webSearch": {
+  //   "provider": "tavily",
+  //   "credentialRef": "tavily"
+  // }
+}

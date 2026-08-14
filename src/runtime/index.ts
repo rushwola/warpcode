@@ -23,6 +23,7 @@ import type { CreateRuntimeOptions } from "./types.js";
 export type {
   CreateRuntimeOptions,
   RuntimeEvents,
+  RuntimeModelInfo,
   TurnStatus,
   TurnOutcome,
 } from "./types.js";
@@ -70,10 +71,38 @@ export {
 } from "./sessions.js";
 export type { SessionMetadata, SessionLogEvent } from "./sessions.js";
 
-// 启动自检需要的基础能力（CLI preflight/doctor 用）
-export { loadEnv } from "../config/env.js";
+// 启动自检需要的基础能力（CLI preflight/doctor 用；v0.21 起配置自检走 getEffectiveConfig）
 export { getShellProvider, setShellProvider } from "../shell/shell-provider-factory.js";
 export type { ShellProvider, ShellType } from "../shell/shell-provider.js";
+
+// v0.21 配置管理 facade（入口层唯一合法的配置读写路径；写方法只落盘不热重载）
+export {
+  initConfigTemplate,
+  getEffectiveConfig,
+  setCredential,
+  unsetCredential,
+  listProviders,
+  listSelectableModels,
+  validateConfigText,
+  updateConfigField,
+  readConfigText,
+  readRawModel,
+  writeConfigText,
+  isModelConfigured,
+  globalConfigPath,
+  projectConfigPath,
+} from "./config.js";
+export type {
+  ResolvedConfig,
+  ResolvedProviderConfig,
+  ResolvedModel,
+  ProviderStatus,
+  SelectableModel,
+  ConfigValidationError,
+  FeaturesConfig,
+  RuntimeConfig,
+  WebSearchConfig,
+} from "./config.js";
 
 // LLM 消息工具函数（TUI history-loader 等用）和类型
 export { getMessageText, getToolCalls } from "../llm/provider.js";

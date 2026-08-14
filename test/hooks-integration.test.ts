@@ -21,7 +21,7 @@ import { updateTodoTool } from "../src/working-memory/todo/tool.js";
 import { createWorkspace } from "../src/workspace/workspace.js";
 
 class Provider implements LlmProvider {
-  readonly id = "custom" as const;
+  readonly id = "openai-compatible" as const;
   readonly requests: LlmChatRequest[] = [];
 
   constructor(private readonly turns: LlmStreamEvent[][]) {}
@@ -159,8 +159,13 @@ describe("Hooks lifecycle integration", () => {
       getActive: () => null,
     };
     const deps = {
-      env: { model: "test" },
-      provider,
+      // v0.21：agent-runtime 改读 mainModel（已解析的 provider + 上游 model id）与 config。
+      mainModel: { provider, providerId: "test", modelId: "test", upstreamModelId: "test", contextWindow: 128_000 },
+      subagentModel: { provider, providerId: "test", modelId: "test", upstreamModelId: "test", contextWindow: 128_000 },
+      config: {
+        runtime: { contextWindow: null, shell: "auto", contextDebug: false },
+        features: { memory: true, todo: true, hooks: true, projectInstructions: true, webSearch: false },
+      },
       workspace,
       tools,
       toolExecutor,

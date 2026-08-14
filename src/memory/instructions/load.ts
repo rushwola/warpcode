@@ -53,8 +53,9 @@ async function readInstructionFile(
  */
 export async function loadProjectInstructions(
   workspaceRoot: string,
+  options: { disabled?: boolean } = {},
 ): Promise<LoadedProjectInstructions | null> {
-  const discovered = await discoverInstructionFiles(workspaceRoot);
+  const discovered = await discoverInstructionFiles(workspaceRoot, options);
 
   if (discovered.length === 0) {
     return null;

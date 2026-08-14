@@ -40,11 +40,12 @@ describe("shell provider factory", () => {
     }
   });
 
-  it("rejects invalid WARPCODE_SHELL with a hint", () => {
-    vi.stubEnv("WARPCODE_SHELL", "fish");
-    expect(() => getShellProvider()).toThrow(/WARPCODE_SHELL/);
+  it("rejects an invalid shell preference with a hint", () => {
+    // v0.21：shell 偏好来自 config.runtime.shell，经 getShellProvider(preference) 传入；
+    // 工厂不再直读 WARPCODE_SHELL。
+    expect(() => getShellProvider("fish" as never)).toThrow(/shell/);
     try {
-      getShellProvider();
+      getShellProvider("fish" as never);
       throw new Error("should have thrown");
     } catch (error) {
       expect(error).toHaveProperty("hint");
@@ -54,9 +55,8 @@ describe("shell provider factory", () => {
   it("reports when a forced shell type is not available", async () => {
     // 在非 Windows 上强制 git-bash 必然探测失败（探测的是 C:\... 路径）
     if (process.platform !== "win32") {
-      vi.stubEnv("WARPCODE_SHELL", "git-bash");
       try {
-        getShellProvider();
+        getShellProvider("git-bash");
         // 在某些 Windows-like POSIX 环境（MSYS）可能意外成功；不强求失败
       } catch (error) {
         expect(error).toHaveProperty("hint");

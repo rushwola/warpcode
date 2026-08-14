@@ -26,7 +26,7 @@ afterEach(async () => {
 });
 
 class Provider implements LlmProvider {
-  readonly id = "custom" as const;
+  readonly id = "openai-compatible" as const;
   readonly requests: LlmChatRequest[] = [];
 
   constructor(private readonly turns: LlmStreamEvent[][]) {}

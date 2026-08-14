@@ -34,8 +34,10 @@ import type {
 } from "../hooks/types.js";
 import { buildStaticSystemPrompt } from "../prompt/system-prompt.js";
 import { TypedEventEmitter } from "./typed-emitter.js";
-import type { RuntimeEvents, SessionPreparationResult } from "./types.js";
+import type { RuntimeEvents, RuntimeModelInfo, SessionPreparationResult } from "./types.js";
 import type { PermissionMode } from "../permissions/types.js";
+import { resolveModelRef } from "../config/model-ref.js";
+import type { ResolvedModel } from "../config/types.js";
 import { TurnController, type TurnStatus, type TurnOutcome } from "./turn-controller.js";
 import { RuntimeBusyError } from "./errors.js";
 
@@ -47,6 +49,15 @@ import { RuntimeBusyError } from "./errors.js";
 export class AgentRuntime {
   /** 类型安全的事件发射器，UI 层通过 events.on() 订阅 */
   readonly events = new TypedEventEmitter<RuntimeEvents>();
+
+  /**
+   * v0.21：当前生效的只读配置（catalog→全局→项目→env 合并后）。
+   *
+   * 启动时冻结，整段会话不变（不做热重载）。Chat 视图显示当前模型、feature 开关、
+   * shell 类型时直接读本字段，无需自己再加载一遍。写配置走 runtime/config facade，
+   * 落盘后提示用户重启。
+   */
+  readonly config: AppDependencies["config"];
 
   /** bootstrap 构建的核心依赖（不对外暴露，UI 层不应访问） */
   private readonly deps: AppDependencies;
@@ -86,13 +97,27 @@ export class AgentRuntime {
    * 保证 error/abort 后用户能立即发下一条消息（不变量 6）。
    */
   private current: TurnController | null = null;
+  /**
+   * v0.21：当前会话实际使用的模型。
+   *
+   * 初值来自 bootstrap 解析的 config.model（deps.mainModel）；resume 时若 session log
+   * 最后一次 model_switched 仍可解析，则用它覆盖。运行期可由 setModel() 切换（下一轮
+   * turn 生效），是会话级状态——不回写 config，除非用户显式"设为默认"。
+   *
+   * 为什么不每轮重新读 deps.mainModel：deps 是组合根构建的一次性快照，刻意不可变；
+   * 会话级可变选择收敛在本字段，和 PermissionGate 的模式状态是同一种处理范式。
+   */
+  private currentModel: ResolvedModel;
 
   constructor(deps: AppDependencies, sessionResult: SessionPreparationResult) {
     this.deps = deps;
+    this.config = deps.config;
     this.runningSession = sessionResult.runningSession;
     this.history = [...(sessionResult.initialMessages ?? [])];
     this.staticSystemMessage = deps.staticSystemMessage;
     this.hasAutoNamed = this.history.length > 0;
+    // resume 时恢复上次的模型选择；无记录或已失效则沿用 config.model。
+    this.currentModel = sessionResult.restoredModel ?? deps.mainModel;
 
     // v0.16.1：resume 时把 PermissionGate 恢复到上次记录的模式。
     // 这里不发射 modeChanged（此时 UI 尚未订阅）；入口层在初始化时通过
@@ -261,6 +286,62 @@ export class AgentRuntime {
   }): void {
     void this.runningSession.recordModeChange(change.from, change.to, change.reason);
     this.events.emit("modeChanged", change.to, change.from, change.reason);
+  }
+
+  // ─── v0.21：会话级模型切换 ────────────────────────────────
+
+  /**
+   * 获取当前会话正在使用的模型快照。
+   *
+   * 供入口层 seed UI（chat 头部模型选择器的初始选中态）。切换一律通过
+   * modelChanged 事件广播，UI 不应轮询此方法。
+   */
+  getCurrentModel(): RuntimeModelInfo {
+    return toModelInfo(this.currentModel);
+  }
+
+  /**
+   * 切换当前会话使用的模型（下一轮 turn 生效）。
+   *
+   * 设计同权限模式：这是会话级、运行时可变的选择，默认**不写** warpcode.jsonc。
+   * 用户点"设为默认"时，入口层应先经 config facade 把 model 字段持久化到项目 jsonc，
+   * 再调用本方法（reason="persisted"），让切换与持久化解耦、可分别测试。
+   *
+   * 校验：ref 必须是 "provider/model" 形式、provider 已定义、且该 provider 有凭证；
+   * 否则抛 WarpcodeError（消息里带 set-key 提示），UI 捕获后引导用户去设置凭证。
+   * 模型名本身不做白名单——允许自定义输入（provider/model 可含任意 modelId）。
+   *
+   * @param ref    "provider/model" 引用
+   * @param reason 来源标记（user_command / resumed / persisted）
+   */
+  setModel(ref: string, reason = "user_command"): void {
+    const resolved = resolveModelRef(
+      ref,
+      this.deps.config,
+      this.deps.config.registry,
+      "model",
+    );
+    const previous = toModelInfo(this.currentModel);
+    const next = toModelInfo(resolved);
+    // 按"真正发给上游的身份"判等，而不是 ref 字符串——同模型可能既有别名 ref 又有裸写
+    // 上游 id 的 ref（别名/id 仅大小写不同尤其常见），两者指向同一上游模型，不应触发一次
+    // 假切换 + 假审计记录。
+    if (
+      previous.providerId === next.providerId &&
+      previous.upstreamModelId === next.upstreamModelId
+    ) {
+      return;
+    }
+
+    this.currentModel = resolved;
+    // 持久化审计异步进行，失败不阻塞切换（与 recordModeChange 一致）。
+    void this.runningSession.recordModelSwitch({
+      ref: next.ref,
+      providerId: resolved.providerId,
+      modelId: resolved.modelId,
+      reason,
+    });
+    this.events.emit("modelChanged", next, previous, reason);
   }
 
   // ─── 操作方法 ─────────────────────────────────────────────
@@ -526,10 +607,20 @@ export class AgentRuntime {
     };
 
     // 5. 调用 runAgent，callbacks 直接转发为 runtime 事件
+    // v0.21：每轮 turn 开始时从 this.currentModel 取当前模型，而不是用启动时固定的
+    // deps.mainModel——这样用户在 chat 头部切换模型后，下一条消息立即生效，无需重建 runtime。
+    // contextWindow 由 run-agent 内部按 provider+model 重新查询，切换模型自动适配。
+    // contextDebug 透传给 assembler，agent loop 不再直读 process.env。
+    const activeModel = this.currentModel;
     const result = await runAgent(
       {
-        provider: this.deps.provider,
-        model: this.deps.env.model,
+        provider: activeModel.provider,
+        model: activeModel.upstreamModelId,
+        // 透传已解析的 contextWindow，避免 run-agent 用上游 id 反查失败（别名 ≠ 上游 id 时）。
+        contextWindow: activeModel.contextWindow,
+        // 透传输出上限（model.limit.output），用于上下文裁剪预留与上游 max_tokens。
+        maxOutputTokens: activeModel.maxOutputTokens,
+        contextDebug: this.config.runtime.contextDebug,
         getStaticSystemPrompt: () => this.staticSystemMessage,
         tools: this.deps.tools,
         toolExecutor: this.deps.toolExecutor,
@@ -758,6 +849,9 @@ export class AgentRuntime {
     }
     this.closed = true;
     this.events.removeAllListeners();
+    // 兜底刷盘：用户切了模型却没再发一轮就关闭时，没有 recordTurn 来 flush 模型元数据，
+    // 这里补上，保证会话列表展示的模型是最新值。
+    await this.runningSession.flushPendingModelMeta();
     await this.runningSession.sessionLog.close();
   }
 }
@@ -942,4 +1036,20 @@ const ALLOWED_TRANSITIONS: Record<TurnStatus, TurnStatus[]> = {
  */
 function generateTurnId(): string {
   return `turn-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+/**
+ * 把内核的 ResolvedModel 转成可序列化、可跨 runtime 边界传输的 RuntimeModelInfo。
+ *
+ * ResolvedModel 持有 LlmProvider 实例（不可序列化、UI 不需要）；UI 只需要规范 ref
+ * 和展示用的 id。ref 用 modelId（jsonc 别名）而非 upstreamModelId，保证它能原样回传给
+ * setModel() 再次解析。
+ */
+function toModelInfo(m: ResolvedModel): RuntimeModelInfo {
+  return {
+    ref: `${m.providerId}/${m.modelId}`,
+    providerId: m.providerId,
+    modelId: m.modelId,
+    upstreamModelId: m.upstreamModelId,
+  };
 }

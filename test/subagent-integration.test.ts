@@ -33,7 +33,7 @@ afterEach(async () => {
  * 按 system prompt 和任务文本路由响应，避免并发子 Agent 共享一个 turns.shift() 队列。
  */
 class RoutingProvider implements LlmProvider {
-  readonly id = "custom" as const;
+  readonly id = "openai-compatible" as const;
   readonly requests: LlmChatRequest[] = [];
 
   getContextWindowSize(): number {

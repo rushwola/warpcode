@@ -16,7 +16,8 @@ import { accessSync, constants as fsConstants, existsSync, mkdirSync, writeFileS
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-import { loadEnv, getShellProvider } from "../../runtime/index.js";
+import { getEffectiveConfig, getShellProvider } from "../../runtime/index.js";
+import type { ResolvedConfig, RuntimeConfig } from "../../runtime/index.js";
 import { WarpcodeError } from "../../utils/errors.js";
 import { productName, productVersion, repositoryUrl } from "../../utils/product.js";
 import { versionAtLeast } from "./version-util.js";
@@ -60,24 +61,46 @@ function checkNodeVersion(): CheckResult {
   };
 }
 
-function checkEnv(): CheckResult {
+function checkConfig(): CheckResult {
   try {
-    const env = loadEnv();
+    const config: ResolvedConfig = getEffectiveConfig(process.cwd());
+    if (!config.model) {
+      return {
+        id: "config",
+        label: "Configuration (warpcode.jsonc)",
+        status: "fail",
+        detail: "No model configured.",
+        hint:
+          "Run `warpcode config init`, then set \"model\" (e.g. \"openai/gpt-4o\") in .warpcode/warpcode.jsonc " +
+          "and add the provider key with `warpcode config set-key <id>`.",
+      };
+    }
+    // 主 agent model 解析到的 provider 是否有凭证；缺凭证时 provider 被惰性跳过，这里提前告警。
+    const provider = config.providers[config.model.split("/")[0]!];
+    if (provider?.missingCredential) {
+      return {
+        id: "config",
+        label: "Configuration (warpcode.jsonc)",
+        status: "fail",
+        detail: `Provider "${provider.name ?? config.model.split("/")[0]}" has no API key.`,
+        hint: `Run \`warpcode config set-key ${config.model.split("/")[0]}\` or set WARPCODE_API_KEY_${config.model.split("/")[0]!.toUpperCase()}.`,
+      };
+    }
     return {
-      id: "env",
-      label: "Environment configuration",
+      id: "config",
+      label: "Configuration (warpcode.jsonc)",
       status: "pass",
-      detail: `provider=${env.provider}, model=${env.model}, baseUrl=${env.baseUrl}`,
+      detail: `model=${config.model}, providers=${Object.keys(config.providers).length}`,
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     const hint =
       error instanceof WarpcodeError && error.hint
         ? error.hint
-        : "Copy .env.example to .env and fill in WARPCODE_API_KEY, WARPCODE_MODEL, WARPCODE_BASE_URL.";
+        : "Run `warpcode config init` to create a warpcode.jsonc template, then edit it.";
     return {
-      id: "env",
-      label: "Environment configuration",
+      id: "config",
+      label: "Configuration (warpcode.jsonc)",
       status: "fail",
       detail: message,
       hint,
@@ -85,9 +108,9 @@ function checkEnv(): CheckResult {
   }
 }
 
-function checkShell(): CheckResult {
+function checkShell(shellPreference?: string): CheckResult {
   try {
-    const shell = getShellProvider();
+    const shell = getShellProvider(shellPreference as never);
     return {
       id: "shell",
       label: "Shell provider",
@@ -139,7 +162,7 @@ async function checkNetwork(baseUrl: string | undefined): Promise<CheckResult> {
       id: "network",
       label: "Model endpoint reachability",
       status: "warn",
-      detail: "WARPCODE_BASE_URL not set",
+      detail: "No baseURL for the active model (nothing to probe)",
     };
   }
   try {
@@ -215,22 +238,31 @@ export interface DoctorOptions {
 }
 
 export async function runDoctorCli(options: DoctorOptions = {}): Promise<number> {
+  // 先尝试加载一次配置，供 shell/network 检查复用；加载失败时 checkConfig 会报告，
+  // 这里把异常吞掉（降级为 undefined），让其余检查仍能运行。
+  let config: ResolvedConfig | undefined;
+  try {
+    config = getEffectiveConfig(process.cwd());
+  } catch {
+    config = undefined;
+  }
+
   const checks: CheckResult[] = [
     checkNodeVersion(),
-    checkEnv(),
-    checkShell(),
+    checkConfig(),
+    checkShell(config?.runtime.shell),
     checkWritable(process.cwd(), "Workspace writable", "workspace"),
     checkWritable(join(homedir(), ".warpcode"), "Global config dir (~/.warpcode)", "global-config"),
     checkWritable(join(process.cwd(), ".warpcode"), "Project config dir (.warpcode)", "project-config"),
   ];
 
   if (!options.skipNetwork) {
-    // 网络检查需要 env 里的 baseUrl；env 检查失败时 baseUrl 为 undefined，checkNetwork 会给出 warn。
+    // 网络检查探测主 model 所属 provider 的 baseURL；未配置/解析失败时 baseUrl 为 undefined，给 warn。
     let baseUrl: string | undefined;
-    try {
-      baseUrl = loadEnv().baseUrl;
-    } catch {
-      baseUrl = undefined;
+    if (config?.model) {
+      const providerId = config.model.split("/")[0];
+      const provider = config.providers[providerId!];
+      baseUrl = provider?.baseURL;
     }
     checks.push(await checkNetwork(baseUrl));
   }

@@ -2,45 +2,45 @@ import { describe, expect, it } from "vitest";
 
 import { createLlmProvider } from "../src/llm/factory.js";
 import { OpenAICompatibleProvider } from "../src/llm/openai-compatible.js";
-import type { LlmProviderId } from "../src/llm/provider.js";
-import { WarpcodeError } from "../src/utils/errors.js";
+import type { ResolvedProviderConfig } from "../src/config/types.js";
+
+function resolved(overrides: Partial<ResolvedProviderConfig> = {}): ResolvedProviderConfig {
+  return {
+    id: "openai",
+    name: "OpenAI",
+    api: "openai-compatible",
+    baseURL: "https://example.com/v1",
+    headers: {},
+    body: {},
+    models: {},
+    apiKey: "test-key",
+    missingCredential: false,
+    keyless: false,
+    contextWindowOverride: null,
+    ...overrides,
+  };
+}
 
 describe("createLlmProvider", () => {
   it("creates an OpenAI-compatible provider", () => {
-    const provider = createLlmProvider({
-      provider: "openai-compatible",
-      apiKey: "test-key",
-      baseUrl: "https://example.com/v1",
-    });
-
+    const provider = createLlmProvider(resolved());
     expect(provider).toBeInstanceOf(OpenAICompatibleProvider);
     expect(provider.id).toBe("openai-compatible");
   });
 
-  it("returns a clear error for the reserved custom provider", () => {
-    expect(() =>
-      createLlmProvider({
-        provider: "custom",
-        apiKey: "test-key",
-        baseUrl: "https://example.com/v1",
+  it("uses declared model context windows", () => {
+    const provider = createLlmProvider(
+      resolved({
+        models: { "gpt-4o": { limit: { context: 128_000 } } },
       }),
-    ).toThrow(WarpcodeError);
-    expect(() =>
-      createLlmProvider({
-        provider: "custom",
-        apiKey: "test-key",
-        baseUrl: "https://example.com/v1",
-      }),
-    ).toThrow("custom is not implemented yet");
+    );
+    expect(provider.getContextWindowSize("gpt-4o")).toBe(128_000);
   });
 
-  it("keeps a runtime guard for unsupported provider ids", () => {
-    expect(() =>
-      createLlmProvider({
-        provider: "unknown" as LlmProviderId,
-        apiKey: "test-key",
-        baseUrl: "https://example.com/v1",
-      }),
-    ).toThrow("Unsupported WARPCODE_PROVIDER: unknown.");
+  it("honors the global context window override", () => {
+    const provider = createLlmProvider(
+      resolved({ contextWindowOverride: 64_000 }),
+    );
+    expect(provider.getContextWindowSize("gpt-4o")).toBe(64_000);
   });
 });

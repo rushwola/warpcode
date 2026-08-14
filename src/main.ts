@@ -25,9 +25,22 @@ import { runResumeSession } from "./entrypoints/cli/session/resume.js";
 import { runNewSessionFlow } from "./entrypoints/cli/session/new.js";
 import { runDoctorCli } from "./entrypoints/cli/doctor.js";
 import { preflightOrExit } from "./entrypoints/cli/preflight.js";
+import { runConfigCommand } from "./entrypoints/cli/config/run.js";
+import { parseConfigSubcommand, resolveCwd } from "./entrypoints/cli/config/parser.js";
 import { WarpcodeError } from "./utils/errors.js";
 
 async function main(): Promise<void> {
+  const rawArgs = process.argv.slice(2);
+
+  // `warpcode config ...` 子命令：配置管理（初始化模板、查看生效配置、增删凭证）。
+  // 在进入交互会话 parser 之前拦截，因为它不需要 preflight/runtime。
+  if (rawArgs[0] === "config") {
+    const cwd = resolveCwd(rawArgs);
+    const exitCode = await runConfigCommand(parseConfigSubcommand(rawArgs.slice(1), cwd));
+    process.exitCode = exitCode;
+    return;
+  }
+
   // ─── 第一步：解析命令 ───────────────────────────────────────────
   // process.argv 完整结构：
   //   [0] = node 可执行程序路径（如 /usr/local/bin/node）
@@ -43,7 +56,7 @@ async function main(): Promise<void> {
   //   `npm run dev -- session resume abc`  → ["session", "resume", "abc"]
   //
   // parseSessionSubcommand 是纯函数：输入字符串数组，输出结构化命令对象。
-  const command = parseSessionSubcommand(process.argv.slice(2));
+  const command = parseSessionSubcommand(rawArgs);
 
   // ─── 第二步：命令分发 ───────────────────────────────────────────
   // 核心架构原则：main.ts 只做"路由分发"，不做具体执行逻辑

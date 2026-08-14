@@ -10,6 +10,9 @@ import { readSessionEvents, rebuildMessages } from "../persistence/session-reade
 import type { SessionLogEvent } from "../persistence/session-log.js";
 import type { PermissionMode } from "../permissions/types.js";
 import { extractTodosFromMessages, isAllCompleted } from "../working-memory/todo/extract.js";
+import { resolveModelRef } from "../config/model-ref.js";
+import type { ResolvedModel } from "../config/types.js";
+import { WarpcodeError } from "../utils/errors.js";
 import type { AppDependencies } from "../runtime/bootstrap.js";
 import { RunningSession } from "./running-session.js";
 
@@ -50,6 +53,13 @@ export type SessionPreparationResult = {
    * 表示沿用 bootstrap 的初始模式（default）。
    */
   restoredMode?: PermissionMode;
+  /**
+   * v0.21：resume 时从 session log 恢复的会话模型选择。
+   *
+   * 取最后一条 model_switched 事件的 ref 重新解析；无记录或已无法解析时为 undefined，
+   * 沿用 bootstrap 的 config.model。
+   */
+  restoredModel?: ResolvedModel;
 };
 
 /**
@@ -73,8 +83,11 @@ export async function prepareNewSession(
 
   await writeSessionMetadata(sessionLog.id, {
     name: name ?? null,
-    provider: deps.env.provider,
-    model: deps.env.model,
+    // v0.21：记录主 agent 解析后的 provider id 与上游 model id（不再是 env.provider/model 字符串）。
+    provider: deps.mainModel.providerId,
+    model: deps.mainModel.upstreamModelId,
+    // 规范引用，用于会话列表展示与（resume 时若没有 model_switched 事件）对齐当前模型。
+    modelRef: `${deps.mainModel.providerId}/${deps.mainModel.modelId}`,
     cwd,
   }, { cwd });
 
@@ -157,12 +170,53 @@ export async function prepareResumeSession(
   // 因此必须从完整 events 中单独提取。最新事件获胜。
   const restoredMode = extractLastPermissionMode(events);
 
+  // v0.21：扫描最后一次模型切换事件，恢复用户上次在会话里选的模型。切换事件同样
+  // 不进 LLM 上下文，单独提取。重新解析（而非直接用日志里的字符串），因为两次会话
+  // 之间 provider/凭证可能已变更；解析失败（provider 被删、key 被撤）时静默回退到
+  // config.model，不让整个 resume 失败——用户仍能用默认模型继续这个会话。
+  const restoredModel = resolveRestoredModel(events, deps);
+
   return {
     sessionLog,
     initialMessages,
     runningSession,
     restoredMode,
+    restoredModel,
   };
+}
+
+/**
+ * 从 session 事件序列中提取最后一次模型切换的 ref 并解析为 ResolvedModel。
+ *
+ * 没有切换事件，或记录的 ref 已无法解析时返回 undefined，调用方据此沿用默认模型。
+ */
+function resolveRestoredModel(
+  events: SessionLogEvent[],
+  deps: AppDependencies,
+): ResolvedModel | undefined {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i];
+    if (event.type === "model_switched") {
+      try {
+        return resolveModelRef(
+          event.ref,
+          deps.config,
+          deps.config.registry,
+          "session model",
+        );
+      } catch (err) {
+        // 记录的模型已不可用（provider 删除/凭证撤销等）：不阻断 resume，
+        // 回退到默认模型。info 级别提示，交由上层日志通道。
+        if (err instanceof WarpcodeError) {
+          console.warn(
+            `[session] restored model "${event.ref}" is no longer usable: ${err.message}`,
+          );
+        }
+        return undefined;
+      }
+    }
+  }
+  return undefined;
 }
 
 /**

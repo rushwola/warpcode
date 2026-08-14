@@ -16,83 +16,94 @@ import type {
 
 const CONFIG_PATH = ".warpcode/config.json";
 
+const ALL_MODES: PermissionMode[] = [
+  "default",
+  "dontAsk",
+  "acceptEdits",
+  "bypassPermissions",
+  "plan",
+];
+
 /**
- * 读取项目级权限配置，并生成当前运行时实际使用的 PermissionPolicy。
+ * 从"已解析的 JSON 值"严格解析 permissions 段。
  *
- * 配置文件可以为不同 PermissionMode 分别配置规则；当前运行时选择哪个 mode，就只取该
- * mode 下的规则，再追加内置默认规则。v0.5 暂时没有 CLI/session 覆盖 mode 的入口，
- * 所以 active mode 来自 config.permissions.defaultMode 或内置 default。
+ * v0.21 起这是一个纯函数：不读文件、不读 process.env，只负责把 unknown 形状的值
+ * 收窄成 PermissionConfig。warpcode.jsonc 的 schema 校验（src/config/schema.ts）和
+ * 旧 config.json 读取都复用它，保证两处 permissions 校验逻辑只有一份。
+ *
+ * @param value 解析后的 JSON 值
+ * @param fieldPrefix 错误信息前缀，形如 "permissions" 或 "permissions.modes"
  */
-export async function loadPermissionPolicy(workspace: Workspace): Promise<PermissionPolicy> {
-  /**
-   * 权限配置是项目级配置，因此固定从 workspace root 下读取。
-   *
-   * 不直接使用 process.cwd()，是为了让测试、worktree、subagent 等场景可以通过不同 Workspace
-   * 获得隔离的权限配置。
-   */
-  const configPath = path.join(workspace.root, CONFIG_PATH);
+export function parsePermissionConfig(value: unknown, fieldPrefix = "permissions"): PermissionConfig {
+  if (!isRecord(value)) {
+    throw new WarpcodeError(`Invalid ${fieldPrefix}: expected an object.`);
+  }
 
-  /**
-   * 尝试读取 .warpcode/config.json。
-   *
-   * 配置文件不存在是正常情况：Warpcode 应该使用安全默认策略并保持开箱即用。其他读取错误
-   * 例如权限不足、路径异常等不能吞掉，否则用户会误以为配置正常加载。
-   */
-  const rawConfig = await readFile(configPath, "utf8").catch((error: unknown) => {
-    if (isNotFoundError(error)) {
-      return undefined;
-    }
+  assertKnownFields(value, ["defaultMode", "modes"], fieldPrefix);
 
-    throw error;
-  });
+  const defaultMode = readMode(value.defaultMode, `${fieldPrefix}.defaultMode`);
+  const modes = readModes(value.modes, `${fieldPrefix}.modes`);
 
-  /** 没有配置文件时，直接返回内置默认策略。 */
-  if (rawConfig === undefined) {
+  return { defaultMode, modes };
+}
+
+/**
+ * 把已解析的 PermissionConfig 落成运行时 PermissionPolicy：选定当前 mode、
+ * 取出该 mode 的规则并追加内置默认规则。
+ *
+ * @param config 可能为 undefined（未配置 permissions 段）
+ */
+export function resolvePermissionPolicy(config: PermissionConfig | undefined): PermissionPolicy {
+  if (!config) {
     return cloneDefaultPolicy();
   }
 
-  /**
-   * 配置文件存在时必须严格解析。
-   *
-   * JSON 格式错误或字段非法都应该报错，而不是静默回退默认策略，避免安全配置“看起来写了，
-   * 实际没生效”。
-   */
-  const parsed = parseConfigJson(rawConfig);
-  const permissions = readPermissionConfig(parsed);
-
-  /** 配置文件可以暂时不写 permissions 字段；这种情况下等价于未配置权限策略。 */
-  if (!permissions) {
-    return cloneDefaultPolicy();
-  }
-
-  /**
-   * 当前运行时使用的 mode。
-   *
-   * v0.5 暂时只支持从 config 的 defaultMode 获取；如果用户没有配置 defaultMode，则回落到
-   * DEFAULT_PERMISSION_POLICY.mode。未来可以在这里接入 CLI 参数或 session 命令作为更高优先级覆盖。
-   */
-  const mode = permissions.defaultMode ?? DEFAULT_PERMISSION_POLICY.mode;
-
-  /**
-   * 只读取当前 mode 对应的用户规则。
-   *
-   * 例如 mode 是 acceptEdits 时，只加载 permissions.modes.acceptEdits.rules，不会把 default、dontAsk
-   * 等其他模式的规则混在一起。
-   */
-  const configuredRules = permissions.modes?.[mode]?.rules ?? [];
+  const mode = config.defaultMode ?? DEFAULT_PERMISSION_POLICY.mode;
+  const configuredRules = config.modes?.[mode]?.rules ?? [];
   const resolvedConfigRules = resolveConfigRules(configuredRules, mode);
 
   return {
     mode,
-    /**
-     * 仅加载当前 mode 下的用户规则，并把它们放在默认规则前面。
-     *
-     * PermissionGate 当前用 find 找第一条命中规则，因此这个顺序表示“当前 mode 的配置优先，
-     * 其余未配置工具回落到默认规则”。ResolvedPermissionRule 会保留 source/sourceMode，
-     * 避免 PermissionMode 后续错误覆盖用户在当前 mode 下显式配置的规则。
-     */
+    // 当前 mode 的用户规则排在默认规则前面：PermissionGate 用 find 找第一条命中，
+    // 这个顺序表示"当前 mode 配置优先，其余回落到默认规则"。
     rules: [...resolvedConfigRules, ...DEFAULT_PERMISSION_POLICY.rules],
   };
+}
+
+/**
+ * 读取项目级权限配置，并生成当前运行时实际使用的 PermissionPolicy。
+ *
+ * v0.21 起 warpcode.jsonc 是 permissions 的唯一来源；本函数保留对旧
+ * `.warpcode/config.json` 的读取仅作过渡，bootstrap 已不再调用它。
+ */
+export async function loadPermissionPolicy(workspace: Workspace): Promise<PermissionPolicy> {
+  const configPath = path.join(workspace.root, CONFIG_PATH);
+
+  const rawConfig = await readFile(configPath, "utf8").catch((error: unknown) => {
+    if (isNotFoundError(error)) {
+      return undefined;
+    }
+    throw error;
+  });
+
+  if (rawConfig === undefined) {
+    return cloneDefaultPolicy();
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawConfig) as unknown;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new WarpcodeError(`Invalid ${CONFIG_PATH}: ${message}`);
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WarpcodeError(`Invalid ${CONFIG_PATH}: expected a JSON object.`);
+  }
+
+  const permissions = parsed.permissions === undefined ? undefined : parsePermissionConfig(parsed.permissions);
+  return resolvePermissionPolicy(permissions);
 }
 
 function resolveConfigRules(rules: PermissionRule[], mode: PermissionMode): ResolvedPermissionRule[] {
@@ -103,81 +114,36 @@ function resolveConfigRules(rules: PermissionRule[], mode: PermissionMode): Reso
   }));
 }
 
-function parseConfigJson(rawConfig: string): unknown {
-  try {
-    return JSON.parse(rawConfig) as unknown;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new WarpcodeError(`Invalid .warpcode/config.json: ${message}`);
-  }
-}
-
-function readPermissionConfig(config: unknown): PermissionConfig | undefined {
-  /**
-   * 顶层配置必须是 JSON object。
-   *
-   * 例如 `{ "permissions": { ... } }`。如果顶层是数组、字符串或 null，说明配置文件形态错误。
-   */
-  if (!isRecord(config)) {
-    throw new WarpcodeError("Invalid .warpcode/config.json: expected a JSON object.");
-  }
-
-  /**
-   * permissions 字段是可选的。
-   *
-   * 这样 `.warpcode/config.json` 后续可以同时承载其他配置；如果没有 permissions，就表示权限
-   * 系统未配置，调用方会回退到默认权限策略。
-   */
-  const permissions = config.permissions;
-
-  if (permissions === undefined) {
-    return undefined;
-  }
-
-  /** permissions 一旦出现，就必须是 object，避免用户写了配置但结构不生效。 */
-  if (!isRecord(permissions)) {
-    throw new WarpcodeError("Invalid permissions config: expected permissions to be an object.");
-  }
-
-  return {
-    /** 项目默认 mode；未来可被 CLI 参数或 session 命令覆盖。 */
-    defaultMode: readMode(permissions.defaultMode, "permissions.defaultMode"),
-    /** 按 PermissionMode 分组的规则配置。 */
-    modes: readModes(permissions.modes),
-  };
-}
-
-function readModes(value: unknown): PermissionConfig["modes"] {
+function readModes(value: unknown, fieldName: string): PermissionConfig["modes"] {
   if (value === undefined) {
     return undefined;
   }
 
   if (!isRecord(value)) {
-    throw new WarpcodeError("Invalid permissions.modes: expected an object.");
+    throw new WarpcodeError(`Invalid ${fieldName}: expected an object.`);
   }
 
   const modes: PermissionConfig["modes"] = {};
 
   for (const [modeName, modeConfig] of Object.entries(value)) {
-    const mode = readMode(modeName, `permissions.modes.${modeName}`);
-
-    if (!mode) {
-      continue;
+    const mode = readMode(modeName, fieldName);
+    if (mode) {
+      modes[mode] = readModeConfig(modeConfig, mode, `${fieldName}.${modeName}`);
     }
-
-    modes[mode] = readModeConfig(modeConfig, mode);
   }
 
   return modes;
 }
 
-function readModeConfig(value: unknown, mode: PermissionMode): PermissionModeConfig {
+function readModeConfig(value: unknown, mode: PermissionMode, fieldName: string): PermissionModeConfig {
   if (!isRecord(value)) {
-    throw new WarpcodeError(`Invalid permissions.modes.${mode}: expected an object.`);
+    throw new WarpcodeError(`Invalid ${fieldName}: expected an object.`);
   }
 
+  assertKnownFields(value, ["rules"], fieldName);
+
   return {
-    rules: readRules(value.rules, `permissions.modes.${mode}.rules`),
+    rules: readRules(value.rules, `${fieldName}.rules`),
   };
 }
 
@@ -186,11 +152,13 @@ function readMode(value: unknown, fieldName: string): PermissionMode | undefined
     return undefined;
   }
 
-  if (value === "default" || value === "dontAsk" || value === "acceptEdits" || value === "bypassPermissions") {
-    return value;
+  if (typeof value === "string" && (ALL_MODES as string[]).includes(value)) {
+    return value as PermissionMode;
   }
 
-  throw new WarpcodeError(`Invalid ${fieldName}: ${String(value)}.`);
+  throw new WarpcodeError(
+    `Invalid ${fieldName}: ${String(value)}. Expected one of ${ALL_MODES.join(", ")}.`,
+  );
 }
 
 function readRules(value: unknown, fieldName: string): PermissionRule[] | undefined {
@@ -210,11 +178,13 @@ function readRule(value: unknown, fieldName: string): PermissionRule {
     throw new WarpcodeError(`Invalid ${fieldName}: expected an object.`);
   }
 
+  assertKnownFields(value, ["tool", "behavior", "pattern"], fieldName);
+
   if (typeof value.tool !== "string" || value.tool.trim() === "") {
     throw new WarpcodeError(`Invalid ${fieldName}.tool: expected a non-empty string.`);
   }
 
-  const behavior = readBehavior(value.behavior, fieldName);
+  const behavior = readBehavior(value.behavior, `${fieldName}.behavior`);
   const pattern = value.pattern;
 
   if (pattern !== undefined && typeof pattern !== "string") {
@@ -233,7 +203,20 @@ function readBehavior(value: unknown, fieldName: string): PermissionBehavior {
     return value;
   }
 
-  throw new WarpcodeError(`Invalid ${fieldName}.behavior: ${String(value)}.`);
+  throw new WarpcodeError(
+    `Invalid ${fieldName}: ${String(value)}. Expected one of allow, confirm, deny.`,
+  );
+}
+
+/** 严格拒绝未知字段：安全相关配置静默忽略拼写错误比启动失败更危险。 */
+function assertKnownFields(value: Record<string, unknown>, allowed: string[], fieldPrefix: string): void {
+  for (const key of Object.keys(value)) {
+    if (!allowed.includes(key)) {
+      throw new WarpcodeError(
+        `Unknown field "${key}" at ${fieldPrefix}${allowed.length ? ` (allowed: ${allowed.join(", ")})` : ""}.`,
+      );
+    }
+  }
 }
 
 function cloneDefaultPolicy(): PermissionPolicy {

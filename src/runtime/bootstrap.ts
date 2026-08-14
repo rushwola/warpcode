@@ -1,7 +1,10 @@
-import { loadEnv } from "../config/env.js";
-import { createLlmProvider } from "../llm/factory.js";
+import { loadConfig } from "../config/loader.js";
+import { resolveModelRef } from "../config/model-ref.js";
+import { getApiKey } from "../config/auth/store.js";
+import type { ResolvedModel } from "../config/types.js";
 import { createWorkspace } from "../workspace/workspace.js";
 import { PermissionGate } from "../permissions/gate.js";
+import { WarpcodeError } from "../utils/errors.js";
 import { ReadTracker } from "../tools/read-tracker.js";
 import { ToolRegistry } from "../tools/registry.js";
 import { readFileTool } from "../tools/read-file.js";
@@ -66,18 +69,27 @@ import { loadHooksConfig } from "../hooks/config.js";
  */
 export type AppDependencies = {
   /**
-   * 环境配置。
-   * 包含 provider 类型、API key、model、base URL、搜索配置等所有环境变量。
-   * 来源：.env 文件或 process.env。
+   * v0.21：合并解析后的完整运行时配置（catalog→全局 jsonc→项目 jsonc→env）。
+   * 内核模块和入口层都只消费这个只读结构，不再各自读 process.env。
+   * 启动时冻结，不热重载；写配置走 runtime/config facade，落盘后重启生效。
    */
-  env: ReturnType<typeof loadEnv>;
+  config: import("../config/types.js").ResolvedConfig;
 
   /**
-   * LLM 模型 Provider。
-   * 抽象了具体模型服务（OpenAI-compatible / 其他），提供统一的流式调用接口。
-   * Agent loop 只依赖这个抽象，不直接接触 SDK。
+   * v0.21：主 Agent 解析后的模型绑定（已实例化的 provider + 上游 model id + context window）。
+   *
+   * agent-runtime 用它驱动主 ReAct 循环；session metadata 记录 providerId/upstreamModelId。
+   * 解析在 bootstrap 完成，agent loop 不再接触 env.model 字符串或自行查 provider。
    */
-  provider: ReturnType<typeof createLlmProvider>;
+  mainModel: ResolvedModel;
+
+  /**
+   * v0.21：只读子 Agent 解析后的模型绑定。
+   *
+   * 来自 config.agents.subagent.model；缺省时继承主 Agent 的模型（同 provider + 同 model）。
+   * 这是 v0.15 AgentConfig 薄抽象的首次真正兑现：主/子 agent 共用 runAgent 但可绑不同模型。
+   */
+  subagentModel: ResolvedModel;
 
   /**
    * 工作区根目录上下文。
@@ -197,33 +209,45 @@ export type AppDependencies = {
 export async function createAppDependencies(
   cwd: string = process.cwd(),
 ): Promise<AppDependencies> {
-  // ─── 第一步：加载环境配置 ─────────────────────────────────────────────
-  // 环境变量是所有配置的根，其他组件的创建都可能依赖它
-  const env = loadEnv();
+  // ─── 第一步：加载配置 ─────────────────────────────────────────────
+  // v0.21：loadConfig 合并 catalog→全局 jsonc→项目 jsonc→env 覆盖，产出冻结的
+  // ResolvedConfig（含 provider registry、权限策略、feature 开关、runtime 调优）。
+  // 内核其余部分统一消费 config，不再各自读 process.env。
+  const config = loadConfig({ cwd });
 
-  // ─── 第二步：创建 LLM Provider ────────────────────────────────────────
-  // 这是唯一直接接触模型 SDK 的地方。上层代码（agent loop、repl）
-  // 只依赖抽象的 LlmProvider interface，不感知具体是 OpenAI 还是其他。
-  const provider = createLlmProvider({
-    provider: env.provider,
-    apiKey: env.apiKey,
-    baseUrl: env.baseUrl,
-    contextWindow: env.contextWindow,
-  });
+  // 解析主 Agent 模型绑定。config.model 为空（首次启动、未配置模型）时给出明确引导：
+  // 不回退读旧配置，也不合成默认模型——惰性失败，提示四条配置路径。
+  // 注意：缺凭证错误在 resolveModelRef 内抛出（loader 只对未引用的缺凭证 provider 惰性跳过）。
+  if (!config.model) {
+    throw new WarpcodeError("No model configured.", {
+      hint:
+        'Run `warpcode config init`, create ".warpcode/warpcode.jsonc" with a "model" field,' +
+        " set WARPCODE_MODEL, or configure a model in the VSCode settings page.",
+    });
+  }
+  const mainModel = resolveModelRef(config.model, config, config.registry);
 
-  // ─── 第三步：工作区与权限基础设施 ───────────────────────────────────
+  // 子 Agent 模型：config.agents.subagent.model 缺省时继承主 Agent（同 provider + 同模型）。
+  // 这是 v0.15 AgentConfig 薄抽象的首次兑现——主/子 agent 共用 runAgent 但可绑不同模型。
+  const subagentRef = config.agents.subagent?.model;
+  const subagentModel: ResolvedModel = subagentRef
+    ? resolveModelRef(subagentRef, config, config.registry, "agents.subagent.model")
+    : mainModel;
+
+  // shell 偏好（config.runtime.shell，已合并 WARPCODE_SHELL 覆盖）必须在任何工具执行前
+  // 初始化 provider 单例：bash 工具和 hook 执行器后续无参调用 getShellProvider() 拿到的就是它。
+  const { getShellProvider } = await import("../shell/shell-provider-factory.js");
+  getShellProvider(config.runtime.shell);
+
+  // ─── 第二步：工作区与权限基础设施 ───────────────────────────────────
   // workspace 是文件系统的安全边界，所有文件操作都要经过它。
   // cwd 由 CLI 层（通过 --cwd 参数）传入，允许用户指定任意工作区根目录，
   // 方便在临时目录测试 agent 而不污染真实项目。
   const workspace = createWorkspace(cwd);
 
-  // 权限策略从 workspace 根目录下的 .warpcode/config.json 读取
-  // 动态 import 是为了避免循环依赖：permissions 可能依赖其他模块
-  const { loadPermissionPolicy } = await import("../permissions/config.js");
-  const permissionPolicy = await loadPermissionPolicy(workspace);
-
-  // PermissionGate 是所有工具调用的统一拦截点，负责"允许/拒绝/确认"决策
-  const permissionGate = new PermissionGate(permissionPolicy);
+  // v0.21：权限策略来自 config.permissions（loader 已从 warpcode.jsonc 的 permissions 段
+  // 解析为 PermissionPolicy），不再动态读取旧的 .warpcode/config.json。
+  const permissionGate = new PermissionGate(config.permissions);
 
   // ReadTracker 追踪已读取过的文件内容，用于 edit_file 时做"脏读检查"
   // 防止模型基于过期的文件内容提出修改。每个会话一个实例。
@@ -273,7 +297,8 @@ export async function createAppDependencies(
 
   // v0.12 Auto-Memory：只有未禁用时才把 write_memory 暴露给模型。
   // write_memory 是 two-phase 写入工具，权限门会强制用户确认。
-  if (process.env.WARPCODE_DISABLE_MEMORY !== "1") {
+  // v0.21：开关来自 config.features.memory，不再直读 process.env。
+  if (config.features.memory) {
     tools.register(writeMemoryTool);
   }
 
@@ -293,8 +318,8 @@ export async function createAppDependencies(
 
   // ─── 第六步：Todo 任务状态追踪工具 ──────────────────────────────────
   // v0.9 新增：update_todo 是 harness 内部状态工具（只修改内存），不涉及文件/网络。
-  // 可通过 WARPCODE_DISABLE_TODO=1 环境变量禁用。
-  if (process.env.WARPCODE_DISABLE_TODO !== "1") {
+  // v0.21：开关来自 config.features.todo。
+  if (config.features.todo) {
     tools.register(updateTodoTool);
   }
 
@@ -306,28 +331,44 @@ export async function createAppDependencies(
   tools.register(createExitPlanModeTool(permissionGate));
 
   // ─── 第七步：网络工具按需注册 ─────────────────────────────────────────
-  // 设计决策：默认不启用网络能力，用户必须显式配置 WARPCODE_WEB_SEARCH_PROVIDER。
+  // 设计决策：默认不启用网络能力，用户必须显式配置 webSearch 段。
   // 这是安全默认：开箱即用的 Agent 不应该自动联网。
-  if (env.webSearch) {
-    // SearchProvider 抽象了具体搜索服务（Tavily / SearXNG / ...）
-    const searchProvider = createSearchProvider({
-      provider: env.webSearch.provider,
-      apiKey: env.webSearch.apiKey,
-      baseUrl: env.webSearch.baseUrl,
-    });
-    tools.register(createWebSearchTool(searchProvider));
-    tools.register(webFetchTool);
+  // v0.21：配置来自 config.webSearch；搜索 key 按 credentialRef（缺省=provider 名）
+  // 从 auth.json / WARPCODE_API_KEY_<ID> 解析，不写在 jsonc 里。
+  if (config.features.webSearch && config.webSearch) {
+    const credentialId = config.webSearch.credentialRef ?? config.webSearch.provider;
+    const apiKey = getApiKey(credentialId)
+      ?? process.env[`WARPCODE_API_KEY_${credentialId.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`]?.trim();
+    if (!apiKey) {
+      // 配了 webSearch 但没 key：不阻止启动，给出可读 warn（搜索工具不注册，与惰性失败一致）。
+      console.warn(
+        `[config] webSearch enabled but no credential for "${credentialId}".` +
+        ` Set it via \`warpcode config set-key ${credentialId}\` or WARPCODE_API_KEY_${credentialId.toUpperCase()}.`,
+      );
+    } else {
+      const searchProvider = createSearchProvider({
+        provider: config.webSearch.provider,
+        apiKey,
+        baseUrl: config.webSearch.baseURL,
+      });
+      tools.register(createWebSearchTool(searchProvider));
+      tools.register(webFetchTool);
+    }
   }
 
   // ─── 第八步：注册只读子 Agent 工具 ─────────────────────────────────────
   // 必须在其他工具完成注册后、主 ToolExecutor 和静态 system prompt 构建前注册：
-  // - 工具工厂只捕获 provider/model/workspace/父 ToolRegistry 这组窄依赖，
-  //   不引用尚未完成的 AppDependencies，也不依赖主 ToolExecutor；
+  // - 工具工厂只捕获 subagentModel（provider + 上游 model id）/workspace/父 ToolRegistry
+  //   这组窄依赖，不引用尚未完成的 AppDependencies，也不依赖主 ToolExecutor；
   // - 子 Agent 每次运行时从固定白名单复制四个文件工具，因此父 registry 中包含
   //   run_subagent 本身也不会形成递归能力。
   tools.register(createSubagentTool({
-    provider,
-    model: env.model,
+    provider: subagentModel.provider,
+    model: subagentModel.upstreamModelId,
+    // 透传已解析的 contextWindow，避免子 agent 用上游 id 反查按别名建键的映射而回退到 128K。
+    contextWindow: subagentModel.contextWindow,
+    // 透传输出上限，子 agent 同样受 model.limit.output 约束。
+    maxOutputTokens: subagentModel.maxOutputTokens,
     parentTools: tools,
     workspace,
   }));
@@ -348,7 +389,10 @@ export async function createAppDependencies(
   let projectInstructions: import("../memory/instructions/types.js").LoadedProjectInstructions | null = null;
   try {
     const { loadProjectInstructions } = await import("../memory/instructions/load.js");
-    projectInstructions = await loadProjectInstructions(workspace.root);
+    // v0.21：projectInstructions 开关来自 config.features.projectInstructions。
+    projectInstructions = await loadProjectInstructions(workspace.root, {
+      disabled: !config.features.projectInstructions,
+    });
   } catch (err) {
     console.warn(
       `[instructions] Failed to load project instructions: ${(err as Error).message}`,
@@ -357,12 +401,12 @@ export async function createAppDependencies(
 
   // ─── 第十步：加载经验记忆 ─────────────────────────────────────────
   // v0.12：只扫描项目本地 `.warpcode/memory/`，启动时加载一次。
-  // 加载失败不阻塞 agent 启动，回退到无记忆模式。
+  // 加载失败不阻塞 agent 启动，回退到无记忆模式。v0.21：开关来自 config.features.memory。
   let memory: import("../memory/episodic/types.js").LoadedMemory | null = null;
-  if (process.env.WARPCODE_DISABLE_MEMORY !== "1") {
+  if (config.features.memory) {
     try {
       const { loadEpisodicMemory } = await import("../memory/episodic/load.js");
-      memory = await loadEpisodicMemory(workspace.root);
+      memory = await loadEpisodicMemory(workspace.root, { enabled: true });
     } catch (err) {
       console.warn(`[memory] Failed to load: ${(err as Error).message}`);
     }
@@ -372,9 +416,7 @@ export async function createAppDependencies(
   // v0.11/v0.12：所有静态段输入（tools、workspace.root、projectInstructions、memory）
   // 在 bootstrap 阶段已全部就绪，在这里一次性构建，整段会话复用。
   // CLI/agent 层直接消费 staticSystemMessage，不需要自己调 buildStaticSystemPrompt。
-  // shell provider 的 type 注入到 system prompt，让模型知道该用什么路径风格和命令语法。
-  // getShellProvider() 是幂等的（内部缓存），bash 工具后续调用拿到同一个实例。
-  const { getShellProvider } = await import("../shell/shell-provider-factory.js");
+  // shell provider 已在第一步按 config.runtime.shell 初始化，这里复用缓存实例。
   const shellProvider = getShellProvider();
   const { buildStaticSystemPrompt } = await import("../prompt/system-prompt.js");
   const staticSystemMessage = buildStaticSystemPrompt({
@@ -390,7 +432,8 @@ export async function createAppDependencies(
   // ─── 第十二步：加载并校验项目 Hook ────────────────────────────────────
   // Hook 配置可以执行任意命令，因此一旦文件存在就严格校验；信任确认由每个 AgentRuntime
   // 在首次用户 turn 前完成。配置只在启动时加载一次，保证当前 runtime 行为稳定可审计。
-  const hooksConfig = await loadHooksConfig(workspace.root);
+  // v0.21：hooks 开关来自 config.features.hooks（关闭时 loadHooksConfig 直接返回空配置）。
+  const hooksConfig = await loadHooksConfig(workspace.root, { enabled: config.features.hooks });
   const hookRegistry = new HookRegistry();
   hookRegistry.loadFromConfig(hooksConfig);
   const hookExecutor = new HookExecutor(hookRegistry, workspace.root);
@@ -398,8 +441,9 @@ export async function createAppDependencies(
   // ─── 第十三步：返回完整的依赖图谱 ────────────────────────────────────
   // 所有基础设施组装完成，作为一个整体返回给上层使用。
   return {
-    env,
-    provider,
+    config,
+    mainModel,
+    subagentModel,
     workspace,
     tools,
     toolExecutor,

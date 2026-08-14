@@ -2,7 +2,7 @@
 
 A from-scratch, local coding agent that lives in your sidebar. Chat with an AI that can read and edit files, run commands, and search your code — without any managed runtime or closed-source agent framework.
 
-Warpcode uses the **OpenAI-compatible API**, so it works with any compatible model provider: OpenAI, DeepSeek, Moonshot, local vLLM/Ollama, and more. Your API key and settings live in a simple local `.env` file shared with the [Warpcode CLI](https://gitee.com/xiaorulai/agent-loom).
+Warpcode uses the **OpenAI-compatible API**, so it works with any compatible model provider: OpenAI, OpenRouter, DeepSeek, Groq, local vLLM/Ollama, and more. Project settings live in a committable `.warpcode/warpcode.jsonc`; API keys are stored separately in `~/.warpcode/auth.json` (0600), shared with the [Warpcode CLI](https://gitee.com/xiaorulai/agent-loom).
 
 ## Features
 
@@ -10,7 +10,7 @@ Warpcode uses the **OpenAI-compatible API**, so it works with any compatible mod
 - 🛠️ **Real tools** — read/write/edit files, list files, grep, glob, and run bash commands
 - 🔒 **Permission prompts** — approve or deny each file edit and command before it runs
 - 📜 **Session history** — browse, resume, rename, and delete past conversations
-- ⚙️ **Built-in settings page** — configure model, base URL, API key, and appearance (font sizes, compact mode, timestamps) without touching config files
+- ⚙️ **Built-in settings page** — manage provider credentials and project config (`warpcode.jsonc`) with live validation, plus appearance (font sizes, compact mode, timestamps)
 - 🧵 **Chronological timeline** — text and tool calls display in the order they actually happen
 - 🎨 **Follows your VS Code theme**
 - 🔓 **Open source (MIT)** — read and modify every part
@@ -20,13 +20,11 @@ Warpcode uses the **OpenAI-compatible API**, so it works with any compatible mod
 1. Install the extension
 2. Open the Warpcode sidebar (the **Warpcode** icon in the right-side sidebar)
 3. Click the **⚙️ Settings** button
-4. Fill in:
-   - **Model** — e.g. `deepseek-chat`, `gpt-4o`, `your-model`
-   - **Base URL** — your OpenAI-compatible endpoint, e.g. `https://api.deepseek.com/v1`
-   - **API Key** — your provider API key
-5. Click **Save** and start chatting
+4. On the **Credentials** tab, add an API key for your provider (writes `~/.warpcode/auth.json`, 0600)
+5. On the **Project config** tab, set the default model in `provider/model` form — e.g. `openai/gpt-4o`, `deepseek/deepseek-chat`, `openrouter/openai/gpt-5`
+6. Start chatting
 
-Settings are saved to `~/.warpcode/.env`, shared with the Warpcode CLI.
+Built-in providers (`openai`, `openrouter`, `deepseek`, `groq`, `ollama`) need no endpoint config; custom OpenAI-compatible endpoints can be added by editing the JSONC config. Configuration is shared with the Warpcode CLI.
 
 ## Usage
 
@@ -52,7 +50,7 @@ Settings are saved to `~/.warpcode/.env`, shared with the Warpcode CLI.
 ## Privacy
 
 - Your code and conversations stay on your machine.
-- API keys are stored locally in `~/.warpcode/.env`, never sent anywhere except your configured model endpoint.
+- API keys are stored locally in `~/.warpcode/auth.json` (0600), never sent anywhere except your configured model endpoint. Project config (`.warpcode/warpcode.jsonc`) contains no secrets and is safe to commit.
 - No telemetry, no accounts, no cloud.
 
 ## License

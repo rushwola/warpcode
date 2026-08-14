@@ -11,6 +11,7 @@ import type { HostToWebviewMessage } from "./runtime-host.js";
 import { Chat } from "./components/Chat.js";
 import { SettingsPage } from "./components/SettingsPage.js";
 import { SessionHistoryPage } from "./components/SessionHistoryPage.js";
+import type { SelectableModelOption, CurrentModel } from "./components/ModelSelector.js";
 import type { PermissionPrompt, PermissionMode, TodoItem } from "../../../runtime/types.js";
 import type { TimelineItem } from "./components/types.js";
 import type { UiSettingsPayload } from "./runtime-host.js";
@@ -52,6 +53,12 @@ export function App() {
   const [sessionName, setSessionName] = useState<string | null>(null);
   // 当前任务列表（runtime 全量覆盖推送；空数组 = 无任务，面板自动隐藏）。
   const [todos, setTodos] = useState<TodoItem[]>([]);
+  // v0.21：配置是否就绪（model + 主 provider 凭证）。首屏据此显示"未配置"引导卡片。
+  const [configured, setConfigured] = useState<boolean | null>(null);
+  // v0.21：当前会话正在使用的模型（runtime 启动/切换时下发）。
+  const [currentModel, setCurrentModel] = useState<CurrentModel | null>(null);
+  // v0.21：模型选择器候选项（catalog + jsonc 声明 + 当前默认），随 config_state 下发。
+  const [selectableModels, setSelectableModels] = useState<SelectableModelOption[]>([]);
 
   useEffect(() => {
     const handler = (event: MessageEvent<HostToWebviewMessage>) => {
@@ -71,15 +78,15 @@ export function App() {
         case "runtime_failed":
           setError(msg.error);
           break;
-        case "config_saved":
-          // 设置页自己处理保存反馈，这里不用做什么
-          break;
         case "session_switched":
           // 会话切换完成（新建或恢复），切回 chat 视图并清空消息
           setItems([]);
           setError(null);
           setTodos([]);
           setSessionName(msg.name ?? null);
+          // 注意：不要在这里清空 currentModel——host 在启动时先下发 model_changed 再下发
+          // session_switched，清空会把刚 seed 的模型抹掉导致选择器空白。新 runtime 的
+          // model_changed 是模型选中态的唯一真相源，会在就绪时下发正确值。
           // 只有新建会话（空 sessionId）时才强制切回 chat；
           // resume 时已经在切换流程里处理视图了
           if (!msg.sessionId) {
@@ -196,6 +203,15 @@ export function App() {
         case "mode_changed":
           setMode(msg.mode);
           break;
+        case "model_changed":
+          // v0.21：会话模型切换（含 runtime 启动后的首次 seed）。刷新选择器选中态。
+          setCurrentModel({
+            ref: msg.model.ref,
+            providerId: msg.model.providerId,
+            modelId: msg.model.modelId,
+            upstreamModelId: msg.model.upstreamModelId,
+          });
+          break;
         case "usage":
           break;
         case "todo_updated":
@@ -206,6 +222,41 @@ export function App() {
           // UI 设置保存后回发，实时应用到 DOM
           applyUiSettings(msg.settings);
           break;
+        case "config_state": {
+          // v0.21：记录配置就绪状态，未配置时 Chat 显示引导卡片；同时更新模型下拉选项。
+          setConfigured(msg.configured);
+          const models = msg.models ?? [];
+          setSelectableModels(models);
+          // runtime 启动前（懒加载）用配置里的默认模型 seed 选择器，避免首条消息前选择器空白。
+          // 已有 runtime 上报的模型时不覆盖（model_changed 是会话模型的真相源）。
+          if (msg.model) {
+            const slash = msg.model.indexOf("/");
+            if (slash > 0) {
+              const providerId = msg.model.slice(0, slash);
+              const modelId = msg.model.slice(slash + 1);
+              // 配置里的 model 可能裸写上游 id（而非 models map 里的别名）。若候选里有同
+              // provider 且 upstreamModelId 命中的条目，用它的别名 ref 作为 seed，这样
+              // pre-runtime 阶段选择器就能正确高亮别名条目，不会闪一个重复项。
+              const match = models.find(
+                (m) => m.providerId === providerId && m.upstreamModelId === modelId,
+              );
+              const seeded: CurrentModel = match
+                ? {
+                    ref: match.ref,
+                    providerId: match.providerId,
+                    modelId: match.modelId,
+                    upstreamModelId: match.upstreamModelId,
+                  }
+                : { ref: msg.model, providerId, modelId, upstreamModelId: modelId };
+              setCurrentModel((prev) => prev ?? seeded);
+            }
+          }
+          break;
+        }
+        case "config_saved":
+          // 写配置后重新拉取就绪状态（host 已 dispose runtime，下条消息重建）。
+          api.postMessage({ type: "get_config_state" });
+          break;
       }
     };
     window.addEventListener("message", handler);
@@ -213,6 +264,8 @@ export function App() {
     // 用请求-响应模式而非 host 主动推送，是为了覆盖 Cmd+R 重载场景：
     // 重载后 webview 重新加载，会再次发送 webview_ready，保证 CSS 变量等被重新注入。
     api.postMessage({ type: "webview_ready" });
+    // v0.21：拉取一次配置就绪状态，用于首屏未配置引导卡片。
+    api.postMessage({ type: "get_config_state" });
     return () => window.removeEventListener("message", handler);
   }, []);
 
@@ -255,6 +308,16 @@ export function App() {
     api.postMessage({ type: "set_mode", mode: m });
   }, []);
 
+  // v0.21：切换当前会话模型（不写配置，下一条消息生效）。
+  const selectModel = useCallback((ref: string) => {
+    api.postMessage({ type: "set_model", ref });
+  }, []);
+
+  // v0.21：把当前模型持久化为项目默认（host 先写 jsonc 再实时切换）。
+  const setDefaultModel = useCallback((ref: string) => {
+    api.postMessage({ type: "set_model", ref, persist: true });
+  }, []);
+
   const clearChat = useCallback(() => {
     setItems([]);
     setError(null);
@@ -272,7 +335,10 @@ export function App() {
     setError(null);
     setTodos([]);
     setSessionName(null);
+    // 清空会话模型选中态，并重新拉 config_state 用配置默认值 seed（新会话从默认模型开始）。
+    setCurrentModel(null);
     api.postMessage({ type: "new_session" });
+    api.postMessage({ type: "get_config_state" });
   }, []);
 
   // 恢复会话：通知 host 恢复指定 session
@@ -296,15 +362,20 @@ export function App() {
     items,
     status,
     error,
+    configured,
     permission,
     mode,
     version,
     sessionName,
     todos,
+    currentModel,
+    selectableModels,
     onSend: send,
     onCancel: cancel,
     onRespondPermission: respondPermission,
     onChangeMode: setPermissionMode,
+    onSelectModel: selectModel,
+    onSetDefaultModel: setDefaultModel,
     onClear: clearChat,
     onOpenSettings: openSettings,
     onOpenHistory: openHistory,

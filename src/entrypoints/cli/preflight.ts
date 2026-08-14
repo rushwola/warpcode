@@ -9,7 +9,7 @@
  * 这样可以避免用户启动后等半天在第一次模型调用时才看到"API key 缺失"这类错误。
  */
 
-import { loadEnv, getShellProvider } from "../../runtime/index.js";
+import { getEffectiveConfig, getShellProvider, type RuntimeConfig } from "../../runtime/index.js";
 import { WarpcodeError } from "../../utils/errors.js";
 import { versionAtLeast } from "./version-util.js";
 
@@ -29,9 +29,19 @@ export function runPreflight(): PreflightResult {
     hints.push("Install Node.js 22+ from https://nodejs.org/");
   }
 
-  // 2. 必填环境变量
+  // 2. 配置可加载且 model 已配置（v0.21：经 facade 读合并后的 ResolvedConfig）。
+  //    缺 model 时 bootstrap 本会抛 WarpcodeError，这里提前门控以免用户进入交互后才失败。
+  //    同时拿到 config.runtime.shell 传给 shell 探测，避免 preflight 抢先缓存 auto 而忽略配置。
+  let shellPreference: RuntimeConfig["shell"] | undefined;
   try {
-    loadEnv();
+    const config = getEffectiveConfig(process.cwd());
+    shellPreference = config.runtime.shell;
+    if (!config.model) {
+      errors.push("No model configured.");
+      hints.push(
+        "Run `warpcode config init` to create a template, then set `model` in .warpcode/warpcode.jsonc.",
+      );
+    }
   } catch (error) {
     if (error instanceof WarpcodeError) {
       errors.push(error.message);
@@ -43,9 +53,10 @@ export function runPreflight(): PreflightResult {
     }
   }
 
-  // 3. shell 可执行文件
+  // 3. shell 可执行文件。preflight 在 createRuntime 之前运行，必须带上 config 里的 shell 偏好，
+  //    否则工厂会以 auto 缓存实例，后续 bootstrap 传入的 config.runtime.shell 被缓存忽略。
   try {
-    getShellProvider();
+    getShellProvider(shellPreference);
   } catch (error) {
     errors.push(error instanceof Error ? error.message : String(error));
     hints.push(

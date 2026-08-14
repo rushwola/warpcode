@@ -20,8 +20,12 @@ export type RunSubagentInput = {
 export type SubagentDeps = {
   /** 主、子 Agent 可以共享无会话状态的 provider 实例。 */
   provider: LlmProvider;
-  /** 子 Agent 默认使用与主 Agent 相同的模型。 */
+  /** 子 Agent 默认使用与主 Agent 相同的模型（上游 API id）。 */
   model: string;
+  /** 已解析的 context window，透传给 runAgent；缺省时 runAgent 回退到按 model 反查 provider。 */
+  contextWindow?: number;
+  /** 单次生成最大输出 token 数（model.limit.output），透传给 runAgent。 */
+  maxOutputTokens?: number;
   /** 只从父注册表复制固定白名单中的 ToolDefinition。 */
   parentTools: ToolRegistry;
   /** 共享同一个路径安全工作区；读快照由每个子 Agent 独立持有。 */

@@ -1,6 +1,6 @@
 # 快速开始
 
-> 最后更新：warpcode v0.17.0-beta.1
+> 最后更新：warpcode v0.21
 
 本文带你从零跑起 Warpcode，完成第一次代码阅读任务。预计 5~10 分钟。
 
@@ -43,52 +43,43 @@ npm install
 
 后续命令用 `npm run dev -- ...` 代替 `warpcode ...`。
 
-## 3. 配置 API Key
+## 3. 配置
 
-Warpcode 使用 **OpenAI-compatible** 协议，可对接任何兼容该协议的模型服务（OpenAI、DeepSeek、Moonshot、本地 Ollama/vLLM 等）。
+Warpcode 使用 **OpenAI-compatible** 协议，可对接任何兼容该协议的模型服务（OpenAI、OpenRouter、DeepSeek、Groq、本地 Ollama/vLLM 等）。
 
-### 全局配置（推荐）
-
-把 key 放在 `~/.warpcode/.env`，这样在任何项目目录下都能用：
+配置拆成两部分：**主配置** `warpcode.jsonc`（可提交，无密钥）+ **密钥** `~/.warpcode/auth.json`（0600）。最快的配置方式是 CLI：
 
 ```bash
-mkdir -p ~/.warpcode
-cat > ~/.warpcode/.env <<'EOF'
-WARPCODE_API_KEY=sk-your-key
-WARPCODE_MODEL=your-model-name
-WARPCODE_BASE_URL=https://your-provider/v1
-EOF
+# 1. 生成最小配置（.warpcode/warpcode.jsonc）
+warpcode config init
+
+# 2. 交互式输入 key（写入 ~/.warpcode/auth.json）
+warpcode config set-key openai
 ```
 
-### 项目级配置（可选）
+然后在 `.warpcode/warpcode.jsonc` 里把 `model` 设为 `"openai/gpt-4o"`（`provider/model` 引用语法）。内置 provider 写空对象即可启用：
 
-如果想让某个项目用不同的 key/model，在项目根目录放一个 `.env`：
-
-```bash
-cp /path/to/global-install/.env.example .env   # 从源码目录复制，或手动创建
-# 编辑 .env 填入配置
+```jsonc
+{
+  "$schema": "https://warpcode.dev/schemas/warpcode.json",
+  "model": "openai/gpt-4o",
+  "providers": { "openai": {} }
+}
 ```
 
-项目级 `.env` 会覆盖全局配置。
+或者用 **VS Code 扩展**：打开 Warpcode 侧边栏的 Settings 页，在 Credentials tab 添加 key、在 Project config tab 选择模型。
 
-### 常见服务端配置示例
+### 常见 provider
 
-```env
-# OpenAI
-WARPCODE_API_KEY=sk-...
-WARPCODE_MODEL=gpt-4o
-WARPCODE_BASE_URL=https://api.openai.com/v1
+| provider id | 模型示例 | 约定的 key 环境变量 |
+|-------------|---------|---------------------|
+| `openai` | `openai/gpt-4o` | `OPENAI_API_KEY` |
+| `openrouter` | `openrouter/openai/gpt-5` | `OPENROUTER_API_KEY` |
+| `deepseek` | `deepseek/deepseek-chat` | `DEEPSEEK_API_KEY` |
+| `groq` | `groq/llama-3.3-70b-versatile` | `GROQ_API_KEY` |
+| `ollama` | `ollama/qwen2.5-coder:7b` | （本地无需 key） |
 
-# DeepSeek
-WARPCODE_API_KEY=sk-...
-WARPCODE_MODEL=deepseek-chat
-WARPCODE_BASE_URL=https://api.deepseek.com/v1
-
-# 本地 Ollama
-WARPCODE_API_KEY=ollama
-WARPCODE_MODEL=qwen2.5-coder:7b
-WARPCODE_BASE_URL=http://localhost:11434/v1
-```
+自定义 OpenAI-compatible 端点、子 agent 绑定不同模型、功能开关等详见 [配置参考](configuration.md)。
 
 ### 验证配置
 

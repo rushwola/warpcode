@@ -384,15 +384,22 @@ async function runOneModelTurn(input: {
    *   contextWindowSize 由 run-agent 层提前从 provider 查询后传入。
    */
   const currentTodos = runInput.runningSession?.getTodos() ?? [];
-  const contextWindowSize = config.provider.getContextWindowSize(config.model);
+  // 优先用配置层已解析好的 contextWindow（含 model.limit.context/全局覆盖），避免用上游
+  // model id 反查按别名建键的 provider 映射时查不到、错误回退到 128K（别名 ≠ 上游 id 时）。
+  const contextWindowSize =
+    config.contextWindow ?? config.provider.getContextWindowSize(config.model);
   const modelInput = assembleModelInput({
     staticSystemPrompt,
     history,
     contextWindowSize,
+    // 用 model.limit.output 作为输出预留；未声明时由 prepareForInference 回退到默认 20K。
+    reserveForOutput: config.maxOutputTokens,
     tools: config.tools,
     todos: currentTodos,
     // v0.16.1：把当前权限模式透传给 assembler，plan 模式下追加只读约束提示。
     mode: config.toolExecutor.permissionGate.getMode(),
+    // v0.21：debug 日志开关来自 config.runtime.contextDebug（经 AgentConfig 透传）。
+    contextDebug: config.contextDebug,
   });
 
   // 触发裁剪回调，让 CLI/UI 层决定是否给用户展示提示。
@@ -427,6 +434,9 @@ async function runOneModelTurn(input: {
       model: config.model,
       messages: modelInput.messages,
       tools: modelInput.tools,
+      // v0.21：来自 model.limit.output 的单次输出上限。undefined 时 adapter 不传 max_tokens，
+      // 交由上游默认（同时上下文裁剪侧的 reserveForOutput 也回退到内置 20K 预留）。
+      maxTokens: config.maxOutputTokens,
       signal,
     })) {
       /**

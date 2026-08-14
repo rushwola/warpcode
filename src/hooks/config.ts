@@ -26,10 +26,16 @@ const COMMAND_FIELDS = new Set(["type", "command", "timeout"]);
  *
  * 文件不存在是正常情况；文件一旦存在就严格校验，避免用户以为安全校验已经启用，
  * 实际却因为拼写或结构错误被静默跳过。
+ *
+ * v0.21：开关由 bootstrap 据 config.features.hooks 以 `enabled` 传入，本模块不再
+ * 直读 process.env.WARPCODE_DISABLE_HOOKS。enabled=false（含缺省被调用方显式传入）
+ * 时直接返回空配置，确保禁用 Hooks 时损坏的配置也不会阻止启动。
  */
-export async function loadHooksConfig(workspaceRoot: string): Promise<HooksConfig> {
-  // 关闭开关优先于文件读取，确保禁用 Hooks 时损坏的配置也不会阻止启动。
-  if (process.env.WARPCODE_DISABLE_HOOKS === "1") {
+export async function loadHooksConfig(
+  workspaceRoot: string,
+  options: { enabled?: boolean } = {},
+): Promise<HooksConfig> {
+  if (options.enabled === false) {
     return { hooks: {} };
   }
 

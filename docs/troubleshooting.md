@@ -1,6 +1,6 @@
 # 故障排查
 
-> 最后更新：warpcode v0.17.0-beta.1
+> 最后更新：warpcode v0.21
 
 第一步永远是跑自检：
 
@@ -12,11 +12,12 @@ warpcode doctor --skip-network   # 或 npm run dev -- doctor
 
 | 错误信息 | 原因 | 解决方法 |
 |----------|------|----------|
-| `Missing Warpcode LLM configuration... Missing: WARPCODE_API_KEY` | 没配 API Key | `cp .env.example .env`，填入三项必填变量 |
-| `Unsupported WARPCODE_PROVIDER: xxx` | provider 值写错 | 用 `openai-compatible`（默认）或 `custom` |
+| `No model configured...` | 没配默认模型 | `warpcode config init` 生成配置，在 `warpcode.jsonc` 里设 `model`，或在 VSCode 设置页选择 |
+| `No credential for provider "xxx"...` | 该 provider 缺 API Key | `warpcode config set-key xxx`、VSCode 设置页，或设对应的环境变量（如 `OPENAI_API_KEY` / `WARPCODE_API_KEY_XXX`） |
+| `unknown field "xxx" at ...` | 配置里有拼错/未知字段 | 检查 `warpcode.jsonc` 字段名（如把 `memory` 拼成 `memroy`），schema 严格拒绝未知字段 |
 | `No supported shell (bash/zsh) found` | 找不到 shell | macOS/Linux 装 bash；Windows 装 Git Bash 或 WSL2 |
-| `Authentication failed (401)` | API Key 错误或过期 | 检查 `.env` 里的 key，确认没有多余空格/引号 |
-| `ECONNREFUSED` / `fetch failed` | 连不上 baseUrl | 检查 `WARPCODE_BASE_URL`、网络代理、本地模型是否启动 |
+| `Authentication failed (401)` | API Key 错误或过期 | 检查 `~/.warpcode/auth.json`（或环境变量）里的 key，确认没有多余空格/引号 |
+| `ECONNREFUSED` / `fetch failed` | 连不上 baseURL | 检查 `warpcode.jsonc` 里 provider 的 `baseURL`、网络代理、本地模型是否启动 |
 | `Path is outside workspace root` | 试图访问工作区外的文件 | 把项目作为 workspace root 启动，或把文件移进来 |
 | `Plan Mode is active...` | Plan Mode 下调用了写工具 | 先审阅计划，批准退出 Plan Mode 后再改文件 |
 | `No supported shell found on Windows` | Windows 上没装 bash 环境 | 装 Git for Windows 或 `wsl --install` |

@@ -6,11 +6,8 @@ import path from "node:path";
 import { loadHooksConfig } from "../src/hooks/config.js";
 
 const tempDirs: string[] = [];
-const originalDisable = process.env.WARPCODE_DISABLE_HOOKS;
 
 afterEach(async () => {
-  if (originalDisable === undefined) delete process.env.WARPCODE_DISABLE_HOOKS;
-  else process.env.WARPCODE_DISABLE_HOOKS = originalDisable;
   await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
@@ -35,8 +32,8 @@ describe("loadHooksConfig", () => {
     const configured = await workspaceWithConfig({
       hooks: { beforeModelRound: [{ hooks: [{ type: "command", command: "true" }] }] },
     });
-    process.env.WARPCODE_DISABLE_HOOKS = "1";
-    expect(await loadHooksConfig(configured)).toEqual({ hooks: {} });
+    // v0.21：feature flag 由 config.features.hooks 经 bootstrap 传入，内核不再直读 WARPCODE_DISABLE_HOOKS。
+    expect(await loadHooksConfig(configured, { enabled: false })).toEqual({ hooks: {} });
   });
 
   it("loads valid command hooks and matcher groups", async () => {

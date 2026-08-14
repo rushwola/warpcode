@@ -58,16 +58,15 @@ Agent 会请求工具权限——按提示点 Approve，它就读取并分析文
 npm install -g warpcode@beta
 ```
 
-把 API Key 放在 `~/.warpcode/.env`：
+配置分两部分：可提交的 `warpcode.jsonc`（模型/provider/功能开关）+ `~/.warpcode/auth.json`（密钥，0600）：
 
 ```bash
-mkdir -p ~/.warpcode
-cat > ~/.warpcode/.env <<'EOF'
-WARPCODE_API_KEY=sk-...
-WARPCODE_MODEL=your-model-name
-WARPCODE_BASE_URL=https://your-openai-compatible-endpoint/v1
-EOF
+warpcode config init                  # 生成 .warpcode/warpcode.jsonc
+warpcode config set-key openai        # 交互式输入 key，写入 auth.json
+# 在 warpcode.jsonc 里把 model 设为 "openai/gpt-4o"
 ```
+
+VS Code 扩展用户直接在 Settings 页配置即可。详见 [配置参考](docs/configuration.md)。
 
 启动：
 
@@ -159,22 +158,26 @@ npm run dev -- session replay <session-id>
 
 ## 配置
 
-所有配置通过环境变量，完整列表见 [.env.example](.env.example)：
+v0.21 起配置由三部分组成，完整说明见 [配置参考](docs/configuration.md)：
 
-| 变量 | 必填 | 作用 |
-|------|------|------|
-| `WARPCODE_API_KEY` | ✅ | 模型服务 API Key |
-| `WARPCODE_MODEL` | ✅ | 模型名 |
-| `WARPCODE_BASE_URL` | ✅ | OpenAI-compatible endpoint |
-| `WARPCODE_PROVIDER` | 选填 | `openai-compatible`（默认）或 `custom` |
-| `WARPCODE_CONTEXT_WINDOW` | 选填 | 覆盖 context window 大小 |
-| `WARPCODE_WEB_SEARCH_PROVIDER` | 选填 | 启用网络检索（`tavily`） |
-| `WARPCODE_WEB_SEARCH_API_KEY` | 选填 | 搜索服务 API Key |
-| `WARPCODE_DISABLE_MEMORY` | 选填 | 设 `1` 禁用记忆 |
-| `WARPCODE_DISABLE_HOOKS` | 选填 | 设 `1` 禁用 hooks |
-| `WARPCODE_SHELL` | 选填 | `auto`（默认）/ `bash` / `git-bash` / `wsl` / `powershell` |
+- `.warpcode/warpcode.jsonc`（项目级，可提交）/ `~/.warpcode/warpcode.jsonc`（全局）：结构化主配置，用 `provider/model` 引用语法选择模型
+- `~/.warpcode/auth.json`（0600，不提交）：API 密钥，用 `warpcode config set-key <id>` 写入
+- `.env`：密钥兜底 + 临时环境覆盖（如 CI 用 `WARPCODE_MODEL` 切模型）
 
-`.env` 文件会从两个位置加载：当前工作目录的 `.env`（项目级）和 `~/.warpcode/.env`（全局兜底）。全局安装后把 API Key 放在 `~/.warpcode/.env` 即可在任何项目下使用。
+```jsonc
+// .warpcode/warpcode.jsonc
+{
+  "$schema": "https://warpcode.dev/schemas/warpcode.json",
+  "model": "openai/gpt-4o",
+  "providers": { "openai": {} }   // 内置 provider 写空对象即可
+}
+```
+
+```bash
+warpcode config set-key openai    # 交互输入 OPENAI_API_KEY，写 auth.json
+```
+
+内置 catalog 支持 `openai` / `openrouter` / `deepseek` / `groq` / `ollama`，也可声明任意自定义 OpenAI-compatible 端点。
 
 ## 平台支持
 

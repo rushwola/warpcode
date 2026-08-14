@@ -34,6 +34,8 @@ export function createReadOnlySubagentConfig(
   return {
     provider: deps.provider,
     model: deps.model,
+    contextWindow: deps.contextWindow,
+    maxOutputTokens: deps.maxOutputTokens,
     maxTurns,
     tools,
     toolExecutor: new ToolExecutor(tools, permissionGate),

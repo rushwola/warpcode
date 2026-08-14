@@ -29,6 +29,11 @@ const hostOptions = {
   external: ["vscode"],
   sourcemap: true,
   logLevel: "info",
+  // v0.21：jsonc-parser 的 UMD 入口会在扩展宿主里探测到 VSCode 自带的 AMD
+  // define，把自身注册成 AMD 模块并用 require("./impl/format") 等相对路径交
+  // 给宿主 loader，导致 "Cannot find module './impl/format'"。优先走 ESM 入口
+  //（静态 import），esbuild 会把所有 impl/* 子模块内联进 bundle。
+  mainFields: ["module", "main"],
 };
 
 const webviewOptions = {

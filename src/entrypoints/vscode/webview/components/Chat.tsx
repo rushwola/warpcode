@@ -14,21 +14,30 @@ import { renderMarkdown } from "../lib/markdown.js";
 import { formatClockTime } from "../lib/time.js";
 
 import { vscode as getApi } from "../lib/vscode.js";
+import { ModelSelector, type SelectableModelOption, type CurrentModel } from "./ModelSelector.js";
 const api = getApi();
 
 type Props = {
   items: TimelineItem[];
   status: string;
   error: string | null;
+  /** v0.21：配置是否就绪（null=尚未加载）；false 时显示"未配置"引导卡片。 */
+  configured: boolean | null;
   permission: { requestId: string; prompt: PermissionPrompt } | null;
   mode: PermissionMode;
   version: string;
   sessionName: string | null;
   todos: TodoItem[];
+  /** v0.21：当前会话正在使用的模型（null=runtime 尚未就绪）。 */
+  currentModel: CurrentModel | null;
+  /** v0.21：模型选择器可选项（catalog + jsonc 声明 + 默认模型）。 */
+  selectableModels: SelectableModelOption[];
   onSend: (text: string) => void;
   onCancel: () => void;
   onRespondPermission: (approved: boolean) => void;
   onChangeMode: (mode: PermissionMode) => void;
+  onSelectModel: (ref: string) => void;
+  onSetDefaultModel: (ref: string) => void;
   onClear: () => void;
   onOpenSettings: () => void;
   onOpenHistory: () => void;
@@ -37,9 +46,9 @@ type Props = {
 
 export function Chat(props: Props) {
   const {
-    items, status, error, permission, mode, version, sessionName, todos,
-    onSend, onCancel, onRespondPermission, onChangeMode, onClear, onOpenSettings,
-    onOpenHistory, onNewSession,
+    items, status, error, configured, permission, mode, version, sessionName, todos,
+    currentModel, selectableModels, onSend, onCancel, onRespondPermission, onChangeMode,
+    onSelectModel, onSetDefaultModel, onClear, onOpenSettings, onOpenHistory, onNewSession,
   } = props;
   const [input, setInput] = useState("");
   const listRef = useRef<HTMLDivElement>(null);
@@ -127,7 +136,17 @@ export function Chat(props: Props) {
         ? h(WelcomeMessage, { key: "welcome", version, onOpenSettings })
         : items.map((item) => renderTimelineItem(item)),
     ]),
-    error ? h("div", { key: "err", class: "error-banner" }, `⚠️ ${error}`) : null,
+    // v0.21：未配置模型时显示引导卡片（附"打开设置"按钮），不自动抢焦点跳设置页。
+    configured === false
+      ? h("div", { key: "not-configured", class: "not-configured-card" }, [
+          h("div", { key: "t", style: "font-weight:600;margin-bottom:4px" }, "Warpcode isn't configured yet"),
+          h("div", { key: "d", style: "opacity:0.85;margin-bottom:8px;font-size:12px" },
+            "Choose a model and add its provider API key in Settings to start chatting."),
+          h("button", { key: "btn", onClick: onOpenSettings }, "Open Settings"),
+        ])
+      : error
+        ? h("div", { key: "err", class: "error-banner" }, `⚠️ ${error}`)
+        : null,
     permission
       ? h(PermissionBox, {
           key: "perm",
@@ -138,15 +157,25 @@ export function Chat(props: Props) {
       : null,
     h(TodoPanel, { key: "todos", items: todos }),
     h("div", { key: "input-area" }, [
-      h("div", { key: "status", class: "status", style: "display:flex;justify-content:space-between;align-items:center" }, [
-        h("span", null, statusLabel(status)),
+      // 底部控制条：模型选择（左，flex 撑开）+ 权限模式（右）。两者都是"发送前的本轮控制项"，
+      // 放在输入框上方符合 coding agent 的习惯；未配置模型时模型选择器隐藏，改由引导卡片引导。
+      h("div", { key: "composer-bar", class: "composer-bar" }, [
+        configured !== false
+          ? h(ModelSelector, {
+              key: "model",
+              current: currentModel,
+              models: selectableModels,
+              onSelect: onSelectModel,
+              onSetDefault: onSetDefaultModel,
+              onOpenSettings,
+            })
+          : null,
         mode
-          ? h("span", { style: "opacity:0.7" }, [
-              "Mode: ",
+          ? h("label", { key: "perm", class: "perm-field", title: "Permission mode" }, [
+              "Permission",
               h("select", {
                   value: mode,
                   onChange: (e: Event) => onChangeMode((e.target as HTMLSelectElement).value as PermissionMode),
-                  style: "background:var(--input-bg);color:var(--input-fg);border:1px solid var(--input-border);font-size:11px;padding:1px 4px",
                 },
                 h("option", { value: "default" }, "default"),
                 h("option", { value: "acceptEdits" }, "acceptEdits"),
@@ -157,7 +186,7 @@ export function Chat(props: Props) {
             ])
           : null,
       ]),
-      h("div", { key: "input-row", style: "display:flex;gap:6px;align-items:flex-end" }, [
+      h("div", { key: "input-row", class: "input-row" }, [
         h("textarea", {
           key: "ta",
           value: input,
@@ -195,6 +224,8 @@ export function Chat(props: Props) {
                 style: "height:fit-content;padding:6px 10px",
               }, "▲")),
       ]),
+      // 状态行：只显示运行时状态文案（模型/权限已上移到 composer-bar）。
+      h("div", { key: "status", class: "composer-status" }, statusLabel(status)),
     ]),
   ]);
 }

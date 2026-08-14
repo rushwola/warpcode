@@ -1,0 +1,273 @@
+/**
+ * v0.21 配置系统类型定义。
+ *
+ * 设计分两层：
+ * - {@link Config}：用户在 warpcode.jsonc 里写的"原始"结构（partial、可缺省）。
+ *   项目级和全局级 jsonc 使用完全相同的 schema，区别只在文件路径和合并优先级。
+ * - {@link ResolvedConfig}：loader 经 catalog→全局→项目→环境变量合并、凭证解析、
+ *   模型解析后产出的"运行时"结构，内核模块只消费它，不再自己读 process.env。
+ *
+ * 密钥不出现在任何一层 Config 字段里——明文 key 只进 auth.json（0600）或环境变量，
+ * 这是有意设计：让 warpcode.jsonc 可以不加思索地 git add。
+ */
+import type { PermissionConfig, PermissionPolicy } from "../permissions/types.js";
+import type { LlmProvider } from "../llm/provider.js";
+import type { SearchProviderId } from "../web/search-provider.js";
+
+/** 解析后的 "provider/model" 引用。 */
+export type ModelRef = { providerId: string; modelId: string };
+
+/** Adapter 类型联合。v0.21 只有 openai-compatible；未来可扩展 "anthropic" 等。 */
+export type ProviderApi = "openai-compatible";
+
+/** shell 选择；"auto" 表示按平台探测。 */
+export type ShellPreference = "auto" | "bash" | "git-bash" | "wsl" | "powershell";
+
+/**
+ * 用户在 jsonc 中声明的单个模型配置。
+ *
+ * models map 的 key 是模型在本 provider 内的别名（也是 `provider/model` 引用里用的名字）；
+ * `id` 是真正传给上游 API 的模型 ID，省略时上游 ID 等于别名。
+ */
+export type ModelConfig = {
+  /** 上游模型 ID；缺省时用别名（map key）作为上游 ID。 */
+  id?: string;
+  /** 人类可读显示名。 */
+  name?: string;
+  /** 上下文 / 输出上限；catalog 提供默认值，用户可 patch 覆盖。 */
+  limit?: { context?: number; input?: number; output?: number };
+};
+
+/**
+ * 单个 provider 的用户配置（partial patch 语义）。
+ *
+ * 内置 provider 可以写空对象 `{}` 表示"用 catalog 默认值 + 从 auth.json/env 读 key"；
+ * 完全自定义 provider 必须提供 `api` 和 `baseURL`。
+ */
+export type ProviderConfig = {
+  /** 显示名，缺省用 catalog name 或 provider id。 */
+  name?: string;
+  /** Adapter 类型。内置 provider 由 catalog 提供；自定义 provider 必填。 */
+  api?: ProviderApi;
+  baseURL?: string;
+  /**
+   * 按声明顺序查找的环境变量名；第一个非空值作为该 provider 的 key。
+   * 未声明时用 catalog 为内置 provider 约定的变量名。
+   */
+  env?: string[];
+  /** 附加到每个请求的静态 headers/body（支持受限 {env:VAR} 插值，在加载期解析）。 */
+  request?: { headers?: Record<string, string>; body?: Record<string, unknown> };
+  /** 用户声明的模型；key 是模型别名。 */
+  models?: Record<string, ModelConfig>;
+};
+
+/** 单个 agent（主 agent / 子 agent / 未来标题生成）的模型绑定。 */
+export type AgentModelConfig = {
+  /** "provider/id" 形式的模型引用。 */
+  model: string;
+};
+
+/** 功能开关（从散落的 WARPCODE_DISABLE_* 收拢）。 */
+export type FeaturesConfig = {
+  memory: boolean;
+  todo: boolean;
+  hooks: boolean;
+  projectInstructions: boolean;
+  webSearch: boolean;
+};
+
+/** 运行时调优参数。 */
+export type RuntimeConfig = {
+  /** null = 按 model 自动匹配；数字强制覆盖 context window。 */
+  contextWindow: number | null;
+  shell: ShellPreference;
+  contextDebug: boolean;
+};
+
+/** 网络检索结构化配置（替代 WARPCODE_WEB_SEARCH_*）。 */
+export type WebSearchConfig = {
+  provider: SearchProviderId;
+  baseURL?: string;
+  /** 引用 auth.json 里的凭证 id；省略时用 provider 名作为凭证 id。 */
+  credentialRef?: string;
+};
+
+/**
+ * warpcode.jsonc 的完整原始结构。
+ *
+ * 所有字段在用户文件中都可省略（由 catalog/默认策略兜底），但 loader 合并后会产出
+ * 一份字段齐全的 ResolvedConfig。
+ */
+export type Config = {
+  /** JSON schema 引用，给编辑器补全用；加载时忽略。 */
+  $schema?: string;
+  /** 默认模型，"provider/model" 引用语法。 */
+  model?: string;
+  providers?: Record<string, ProviderConfig>;
+  agents?: Record<string, AgentModelConfig>;
+  permissions?: PermissionConfig;
+  features?: Partial<FeaturesConfig>;
+  runtime?: Partial<RuntimeConfig>;
+  webSearch?: WebSearchConfig;
+};
+
+/**
+ * auth.json 凭证联合类型。
+ *
+ * v0.21 只实际使用 `api_key` 一种类型。`oauth` 分支仅在类型层面预留——本版本没有
+ * 任何登录/刷新/过期检测的运行时行为，留着它是为了未来支持 OAuth provider 时
+ * 不必改动 auth.json 的文件格式。
+ */
+export type Credential =
+  | { type: "api_key"; key: string }
+  // v0.21 预留：以下分支无任何运行时行为，等未来真正支持 OAuth 时再实现。
+  | { type: "oauth"; access: string; refresh?: string; expiresAt?: string };
+
+/** auth.json 文件结构（纯 JSON，不支持注释）。 */
+export type AuthFile = {
+  version: 1;
+  credentials: Record<string, Credential>;
+};
+
+/**
+ * 合并并解析后的单个模型（运行时形态）。
+ */
+export type ResolvedModel = {
+  /** 已实例化的 provider adapter。 */
+  provider: LlmProvider;
+  providerId: string;
+  /** "provider/model" 引用里的 model 别名。 */
+  modelId: string;
+  /** 真正传给上游 API 的模型 ID（可能经 ModelConfig.id 映射）。 */
+  upstreamModelId: string;
+  contextWindow: number;
+  /**
+   * 单次生成的最大输出 token 数（来自 model.limit.output）。
+   * undefined 表示未声明：上下文裁剪用默认预留（20K），请求里不传 max_tokens（交由上游默认）。
+   */
+  maxOutputTokens?: number;
+};
+
+/**
+ * 合并并解析后的单个 provider（运行时形态）。
+ *
+ * 与原始 ProviderConfig 的区别：catalog 默认值已填入、{env:} 插值已解析为字面值、
+ * 凭证已查找到（或标记 missing）。
+ */
+export type ResolvedProviderConfig = {
+  id: string;
+  name: string;
+  api: ProviderApi;
+  baseURL: string;
+  /** 解析后实际用于请求的 headers（插值已替换为字面值）。 */
+  headers: Record<string, string>;
+  /** 解析后实际用于请求的 extra body。 */
+  body: Record<string, unknown>;
+  models: Record<string, Required<Pick<ModelConfig, "limit">> & Omit<ModelConfig, "limit">>;
+  /** 该 provider 解析到的 api key；本地无 key provider（如 ollama）可为 undefined。 */
+  apiKey?: string;
+  /** true 表示该 provider 需要 key 但没找到（惰性失败标记）。 */
+  missingCredential: boolean;
+  /** true 表示该 provider 本来就不需要 key（如本地 ollama）；UI 应隐藏凭证操作。 */
+  keyless: boolean;
+  /**
+   * 全局 context window 强制覆盖（来自 runtime.contextWindow）。
+   * loader 在解析时把运行时覆盖值灌到每个 provider，adapter 构造时读取。
+   */
+  contextWindowOverride: number | null;
+};
+
+/**
+ * 一个可供用户在 chat 头部模型选择器里挑选的模型。
+ *
+ * 来源于 catalog 内置模型清单 + jsonc 里 `providers.<id>.models` 声明的模型，
+ * 再并上当前生效的默认模型（即使它没在 models map 里显式声明，也保证出现在列表里）。
+ * 模型名不做白名单——用户还可以在选择器里自定义输入任意 `provider/modelId`。
+ */
+export type SelectableModel = {
+  /** 规范引用 "providerId/modelId"，选中后原样回传给 runtime.setModel。 */
+  ref: string;
+  providerId: string;
+  modelId: string;
+  /**
+   * 真正发给上游 API 的模型 id（可能经 ModelConfig.id 映射）。下拉按
+   * `providerId + upstreamModelId` 去重，避免"别名"和"裸写上游 id"指向同一模型时重复出现。
+   */
+  upstreamModelId: string;
+  /** provider 显示名（来自 catalog 或 jsonc 的 name）。 */
+  providerName: string;
+  /** 模型显示名（catalog/jsonc 的 name），缺省时 UI 回退显示 modelId。 */
+  modelName?: string;
+  /** 该 provider 是否解析到有效凭证；无凭证时 UI 应禁用或提示去设置 key。 */
+  hasCredential: boolean;
+};
+
+/** 单个 provider 的凭证状态，供设置页下拉 / `config show` 使用。 */
+export type ProviderStatus = {
+  id: string;
+  name: string;
+  /** 该 provider 解析后的 baseURL（catalog 默认值或自定义值），供设置页展示/回显。 */
+  baseURL: string;
+  /** 是否解析到有效凭证（本地无 key provider 恒为 true）。 */
+  hasCredential: boolean;
+  /** true 表示这是 catalog 内置 provider。 */
+  builtin: boolean;
+  /** true 表示该 provider 不需要 key（如本地 ollama）；UI 隐藏 Add/Remove key。 */
+  keyless: boolean;
+  /**
+   * true 表示这条记录只来自 auth.json（用户存了 key，但 catalog/jsonc 里都没定义该 provider）。
+   * 孤儿凭证只应出现在 Credentials tab（供查看/删除 key），不能在 Project config tab
+   * 伪装成"已定义的厂商"——它不在 warpcode.jsonc 里，也没有 baseURL。
+   */
+  orphan: boolean;
+};
+
+/** 合并并解析后的完整运行时配置。内核模块只消费这个结构。 */
+export type ResolvedConfig = {
+  /** 默认模型引用字符串（"provider/model"）；未配置时为空串。 */
+  model: string;
+  providers: Record<string, ResolvedProviderConfig>;
+  /**
+   * providerId → 已实例化 LlmProvider 的注册表。
+   *
+   * 由 loader 在解析完凭证后构建；缺凭证的 provider 不入库（惰性失败）。
+   * 不是 JSON 可序列化数据，但放在 ResolvedConfig 里让 agent loop / subagent
+   * 经同一对象拿到 adapter，符合"内核只消费 ResolvedConfig"的约束。
+   */
+  registry: Map<string, LlmProvider>;
+  agents: Record<string, AgentModelConfig>;
+  /** 已解析的权限策略（mode + rules）。 */
+  permissions: PermissionPolicy;
+  features: FeaturesConfig;
+  runtime: RuntimeConfig;
+  webSearch?: WebSearchConfig;
+};
+
+/** 配置校验错误（带 JSON 路径，供设置页实时校验展示）。 */
+export type ConfigValidationError = {
+  /** 点分路径，如 "providers.internal.baseURL"。 */
+  path: string;
+  message: string;
+};
+
+/** 内置 feature 开关的默认值（全部开启）。 */
+export const DEFAULT_FEATURES: FeaturesConfig = {
+  memory: true,
+  todo: true,
+  hooks: true,
+  projectInstructions: true,
+  webSearch: false,
+};
+
+/** 内置 runtime 默认值。 */
+export const DEFAULT_RUNTIME: RuntimeConfig = {
+  contextWindow: null,
+  shell: "auto",
+  contextDebug: false,
+};
+
+/** context window 全局兜底值（未声明模型时使用，并打印 info 提示）。 */
+export const FALLBACK_CONTEXT_WINDOW = 128_000;
+
+/** provider id 必须匹配的格式：小写字母、数字、连字符。 */
+export const PROVIDER_ID_PATTERN = /^[a-z0-9-]+$/;

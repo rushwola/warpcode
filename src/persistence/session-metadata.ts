@@ -12,6 +12,13 @@ export type SessionMetadata = {
   name: string | null;
   provider: string;
   model: string;
+  /**
+   * v0.21：会话当前模型的规范引用 "providerId/modelId"。
+   *
+   * 新建会话时写入 config.model；用户运行时切换模型后更新。resume 时以 session log
+   * 最后一条 model_switched 为准，metadata 仅用于会话列表快速展示，不参与上下文重建。
+   */
+  modelRef?: string;
   cwd: string;
   createdAt: string;
   lastActiveAt: string;
