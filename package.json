@@ -19,7 +19,7 @@
     "build": "tsc -p tsconfig.build.json",
     "build:vscode": "node scripts/build-vscode.mjs production",
     "watch:vscode": "node scripts/build-vscode.mjs watch",
-    "package:vscode": "npm run build:vscode && cd vscode && vsce package --no-dependencies --no-git-tag-version -o ../warpcode-vscode.vsix",
+    "package:vscode": "npm run build:vscode && cd vscode && vsce package --no-dependencies --no-git-tag-version -o ../",
     "prepublishOnly": "npm run build",
     "test": "vitest",
     "check:boundaries": "node scripts/check-boundaries.mjs",
