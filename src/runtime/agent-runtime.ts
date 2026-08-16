@@ -34,7 +34,10 @@ import type {
 } from "../hooks/types.js";
 import { buildStaticSystemPrompt } from "../prompt/system-prompt.js";
 import { TypedEventEmitter } from "./typed-emitter.js";
-import type { RuntimeEvents, RuntimeModelInfo, SessionPreparationResult } from "./types.js";
+import type { RuntimeEvents, RuntimeModelInfo, SessionPreparationResult, McpElicitationRequest } from "./types.js";
+import { normalizeElicitationAnswer } from "../mcp/elicitation.js";
+// 持久化信任/本机禁用由 facade 完成；用别名避免与本类同名方法冲突。
+import { trustMcpServer as persistMcpTrust, setMcpServerEnabled as persistMcpEnabled } from "./mcp.js";
 import type { PermissionMode } from "../permissions/types.js";
 import { resolveModelRef } from "../config/model-ref.js";
 import type { ResolvedModel } from "../config/types.js";
@@ -109,6 +112,14 @@ export class AgentRuntime {
    */
   private currentModel: ResolvedModel;
 
+  /** v1.0 MCP：elicitation 请求的合成序号，供 UI 关联请求与应答。 */
+  private nextElicitationId = 1;
+
+  /** 常驻 MCP 服务（内核 registry）；无 MCP 配置时为 null。 */
+  private get mcpRegistry() {
+    return this.deps.mcp?.service ?? null;
+  }
+
   constructor(deps: AppDependencies, sessionResult: SessionPreparationResult) {
     this.deps = deps;
     this.config = deps.config;
@@ -124,6 +135,64 @@ export class AgentRuntime {
     // getPermissionMode() 读取当前模式来 seed UI 状态。
     if (sessionResult.restoredMode) {
       this.deps.toolExecutor.permissionGate.setMode(sessionResult.restoredMode);
+    }
+
+    // v1.0 MCP：把 registry 的状态变化桥成 runtime typed 事件 + session JSONL 审计。
+    // registry 不 import runtime（反向依赖倒置），这里是唯一的接缝：kernel 上报，runtime 广播。
+    // 常驻服务可能已有全局监听者（VSCode 面板）；附件监听者是额外的会话期桥接。
+    if (this.deps.mcp) {
+      this.deps.mcp.attachment.setListeners({
+        onServerStatus: (handle) => {
+          this.events.emit("mcpServerStatus", handle);
+          // server 被禁用/拒绝时，同步清掉会话级 loadedMcpTools 里该前缀的条目
+          // （模型用 tool_search 加载过的延迟工具名）。虽然 buildInjection 每轮会用
+          // 当前已连接 server 过滤兜底，但主动清能让集合/metadata 保持干净，不残留。
+          if (handle.status === "disabled" || handle.status === "denied") {
+            this.runningSession.unloadMcpToolsByPrefix(`mcp__${handle.normalizedName}`);
+          }
+          // connected/failed/untrusted/denied 等终态写一条审计；connecting 是瞬时态不写。
+          if (handle.status !== "pending" && handle.status !== "connecting") {
+            void this.runningSession.recordMcpConnect({
+              serverId: handle.id,
+              status: handle.status,
+              transport: handle.config.transport,
+              error: handle.error,
+            });
+          }
+        },
+        onToolsDiscovered: (serverId, tools) => {
+          this.events.emit("mcpToolsDiscovered", serverId, tools);
+        },
+        onToolProgress: (serverId, toolName, data) => {
+          this.events.emit("mcpToolProgress", serverId, toolName, data);
+        },
+        onError: (serverId, error) => {
+          const message = error instanceof Error ? error.message : String(error);
+          this.events.emit("mcpError", serverId, message);
+          void this.runningSession.recordMcpError(serverId, message);
+        },
+        onAuthRequired: (serverId, detail) => {
+          this.events.emit("mcpAuthRequired", { serverId, reason: detail.reason, authUrl: detail.authUrl, oauth: detail.oauth });
+        },
+        onElicitation: (serverId, normalized, respond) => {
+          // normalized 已由内核把 requestedSchema 归一成 fields 列表（含类型降级 + 清洗）。
+          // requestId 用合成序号供 UI 关联；真正的 JSON-RPC 配对由 client 内部负责。
+          // UI 回传的 response 形状与 ElicitationAnswer 一致，这里透传给 registry 做类型 coerce。
+          const req: McpElicitationRequest = {
+            requestId: this.nextElicitationId++,
+            serverId,
+            title: normalized.title,
+            ...(normalized.message ? { message: normalized.message } : {}),
+            fields: normalized.fields,
+          };
+          this.events.emit("mcpElicitationRequested", req, (response: unknown) => {
+            const answer = normalizeElicitationAnswer(response);
+            // 记录用户对该表单的处置（accept/decline/cancel），供 replay 审计。
+            void this.runningSession.recordMcpElicitation(serverId, answer.action);
+            respond(answer);
+          });
+        },
+      });
     }
   }
 
@@ -624,6 +693,9 @@ export class AgentRuntime {
         getStaticSystemPrompt: () => this.staticSystemMessage,
         tools: this.deps.tools,
         toolExecutor: this.deps.toolExecutor,
+        // v1.0 MCP：附件的 promptSource 是延迟注入源（自适应阈值读本 runtime 工具数 +
+        // 延迟清单）；为 null 时不注入。不能直接传 registry——阈值要按本附件 ToolRegistry 算。
+        mcpSource: this.deps.mcp?.attachment.promptSource,
       },
       {
         messages: [this.staticSystemMessage, ...this.history],
@@ -830,6 +902,157 @@ export class AgentRuntime {
     this.history = [];
   }
 
+  // ─── v1.0 MCP 管理面 ────────────────────────────────────────
+  // VSCode 面板经这些方法操作活 runtime 内的 registry（CLI 无头命令则走
+  // runtime/mcp.ts 的 openMcpController，不经 AgentRuntime）。所有返回给 UI
+  // 的 server 视图都经过脱敏：config 里的 env/headers（可能含密钥）绝不离开 runtime。
+
+  /**
+   * 列出所有已登记 MCP server 的脱敏视图 + 当前工具清单。
+   * 工具 schema 直接投影给 UI 展示（已是经内核清洗的描述符）。
+   */
+  listMcpServers(): Array<{
+    server: import("./types.js").McpServerView;
+    tools: import("../mcp/types.js").McpToolDescriptor[];
+  }> {
+    const registry = this.mcpRegistry;
+    if (!registry) return [];
+    return registry.listServers().map((handle) => ({
+      server: this.toServerView(handle),
+      tools: registry.listServerTools(handle.id),
+    }));
+  }
+
+  /**
+   * 反查一个工具名是否是 MCP 投影工具，返回 UI 展示所需的最小元数据
+   * （server 名、readOnly/destructive 标记）。非 MCP 工具返回 null。
+   */
+  resolveMcpTool(fullName: string): {
+    serverId: string;
+    normalizedName: string;
+    readOnly: boolean;
+    destructive: boolean;
+  } | null {
+    const registry = this.mcpRegistry;
+    if (!registry) return null;
+    const resolved = registry.resolveTool(fullName);
+    if (!resolved) return null;
+    return {
+      serverId: resolved.serverId,
+      normalizedName: resolved.normalizedName,
+      readOnly: resolved.tool.annotations?.readOnlyHint === true,
+      destructive: resolved.tool.annotations?.destructiveHint === true,
+    };
+  }
+
+  /** 把内核 handle 转成脱敏的可序列化视图。 */
+  private toServerView(
+    handle: import("../mcp/types.js").McpServerHandle,
+  ): import("./types.js").McpServerView {
+    const config = handle.config;
+    const registry = this.mcpRegistry!;
+    return {
+      id: handle.id,
+      normalizedName: handle.normalizedName,
+      transport: config.transport,
+      status: handle.status,
+      endpoint: config.transport === "stdio" ? config.command : config.url,
+      source: config.source,
+      toolCount: registry.listServerTools(handle.id).length,
+      oauth: config.transport === "http" && Boolean(config.oauth),
+      ...(handle.error ? { error: handle.error } : {}),
+      ...(handle.reason ? { reason: handle.reason } : {}),
+    };
+  }
+
+  /** 连接（或重连）一个 server。未信任的 server 会停在 untrusted 状态。 */
+  async connectMcpServer(id: string): Promise<void> {
+    await this.mcpRegistry?.connectServer(id);
+  }
+
+  /**
+   * 面板 Refresh：重连所有 failed server。各 server 切到 connecting 及后续终态会经
+   * mcpServerStatus 事件由入口层（runtime-host）自动推快照，这里不直接推。
+   * 返回被触发重连的 server id 列表，供 UI 给即时反馈。
+   */
+  refreshMcpServers(): string[] {
+    return this.mcpRegistry?.refreshFailed() ?? [];
+  }
+
+  /** 断开一个 server 的连接（不卸载配置，下次启动仍会按 intent 连接）。 */
+  async disconnectMcpServer(id: string): Promise<void> {
+    await this.mcpRegistry?.disconnectServer(id);
+  }
+
+  /**
+   * 触发 needs-auth server 的 OAuth 浏览器授权；成功后自动重连。
+   * @returns 授权页 URL（UI 可据此提示"浏览器已打开"）。
+   */
+  async authenticateMcpServer(id: string, signal?: AbortSignal): Promise<{ authUrl: string } | null> {
+    if (!this.mcpRegistry) return null;
+    return this.mcpRegistry.triggerAuth(id, signal);
+  }
+
+  /**
+   * 信任一个 server 并可选立即连接。
+   * @param scope "persist" 写 mcp-trust.json（指纹匹配，跨会话免审批）；
+   *              "session" 仅本 runtime 生命周期内放行（不落盘）。
+   */
+  async trustMcpServer(
+    id: string,
+    scope: "persist" | "session" = "persist",
+    connect = true,
+  ): Promise<void> {
+    const registry = this.mcpRegistry;
+    if (!registry) return;
+    if (scope === "persist") {
+      // 写指纹到 mcp-trust.json（全局 server 预信任，facade 内部对 global no-op）。
+      persistMcpTrust(this.getWorkspaceRoot(), id);
+    } else {
+      registry.trustForSession(id);
+    }
+    if (connect) await registry.connectServer(id);
+  }
+
+  /** 拒绝/撤销信任：server 转 denied，清理所有投影工具并断开。 */
+  async denyMcpServer(id: string): Promise<void> {
+    const registry = this.mcpRegistry;
+    if (!registry) return;
+    // 先断开+清理（无论是否 connected，都要注销可能残留的 authenticate 占位工具），
+    // 再把本机状态持久化为 denied，并由 markDenied 把 handle 纠正为 denied。
+    await registry.disconnectServer(id);
+    // 把本机状态写为 denied（mcp-state.json），下次启动不再弹审批。
+    persistMcpEnabled(this.getWorkspaceRoot(), id, false, "denied");
+    registry.markDenied(id);
+  }
+
+  /**
+   * 本机禁用一个 server（manual）：断开并把状态置 disabled，写 mcp-state.json。
+   * 与 deny 区分：manual 是用户主动关闭，重新 enable 不需重审信任。
+   */
+  async disableMcpServer(id: string): Promise<void> {
+    const registry = this.mcpRegistry;
+    if (!registry) return;
+    // 无论当前是 connected / needs-auth / failed 都走 disconnectServer：它会注销残留的
+    // 投影工具（含 needs-auth 的 authenticate 占位工具）、把状态置 disabled 并发事件
+    // （onServerStatus 进而清理会话级 loadedSet）。之前这里只在 connected 时才断，导致
+    // needs-auth server 禁用后占位工具残留、状态不刷新。
+    await registry.disconnectServer(id);
+    persistMcpEnabled(this.getWorkspaceRoot(), id, false, "manual");
+  }
+
+  /**
+   * 重新启用一个被本机禁用/denied 的 server：清除本机状态，若已信任则直接重连，
+   * 否则回到 untrusted 等待审批。
+   */
+  async enableMcpServer(id: string): Promise<void> {
+    const registry = this.mcpRegistry;
+    if (!registry) return;
+    // 删除本机禁用条目（缺省即启用）。
+    persistMcpEnabled(this.getWorkspaceRoot(), id, true);
+    await registry.connectServer(id);
+  }
+
   /**
    * 关闭 runtime，释放 session log 等资源。
    * 关闭后不能再调用 sendUserMessage / cancelTurn。
@@ -853,6 +1076,16 @@ export class AgentRuntime {
     // 这里补上，保证会话列表展示的模型是最新值。
     await this.runningSession.flushPendingModelMeta();
     await this.runningSession.sessionLog.close();
+    // v1.0：MCP 常驻服务。
+    // - detach() 只把本 runtime 投影进 ToolRegistry 的 MCP 工具/元工具清空，不掐连接；
+    // - 仅当 registry 是本 runtime 自建（CLI 交互路径 ownsService=true）才 dispose 真正关闭
+    //   连接。VSCode 下服务由宿主拥有、跨 runtime 复用，不能随会话 close 销毁。
+    if (this.deps.mcp) {
+      this.deps.mcp.attachment.detach();
+      if (this.deps.mcp.ownsService) {
+        await this.deps.mcp.service.dispose();
+      }
+    }
   }
 }
 

@@ -11,6 +11,7 @@ import type { ToolRegistry } from "../tools/registry.js";
 import type { ToolExecutionContext } from "../tools/types.js";
 import type { PrepareForInferenceResult } from "../working-memory/context.js";
 import type { TodoItem } from "../working-memory/todo/types.js";
+import type { McpPromptSource } from "../prompt/mcp-section.js";
 
 /**
  * 一个 Agent 相对稳定的组成。
@@ -58,6 +59,13 @@ export type AgentConfig = {
    * 透传给 assembler；agent loop 不直接读 process.env。
    */
   contextDebug?: boolean;
+  /**
+   * v1.0 MCP（可选）：MCP 注入数据来源。
+   *
+   * 由 McpRegistry 实现并在 bootstrap 注入；未配置 MCP 时省略，assembler 行为
+   * 与之前完全一致（不注入 MCP 段、所有 deferred 工具不导出）。
+   */
+  mcpSource?: McpPromptSource;
 };
 
 /**

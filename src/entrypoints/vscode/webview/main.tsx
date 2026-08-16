@@ -11,8 +11,17 @@ import type { HostToWebviewMessage } from "./runtime-host.js";
 import { Chat } from "./components/Chat.js";
 import { SettingsPage } from "./components/SettingsPage.js";
 import { SessionHistoryPage } from "./components/SessionHistoryPage.js";
+import { McpPanel } from "./components/McpPanel.js";
+import { McpElicitationForm } from "./components/McpElicitationForm.js";
 import type { SelectableModelOption, CurrentModel } from "./components/ModelSelector.js";
-import type { PermissionPrompt, PermissionMode, TodoItem } from "../../../runtime/types.js";
+import type {
+  PermissionPrompt,
+  PermissionMode,
+  TodoItem,
+  McpElicitationRequest,
+  McpServerView,
+} from "../../../runtime/types.js";
+import type { McpToolDescriptor } from "../../../runtime/index.js";
 import type { TimelineItem } from "./components/types.js";
 import type { UiSettingsPayload } from "./runtime-host.js";
 
@@ -45,8 +54,8 @@ export function App() {
   // 初始值用 "default" 兜底，host 会在 initial_state 里带上真正的项目默认 mode；
   // runtime 启动后还会再发 mode_changed 同步一次，三者一致即可。
   const [mode, setMode] = useState<PermissionMode>("default");
-  // 当前视图：chat / settings / history
-  const [view, setView] = useState<"chat" | "settings" | "history">("chat");
+  // 当前视图：chat / settings / history / mcp
+  const [view, setView] = useState<"chat" | "settings" | "history" | "mcp">("chat");
   // 版本号由 host 在 initial_state 中下发
   const [version, setVersion] = useState<string>("");
   // 当前会话名称（null 表示未命名/无名称未启动，标题显示 "New chat"
@@ -59,6 +68,11 @@ export function App() {
   const [currentModel, setCurrentModel] = useState<CurrentModel | null>(null);
   // v0.21：模型选择器候选项（catalog + jsonc 声明 + 当前默认），随 config_state 下发。
   const [selectableModels, setSelectableModels] = useState<SelectableModelOption[]>([]);
+  // v1.0 MCP：server 列表（脱敏视图 + 工具描述符）与 elicitation 表单状态。
+  const [mcpServers, setMcpServers] = useState<
+    Array<{ server: McpServerView; tools: McpToolDescriptor[] }>
+  >([]);
+  const [elicitation, setElicitation] = useState<McpElicitationRequest | null>(null);
 
   useEffect(() => {
     const handler = (event: MessageEvent<HostToWebviewMessage>) => {
@@ -83,6 +97,7 @@ export function App() {
           setItems([]);
           setError(null);
           setTodos([]);
+          setElicitation(null);
           setSessionName(msg.name ?? null);
           // 注意：不要在这里清空 currentModel——host 在启动时先下发 model_changed 再下发
           // session_switched，清空会把刚 seed 的模型抹掉导致选择器空白。新 runtime 的
@@ -168,6 +183,8 @@ export function App() {
                 name: msg.name,
                 input: msg.input,
                 status: "running",
+                // v1.0 MCP：附带 server badge / destructive 标记（仅 MCP 投影工具）。
+                ...(msg.mcp ? { mcp: msg.mcp } : {}),
               },
             ];
           });
@@ -256,6 +273,37 @@ export function App() {
         case "config_saved":
           // 写配置后重新拉取就绪状态（host 已 dispose runtime，下条消息重建）。
           api.postMessage({ type: "get_config_state" });
+          // v1.0 MCP：写 mcp 配置后也刷新 server 列表（配置视图兜底，runtime 重建后再推活状态）。
+          api.postMessage({ type: "mcp_list" });
+          break;
+        case "mcp_servers":
+          setMcpServers(msg.servers);
+          break;
+        case "mcp_server_status":
+          // 单条状态增量：替换对应 server 条目。
+          setMcpServers((prev) => {
+            const idx = prev.findIndex((e) => e.server.id === msg.server.id);
+            const next = [...prev];
+            if (idx >= 0) next[idx] = { server: msg.server, tools: msg.tools };
+            else next.push({ server: msg.server, tools: msg.tools });
+            return next;
+          });
+          break;
+        case "mcp_tools_changed":
+          setMcpServers((prev) =>
+            prev.map((e) =>
+              e.server.id === msg.serverId ? { ...e, tools: msg.tools } : e,
+            ),
+          );
+          break;
+        case "mcp_elicitation":
+          setElicitation(msg.request);
+          break;
+        case "mcp_auth_started":
+          // 浏览器授权已打开；MCP server 状态会在重连成功后经 mcp_servers 刷新。
+          // 这里不做额外 UI（控制台可见），避免重复弹窗。
+          // eslint-disable-next-line no-console
+          console.log("[warpcode] MCP auth started:", msg.authUrl);
           break;
       }
     };
@@ -266,6 +314,8 @@ export function App() {
     api.postMessage({ type: "webview_ready" });
     // v0.21：拉取一次配置就绪状态，用于首屏未配置引导卡片。
     api.postMessage({ type: "get_config_state" });
+    // v1.0 MCP：拉取一次 server 列表（runtime 未启动时 host 用配置视图兜底）。
+    api.postMessage({ type: "mcp_list" });
     return () => window.removeEventListener("message", handler);
   }, []);
 
@@ -328,6 +378,13 @@ export function App() {
   const closeSettings = useCallback(() => setView("chat"), []);
   const openHistory = useCallback(() => setView("history"), []);
   const closeHistory = useCallback(() => setView("chat"), []);
+  // v1.0 MCP：打开 MCP 管理面板，同时拉取一次最新列表（runtime 可能已就绪）。
+  const openMcp = useCallback(() => {
+    api.postMessage({ type: "mcp_list" });
+    setView("mcp");
+  }, []);
+  const closeMcp = useCallback(() => setView("chat"), []);
+  const dismissElicitation = useCallback(() => setElicitation(null), []);
 
   // 新建会话：通知 host dispose 旧 runtime，清空本地消息和会话名
   const handleNewSession = useCallback(() => {
@@ -358,6 +415,15 @@ export function App() {
     return h(SessionHistoryPage, { onBack: closeHistory, onResume: handleResumeSession });
   }
 
+  // v1.0 MCP：待审批（untrusted）的项目级 server，在 chat 顶部显示非抢焦信任卡片。
+  const untrustedServers = mcpServers
+    .filter((e) => e.server.status === "untrusted")
+    .map((e) => e.server);
+
+  if (view === "mcp") {
+    return h(McpPanel, { servers: mcpServers, onBack: closeMcp });
+  }
+
   return h(Chat, {
     items,
     status,
@@ -379,7 +445,11 @@ export function App() {
     onClear: clearChat,
     onOpenSettings: openSettings,
     onOpenHistory: openHistory,
+    onOpenMcp: openMcp,
     onNewSession: handleNewSession,
+    elicitation,
+    onDismissElicitation: dismissElicitation,
+    untrustedServers,
   });
 }
 

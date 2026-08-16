@@ -20,6 +20,8 @@ import type {
   Config,
   ConfigValidationError,
   FeaturesConfig,
+  McpConfig,
+  McpServerConfig,
   ProviderConfig,
   RuntimeConfig,
   ShellPreference,
@@ -35,6 +37,7 @@ const TOP_LEVEL_FIELDS = [
   "features",
   "runtime",
   "webSearch",
+  "mcp",
 ] as const;
 
 const PROVIDER_FIELDS = ["name", "api", "baseURL", "env", "request", "models"] as const;
@@ -45,6 +48,11 @@ const FEATURES_FIELDS = ["memory", "todo", "hooks", "projectInstructions", "webS
 const RUNTIME_FIELDS = ["contextWindow", "shell", "contextDebug"] as const;
 const AGENT_FIELDS = ["model"] as const;
 const WEB_SEARCH_FIELDS = ["provider", "baseURL", "credentialRef"] as const;
+const MCP_FIELDS = ["servers", "runtime"] as const;
+const MCP_STDIO_FIELDS = ["transport", "command", "args", "env", "cwd", "enabled"] as const;
+const MCP_HTTP_FIELDS = ["transport", "url", "headers", "enabled", "oauth"] as const;
+const MCP_OAUTH_FIELDS = ["clientId", "callbackPort", "authServerMetadataUrl"] as const;
+const MCP_RUNTIME_FIELDS = ["deferThreshold", "deferToolCountCap"] as const;
 
 const SHELL_VALUES: ShellPreference[] = ["auto", "bash", "git-bash", "wsl", "powershell"];
 const PROVIDER_APIS = ["openai-compatible"] as const;
@@ -112,7 +120,216 @@ export function validateConfig(raw: unknown): { config: Config; errors: ConfigVa
     config.webSearch = readWebSearch(raw.webSearch, errors);
   }
 
+  if (raw.mcp !== undefined) {
+    config.mcp = readMcp(raw.mcp, errors);
+  }
+
   return { config, errors };
+}
+
+/** 校验并读取 mcp 段（servers map + runtime 阈值）。 */
+function readMcp(value: unknown, errors: ConfigValidationError[]): McpConfig | undefined {
+  if (!isRecord(value)) {
+    errors.push({ path: "mcp", message: "expected an object" });
+    return undefined;
+  }
+
+  rejectUnknownFields(value, MCP_FIELDS, "mcp", errors);
+  const config: McpConfig = { servers: {} };
+
+  if (value.servers !== undefined) {
+    if (!isRecord(value.servers)) {
+      errors.push({ path: "mcp.servers", message: "expected an object" });
+    } else {
+      for (const [id, rawServer] of Object.entries(value.servers)) {
+        const path = `mcp.servers.${id}`;
+        if (id.trim() === "") {
+          errors.push({ path, message: "server id must be non-empty" });
+          continue;
+        }
+        const server = readMcpServer(rawServer, path, errors);
+        if (server) config.servers[id] = server;
+      }
+    }
+  }
+
+  if (value.runtime !== undefined) {
+    config.runtime = readMcpRuntime(value.runtime, errors);
+  }
+
+  return config;
+}
+
+/** 校验单个 MCP server（stdio/http 判别联合）。 */
+function readMcpServer(
+  raw: unknown,
+  path: string,
+  errors: ConfigValidationError[],
+): McpServerConfig | undefined {
+  if (!isRecord(raw)) {
+    errors.push({ path, message: "expected an object" });
+    return undefined;
+  }
+
+  // transport 可选：写了就按它走，没写则像 .mcp.json 一样按字段推断
+  // （有 command 即 stdio，有 url 即 http）。这样从 .mcp.json 原样粘一个
+  // server 条目进 warpcode.jsonc 也能直接用，无需补 transport。
+  let transport: "stdio" | "http";
+  if (raw.transport === "stdio" || raw.transport === "http") {
+    transport = raw.transport;
+  } else if (raw.transport === undefined) {
+    const hasCommand = typeof raw.command === "string" && raw.command.trim() !== "";
+    const hasUrl = typeof raw.url === "string" && raw.url.trim() !== "";
+    if (hasCommand === hasUrl) {
+      errors.push({
+        path,
+        message:
+          "must declare exactly one of \"command\" (stdio) or \"url\" (http), or set \"transport\" explicitly",
+      });
+      return undefined;
+    }
+    transport = hasCommand ? "stdio" : "http";
+  } else {
+    errors.push({
+      path: `${path}.transport`,
+      message: "expected \"stdio\" or \"http\"",
+    });
+    return undefined;
+  }
+
+  if (transport === "stdio") {
+    rejectUnknownFields(raw, MCP_STDIO_FIELDS, path, errors);
+    if (typeof raw.command !== "string" || raw.command.trim() === "") {
+      errors.push({ path: `${path}.command`, message: "expected a non-empty string" });
+      return undefined;
+    }
+    const server: Extract<McpServerConfig, { transport: "stdio" }> = {
+      transport: "stdio",
+      command: raw.command,
+    };
+    if (raw.args !== undefined) {
+      if (!Array.isArray(raw.args) || raw.args.some((a) => typeof a !== "string")) {
+        errors.push({ path: `${path}.args`, message: "expected an array of strings" });
+      } else {
+        server.args = raw.args as string[];
+      }
+    }
+    if (raw.env !== undefined) {
+      if (!isStringMap(raw.env)) {
+        errors.push({ path: `${path}.env`, message: "expected an object of string values" });
+      } else {
+        server.env = raw.env;
+      }
+    }
+    if (raw.cwd !== undefined) {
+      if (typeof raw.cwd !== "string" || raw.cwd.trim() === "") {
+        errors.push({ path: `${path}.cwd`, message: "expected a non-empty string" });
+      } else {
+        server.cwd = raw.cwd;
+      }
+    }
+    if (raw.enabled !== undefined) {
+      if (typeof raw.enabled !== "boolean") {
+        errors.push({ path: `${path}.enabled`, message: "expected a boolean" });
+      } else {
+        server.enabled = raw.enabled;
+      }
+    }
+    return server;
+  }
+
+  // http
+  rejectUnknownFields(raw, MCP_HTTP_FIELDS, path, errors);
+  if (typeof raw.url !== "string" || raw.url.trim() === "") {
+    errors.push({ path: `${path}.url`, message: "expected a non-empty string" });
+    return undefined;
+  }
+  const server: Extract<McpServerConfig, { transport: "http" }> = {
+    transport: "http",
+    url: raw.url,
+  };
+  if (raw.headers !== undefined) {
+    if (!isStringMap(raw.headers)) {
+      errors.push({ path: `${path}.headers`, message: "expected an object of string values" });
+    } else {
+      server.headers = raw.headers;
+    }
+  }
+  if (raw.enabled !== undefined) {
+    if (typeof raw.enabled !== "boolean") {
+      errors.push({ path: `${path}.enabled`, message: "expected a boolean" });
+    } else {
+      server.enabled = raw.enabled;
+    }
+  }
+  if (raw.oauth !== undefined) {
+    if (!isRecord(raw.oauth)) {
+      errors.push({ path: `${path}.oauth`, message: "expected an object" });
+    } else {
+      rejectUnknownFields(raw.oauth, MCP_OAUTH_FIELDS, `${path}.oauth`, errors);
+      const oauth: NonNullable<Extract<McpServerConfig, { transport: "http" }>["oauth"]> = {};
+      if (raw.oauth.clientId !== undefined) {
+        if (typeof raw.oauth.clientId !== "string" || raw.oauth.clientId.trim() === "") {
+          errors.push({ path: `${path}.oauth.clientId`, message: "expected a non-empty string" });
+        } else {
+          oauth.clientId = raw.oauth.clientId;
+        }
+      }
+      if (raw.oauth.callbackPort !== undefined) {
+        if (typeof raw.oauth.callbackPort !== "number" || !Number.isInteger(raw.oauth.callbackPort)) {
+          errors.push({ path: `${path}.oauth.callbackPort`, message: "expected an integer port" });
+        } else {
+          oauth.callbackPort = raw.oauth.callbackPort;
+        }
+      }
+      if (raw.oauth.authServerMetadataUrl !== undefined) {
+        if (typeof raw.oauth.authServerMetadataUrl !== "string" || raw.oauth.authServerMetadataUrl.trim() === "") {
+          errors.push({ path: `${path}.oauth.authServerMetadataUrl`, message: "expected a non-empty string" });
+        } else {
+          oauth.authServerMetadataUrl = raw.oauth.authServerMetadataUrl;
+        }
+      }
+      server.oauth = oauth;
+    }
+  }
+  return server;
+}
+
+/** 校验 mcp.runtime 自适应阈值。 */
+function readMcpRuntime(
+  value: unknown,
+  errors: ConfigValidationError[],
+): McpConfig["runtime"] {
+  if (!isRecord(value)) {
+    errors.push({ path: "mcp.runtime", message: "expected an object" });
+    return undefined;
+  }
+  rejectUnknownFields(value, MCP_RUNTIME_FIELDS, "mcp.runtime", errors);
+  const runtime: { deferThreshold?: number; deferToolCountCap?: number } = {};
+
+  for (const key of MCP_RUNTIME_FIELDS) {
+    if (value[key] === undefined) continue;
+    // 允许 -1（关闭该维度）、0（仅 deferThreshold：强制全部 defer）、正整数。
+    if (
+      typeof value[key] !== "number"
+      || !Number.isInteger(value[key])
+      || (value[key] < -1 || value[key] === -0)
+      || (key === "deferToolCountCap" && value[key] === 0)
+    ) {
+      errors.push({
+        path: `mcp.runtime.${key}`,
+        message: "expected -1, 0 (deferThreshold only), or a positive integer",
+      });
+    } else {
+      runtime[key] = value[key];
+    }
+  }
+
+  return runtime;
+}
+
+function isStringMap(value: unknown): value is Record<string, string> {
+  return isRecord(value) && Object.values(value).every((v) => typeof v === "string");
 }
 
 /** loader 用：有错误就抛聚合的 WarpcodeError。 */

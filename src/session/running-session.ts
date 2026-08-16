@@ -47,6 +47,16 @@ export class RunningSession {
    */
   private todos: TodoItem[];
 
+  /**
+   * v1.0 MCP：本会话已从 deferred 实体化的 MCP 工具全名集合。
+   *
+   * 与会话生命周期一致（不跨会话复用），但跨 turn 保持：tool_search 把命中的工具
+   * 名 mark 进来，后续每轮 assembler 据此把完整 schema 导出给模型。只进不出，除非
+   * server 被移除/断连（由 unloadMcpToolsByPrefix 清理）。存在 RunningSession 上，
+   * 裁剪后由 assembler 重新注入，因此不需要改动 trimmer 元数据（同 todo 模式）。
+   */
+  private loadedMcpTools: Set<string>;
+
   constructor(
     public readonly sessionId: string,
     /** 会话日志写入器，所有事件写入统一入口 */
@@ -68,10 +78,18 @@ export class RunningSession {
      * extractTodosFromMessages 提取后传入。
      */
     initialTodos?: TodoItem[],
+    /**
+     * v1.0 MCP：resume 场景下从 session metadata 恢复的、已加载 MCP 工具名。
+     *
+     * 新建会话不传（空集）。恢复时 manager 读出名单后还需按"工具仍在 ToolRegistry
+     * 且 server 在线"过滤，再传入；这里只负责持有，不做有效性判断。
+     */
+    initialLoadedMcpTools?: string[],
   ) {
     this.turnCount = initialTurnCount;
     this.totalUsage = { ...initialUsage };
     this.todos = initialTodos ? [...initialTodos] : [];
+    this.loadedMcpTools = new Set(initialLoadedMcpTools ?? []);
   }
 
   // ========================================================================
@@ -102,6 +120,50 @@ export class RunningSession {
   }
 
   // ========================================================================
+  // MCP deferred 工具加载状态（v1.0 新增）
+  // ========================================================================
+
+  /**
+   * 返回本会话已加载的 MCP 工具全名（副本数组）。
+   *
+   * assembler 每轮用这个集合决定哪些 deferred 工具导出完整 schema。
+   */
+  getLoadedMcpTools(): string[] {
+    return [...this.loadedMcpTools];
+  }
+
+  /**
+   * 把一批工具名标记为已加载（结果即加载，幂等）。
+   *
+   * tool_search 命中后调用；模型随后即可看到完整 inputSchema。
+   */
+  markMcpToolsLoaded(names: string[]): void {
+    for (const name of names) this.loadedMcpTools.add(name);
+  }
+
+  /**
+   * 按工具名前缀卸载一批已加载 MCP 工具。
+   *
+   * server 被移除/断连/禁用时调用：前缀形如 `mcp__<normalizedName>`，
+   * 该 server 的所有工具（无论加载与否）都从会话集合里清掉，避免下一轮
+   * assembler 导出一个已不存在的工具名（registry 侧也会同步 unregister）。
+   * 返回被移除的名字列表，供调用方审计/事件。
+   */
+  unloadMcpToolsByPrefix(prefix: string): string[] {
+    // 用 `${prefix}__` 作边界，和 ToolRegistry.unregisterByPrefix 一致，避免
+    // `mcp__gh` 误删 `mcp__gharchive__x`。
+    const marker = `${prefix}__`;
+    const removed: string[] = [];
+    for (const name of this.loadedMcpTools) {
+      if (name.startsWith(marker)) {
+        removed.push(name);
+        this.loadedMcpTools.delete(name);
+      }
+    }
+    return removed;
+  }
+
+  // ========================================================================
   // 业务统计方法（写入 metadata）
   // ========================================================================
 
@@ -118,6 +180,8 @@ export class RunningSession {
       lastActiveAt: new Date().toISOString(),
       // 顺带把本轮期间切换的模型 flush 到 metadata（见 pendingModelMeta 说明）。
       ...(this.pendingModelMeta ?? {}),
+      // v1.0 MCP：每轮顺带持久化已加载工具集合，使 resume 后能恢复 deferred 加载状态。
+      loadedMcpTools: this.getLoadedMcpTools(),
     }, { cwd: this.cwd });
     this.pendingModelMeta = undefined;
   }
@@ -186,6 +250,57 @@ export class RunningSession {
    */
   async recordHookExecution(execution: HookExecutionLog): Promise<void> {
     await this.sessionLog.write({ type: "hook_execution", execution });
+  }
+
+  // ── v1.0 MCP 审计记录 ────────────────────────────────────────────────
+  // 这些事件都不进入 LLM 上下文（session-reader 只重建 message 事件），只用于
+  // replay 时间线和问题排查。由 AgentRuntime 在桥接 registry 监听者时调用。
+
+  async recordMcpConnect(input: {
+    serverId: string;
+    status: string;
+    transport: "stdio" | "http";
+    error?: string;
+  }): Promise<void> {
+    await this.sessionLog.write({ type: "mcp_connect", ...input });
+  }
+
+  async recordMcpDisconnect(serverId: string, reason: string): Promise<void> {
+    await this.sessionLog.write({ type: "mcp_disconnect", serverId, reason });
+  }
+
+  async recordMcpToolCall(input: {
+    serverId: string;
+    toolName: string;
+    args: Record<string, unknown>;
+    isError?: boolean;
+    resultPreview?: string;
+  }): Promise<void> {
+    await this.sessionLog.write({ type: "mcp_tool_call", ...input });
+  }
+
+  async recordMcpResourceRead(serverId: string, uri: string): Promise<void> {
+    await this.sessionLog.write({ type: "mcp_resource_read", serverId, uri });
+  }
+
+  async recordMcpError(serverId: string, message: string, kind?: string): Promise<void> {
+    await this.sessionLog.write({ type: "mcp_error", serverId, message, kind });
+  }
+
+  async recordMcpAuth(
+    serverId: string,
+    phase: "started" | "succeeded" | "failed" | "refreshed",
+    message?: string,
+  ): Promise<void> {
+    await this.sessionLog.write({ type: "mcp_auth", serverId, phase, message });
+  }
+
+  async recordMcpTrust(serverId: string, decision: "trusted" | "untrusted" | "denied"): Promise<void> {
+    await this.sessionLog.write({ type: "mcp_trust", serverId, decision });
+  }
+
+  async recordMcpElicitation(serverId: string, action: "accept" | "decline" | "cancel"): Promise<void> {
+    await this.sessionLog.write({ type: "mcp_elicitation", serverId, action });
   }
 
   /**
@@ -258,7 +373,10 @@ export class RunningSession {
     if (!this.pendingModelMeta) return;
     const meta = this.pendingModelMeta;
     this.pendingModelMeta = undefined;
-    await writeSessionMetadata(this.sessionId, meta, { cwd: this.cwd });
+    await writeSessionMetadata(this.sessionId, {
+      ...meta,
+      loadedMcpTools: this.getLoadedMcpTools(),
+    }, { cwd: this.cwd });
   }
 
   // ========================================================================

@@ -27,6 +27,8 @@ import { runDoctorCli } from "./entrypoints/cli/doctor.js";
 import { preflightOrExit } from "./entrypoints/cli/preflight.js";
 import { runConfigCommand } from "./entrypoints/cli/config/run.js";
 import { parseConfigSubcommand, resolveCwd } from "./entrypoints/cli/config/parser.js";
+import { runMcpCommand } from "./entrypoints/cli/mcp/run.js";
+import { parseMcpSubcommand } from "./entrypoints/cli/mcp/parser.js";
 import { WarpcodeError } from "./utils/errors.js";
 
 async function main(): Promise<void> {
@@ -37,6 +39,15 @@ async function main(): Promise<void> {
   if (rawArgs[0] === "config") {
     const cwd = resolveCwd(rawArgs);
     const exitCode = await runConfigCommand(parseConfigSubcommand(rawArgs.slice(1), cwd));
+    process.exitCode = exitCode;
+    return;
+  }
+
+  // `warpcode mcp ...` 子命令：MCP server 无头管理（list/add/remove/trust/auth/call/...）。
+  // 同样在交互会话 parser 之前拦截；需要连接的子命令内部用独立 MCP controller，不需要 model/key。
+  if (rawArgs[0] === "mcp") {
+    const cwd = resolveCwd(rawArgs);
+    const exitCode = await runMcpCommand(parseMcpSubcommand(rawArgs.slice(1), cwd));
     process.exitCode = exitCode;
     return;
   }

@@ -18,17 +18,23 @@ import { resolvePermissionPolicy } from "../permissions/config.js";
 import { buildProviderRegistry } from "../llm/factory.js";
 import { listCatalogProviders, getCatalogProvider } from "./catalog/index.js";
 import { parseJsonc, assertValidConfig } from "./schema.js";
-import { mergeConfigs, type MergedConfig } from "./merge.js";
+import { mergeConfigs, mergeMcpServers, type MergedConfig, type SourcedMcpServer } from "./merge.js";
 import { interpolateEnvVars } from "./interpolation.js";
+import { interpolateMcpStrings } from "./mcp-interpolation.js";
+import { loadMcpJson } from "./mcp-json.js";
 import { resolveCredential } from "./auth/resolve.js";
 import { globalConfigPath, projectConfigPath } from "./paths.js";
 import { parseModelRef } from "./model-ref.js";
 import {
   DEFAULT_FEATURES,
+  DEFAULT_MCP_RUNTIME,
   DEFAULT_RUNTIME,
   FALLBACK_CONTEXT_WINDOW,
   type Config,
+  type McpServerConfig,
   type ResolvedConfig,
+  type ResolvedMcpConfig,
+  type ResolvedMcpServerConfig,
   type ResolvedProviderConfig,
 } from "./types.js";
 
@@ -54,7 +60,14 @@ export function loadConfig(options: LoadConfigOptions = {}): ResolvedConfig {
   const merged = mergeConfigs(listCatalogProviders(), globalConfig, projectConfig);
   applyEnvOverrides(merged);
 
+  // 读取只读的标准 .mcp.json（生态共享文件，Warpcode 不写）。非法格式只 warn 不抛，
+  // 信任审批是第二道防线——未信任的项目级 server 不会被连接。
+  const mcpJson = loadMcpJson(cwd);
+  for (const w of mcpJson.warnings) console.warn(`[config] ${w}`);
+
   const providers = resolveProviders(merged, options.authPath, options.quiet ?? false);
+  const mcp = resolveMcp(globalConfig, projectConfig, mcpJson.servers, cwd);
+
   const config: ResolvedConfig = {
     model: merged.model ?? "",
     providers,
@@ -64,6 +77,7 @@ export function loadConfig(options: LoadConfigOptions = {}): ResolvedConfig {
     features: { ...DEFAULT_FEATURES, ...merged.features },
     runtime: { ...DEFAULT_RUNTIME, ...merged.runtime },
     ...(merged.webSearch ? { webSearch: merged.webSearch } : {}),
+    mcp,
   };
 
   validateModelRefs(config);
@@ -84,6 +98,74 @@ function readConfigFile(path: string, label: string): Config | undefined {
 
   const parsed = parseJsonc(text, path);
   return assertValidConfig(parsed);
+}
+
+/**
+ * 合并三源 MCP server、完成 env/header 的 {env:}/${env:} 插值、归约默认值，
+ * 产出内核消费的 ResolvedMcpConfig。
+ *
+ * - stdio：args 默认 []、env 默认 {}、cwd 缺省 workspace root、enabled 默认 true；
+ * - http：headers 默认 {}、enabled 默认 true；
+ * - 插值缺失变量替空串并 warn（不抛错，让启动继续，交由连接期/信任期暴露）。
+ */
+function resolveMcp(
+  globalConfig: Config | undefined,
+  projectConfig: Config | undefined,
+  mcpJsonServers: Record<string, McpServerConfig>,
+  workspaceRoot: string,
+): ResolvedMcpConfig {
+  const { servers: sourced, runtime } = mergeMcpServers(
+    globalConfig?.mcp,
+    projectConfig?.mcp,
+    mcpJsonServers,
+  );
+
+  const resolved: Record<string, ResolvedMcpServerConfig> = {};
+  for (const [id, server] of Object.entries(sourced)) {
+    resolved[id] = resolveMcpServer(id, server, workspaceRoot);
+  }
+
+  return {
+    servers: resolved,
+    runtime: { ...DEFAULT_MCP_RUNTIME, ...runtime },
+  };
+}
+
+function resolveMcpServer(
+  id: string,
+  server: SourcedMcpServer,
+  workspaceRoot: string,
+): ResolvedMcpServerConfig {
+  const base = { id, source: server.source };
+
+  if (server.transport === "stdio") {
+    // env 插值统一支持 ${env:VAR}（推荐）与旧语法 {env:VAR}（向后兼容）。
+    const envResult = interpolateMcpStrings(server.env ?? {}, `mcp.servers.${id}.env`);
+    for (const w of envResult.warnings) console.warn(`[config] ${w.message}`);
+
+    return {
+      ...base,
+      transport: "stdio",
+      command: server.command,
+      args: server.args ? [...server.args] : [],
+      env: envResult.value,
+      ...(server.cwd ? { cwd: server.cwd } : { cwd: workspaceRoot }),
+      enabled: server.enabled ?? true,
+    };
+  }
+
+  // http
+  const headerResult = interpolateMcpStrings(server.headers ?? {}, `mcp.servers.${id}.headers`);
+  for (const w of headerResult.warnings) console.warn(`[config] ${w.message}`);
+
+  return {
+    ...base,
+    transport: "http",
+    url: server.url,
+    headers: headerResult.value,
+    enabled: server.enabled ?? true,
+    ...(server.oauth ? { oauth: server.oauth } : {}),
+  };
 }
 
 /** 把每个合并后的 ProviderConfig 解析成运行时 ResolvedProviderConfig。 */

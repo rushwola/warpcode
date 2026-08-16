@@ -138,6 +138,30 @@ export type ToolDefinition<Input = unknown> = {
   isConcurrencySafe: boolean;
 
   /**
+   * v1.0 MCP：标记为 deferred 工具。
+   *
+   * deferred 工具默认**不**出现在模型请求的 tools 数组里，只在延迟清单段列名；
+   * 模型通过 `tool_search` 加载后，工具名进入会话级 loaded 集合，下一轮才以完整
+   * schema 导出。非 deferred 工具始终导出。内置工具不设此字段（等同 false）。
+   */
+  deferred?: boolean;
+
+  /**
+   * v1.0 MCP：工具被 server 标注为破坏性（destructiveHint=true）。
+   *
+   * 权限门据此**始终强制确认**，即使在 bypassPermissions 下也不静默放行
+   * （与 write_memory / dangerous bash 同属硬安全护栏）。内置工具不设此字段。
+   */
+  destructive?: boolean;
+
+  /**
+   * v1.0 MCP：工具所属 server 的配置 id（仅 MCP 投影工具设置）。
+   *
+   * 供权限门做"本会话信任该 server 的全部工具"粒度放行，以及 UI 展示来源。
+   */
+  mcpServerId?: string;
+
+  /**
    * 可选预执行阶段。
    *
    * 有副作用且需要 preview 的工具应实现 prepare，返回 PreparedToolAction；prepare 不应写文件

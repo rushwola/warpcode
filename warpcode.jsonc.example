@@ -24,10 +24,10 @@
       "name": "Internal Gateway",
       "api": "openai-compatible",
       "baseURL": "https://llm.internal.example.com/v1",
-      // 密钥从环境变量读取（{env:VAR} 插值只允许出现在 request.headers/body）。
+      // 密钥从环境变量读取（${env:VAR} 插值只允许出现在 request.headers/body）。
       "env": ["INTERNAL_LLM_KEY"],
       "request": {
-        "headers": { "X-API-Key": "{env:INTERNAL_LLM_KEY}" }
+        "headers": { "X-API-Key": "${env:INTERNAL_LLM_KEY}" }
       }
     },
 
@@ -60,11 +60,32 @@
     "shell": "auto",
     "contextWindow": null,
     "contextDebug": false
-  }
+  },
 
   // 网络检索（可选；features.webSearch 为 true 时生效）。
   // "webSearch": {
   //   "provider": "tavily",
   //   "credentialRef": "tavily"
+  // },
+
+  // MCP servers（可选）。项目级 server 首次连接需信任审批；详见 docs/mcp.md。
+  // "mcp": {
+  //   "runtime": {
+  //     "deferThreshold": 4000,      // MCP schema token 上限；-1 不看；0 强制全 defer
+  //     "deferToolCountCap": 25      // 实体化后工具总数上限（含内置）；-1 不看数量
+  //   },
+  //   "servers": {
+  //     // stdio：有 command 即推断为 stdio，transport 字段可省（和 .mcp.json 一致）。
+  //     // 本地子进程不经 shell 直接 spawn，env 只透传声明项 + 最小基线。
+  //     "fs": {
+  //       "command": "npx",
+  //       "args": ["-y", "@modelcontextprotocol/server-filesystem", "/path/to/repo"]
+  //     },
+  //     // http：有 url 即推断为 http。配 oauth 走浏览器授权（token 存 auth.json）。
+  //     "linear": {
+  //       "url": "https://mcp.linear.app/mcp",
+  //       "oauth": {}
+  //     }
+  //   }
   // }
 }

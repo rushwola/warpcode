@@ -28,6 +28,13 @@ export type SessionMetadata = {
     outputTokens: number;
     totalTokens: number;
   };
+  /**
+   * v1.0 MCP：本会话已从 deferred 实体化的 MCP 工具全名。
+   *
+   * resume 时读回，经"工具仍在注册表且 server 在线"过滤后传给 RunningSession，
+   * 使跨会话恢复后已加载工具的 schema 仍能继续导出。缺失字段视为空数组（旧会话）。
+   */
+  loadedMcpTools?: string[];
 };
 
 /**

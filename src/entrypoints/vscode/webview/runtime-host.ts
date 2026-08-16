@@ -9,7 +9,7 @@
 
 import { createRuntime, readSessionMetadata } from "../../../runtime/index.js";
 import { log, error } from "../logger.js";
-import type { AgentRuntime } from "../../../runtime/index.js";
+import type { AgentRuntime, OAuthHostServices, McpService } from "../../../runtime/index.js";
 import type {
   PermissionPrompt,
   PermissionMode,
@@ -21,7 +21,10 @@ import type {
   LlmMessage,
   SessionMetadata,
   TurnStatus,
+  McpServerView,
+  McpElicitationRequest,
 } from "../../../runtime/types.js";
+import type { McpToolDescriptor } from "../../../runtime/index.js";
 import type { UiSettings } from "../ui-settings.js";
 
 /** UI 设置在消息中传输的格式（与 UiSettings 同形，这里单独定义是为了
@@ -38,6 +41,10 @@ export type HostToWebviewMessage =
       toolCallId: string;
       name: string;
       input: unknown;
+      /** v1.0 MCP：MCP 工具的展示元数据（server 名、destructive 红框、readOnly）。 */
+      mcp?: { server: string; normalizedName: string; destructive: boolean; readOnly: boolean };
+      /** v1.0 MCP：MCP 工具执行进度（server 经 notifications/progress 回推）。 */
+      progress?: unknown;
     }
   | {
       type: "tool_finished";
@@ -109,7 +116,27 @@ export type HostToWebviewMessage =
   /** 对 get_ui_settings 的响应，返回 UI 外观设置。 */
   | { type: "ui_settings_data"; settings: UiSettingsPayload }
   /** UI 设置保存成功。 */
-  | { type: "ui_settings_saved" };
+  | { type: "ui_settings_saved" }
+  /**
+   * v1.0 MCP：server 列表快照（runtime 启动后下发一次，状态变化时增量下发）。
+   * 每个条目带脱敏 server 视图 + 该 server 当前工具描述符。
+   */
+  | {
+      type: "mcp_servers";
+      servers: Array<{ server: McpServerView; tools: McpToolDescriptor[] }>;
+    }
+  /** v1.0 MCP：单个 server 状态变化（mcpServerStatus 桥接，tools 随附当前清单）。 */
+  | {
+      type: "mcp_server_status";
+      server: McpServerView;
+      tools: McpToolDescriptor[];
+    }
+  /** v1.0 MCP：server 工具清单变化（tools/list_changed）。 */
+  | { type: "mcp_tools_changed"; serverId: string; tools: McpToolDescriptor[] }
+  /** v1.0 MCP：server 发起 elicitation 表单请求（内联渲染在输入区上方）。 */
+  | { type: "mcp_elicitation"; request: McpElicitationRequest }
+  /** v1.0 MCP：授权流程启动（浏览器已打开），UI 给"完成授权"提示。 */
+  | { type: "mcp_auth_started"; serverId: string; authUrl: string };
 
 /** Messages sent from the webview to the runtime host. */
 export type WebviewToHostMessage =
@@ -151,7 +178,27 @@ export type WebviewToHostMessage =
   | { type: "save_ui_settings"; settings: Partial<UiSettingsPayload> }
   /** Webview 加载完成后主动发送，host 据此回发 initial_state。
    *  用请求-响应模式替代 host 主动推送，保证 Cmd+R 重载后也能拿到初始数据。 */
-  | { type: "webview_ready" };
+  | { type: "webview_ready" }
+  // ── v1.0 MCP 管理面 ──
+  /** 请求当前 MCP server 列表快照（面板打开时拉取）。 */
+  | { type: "mcp_list" }
+  | { type: "mcp_refresh" }
+  | { type: "mcp_connect"; id: string }
+  | { type: "mcp_disconnect"; id: string }
+  | { type: "mcp_enable"; id: string }
+  | { type: "mcp_disable"; id: string }
+  | { type: "mcp_trust"; id: string; scope: "persist" | "session" }
+  | { type: "mcp_deny"; id: string }
+  | { type: "mcp_authenticate"; id: string }
+  /** 应答一个 elicitation 表单（requestId 关联）。 */
+  | {
+      type: "mcp_elicitation_response";
+      requestId: string | number;
+      response:
+        | { action: "accept"; values: Record<string, unknown> }
+        | { action: "decline" }
+        | { action: "cancel" };
+    };
 
 export class VscodeRuntimeHost {
   private runtime: AgentRuntime | undefined;
@@ -180,6 +227,24 @@ export class VscodeRuntimeHost {
    */
   private initialModelRef: string | undefined;
   private initialPermissionMode: PermissionMode | undefined;
+  /**
+   * v1.0 MCP：宿主注入的 OAuth 服务（VSCode 用 registerUriHandler 接回调、
+   * env.openExternal 开浏览器）。进程级单例，跨 runtime 重建复用，在 createRuntime 时透传。
+   */
+  private readonly hostServices: OAuthHostServices | undefined;
+  /**
+   * v1.0 MCP：扩展级常驻服务。createRuntime 时透传，runtime 只 attach 自己的
+   * ToolRegistry（不重连、不随 close 销毁）。由 provider 持有，跨本 host 实例复用。
+   */
+  private readonly mcpService: McpService | undefined;
+  /**
+   * v1.0 MCP：待应答的 elicitation 表单，keyed by requestId。respond 回调由 runtime 持有，
+   * 不能跨 postMessage 序列化；webview 提交时 host 按 requestId 找回并调用。
+   */
+  private readonly pendingElicitations = new Map<
+    string | number,
+    (response: unknown) => void
+  >();
 
   constructor(
     private readonly cwd: string,
@@ -189,10 +254,14 @@ export class VscodeRuntimeHost {
       sessionName?: string;
       initialModelRef?: string;
       initialPermissionMode?: PermissionMode;
+      hostServices?: OAuthHostServices;
+      mcpService?: McpService;
     },
   ) {
     this.resumeSessionId = options?.resumeSessionId;
     this.newSessionName = options?.sessionName;
+    this.hostServices = options?.hostServices;
+    this.mcpService = options?.mcpService;
     // resume 以历史记录为准，忽略预选值。
     if (!options?.resumeSessionId) {
       this.initialModelRef = options?.initialModelRef;
@@ -216,6 +285,10 @@ export class VscodeRuntimeHost {
           cwd: this.cwd,
           resumeSessionId: this.resumeSessionId,
           sessionName: this.newSessionName,
+          // v1.0 MCP：注入 VSCode 的 OAuth 回调接收器（registerUriHandler）与浏览器打开器。
+          hostServices: this.hostServices,
+          // 复用扩展级常驻 MCP 服务：runtime attach 已连工具，不重连、不随 close 销毁。
+          mcpService: this.mcpService,
         });
         // 应用启动前的预选模型/权限模式。必须在 attachEventListeners 之前：此时切换不会
         // 被转发成事件，随后的 seed 消息直接读回切换后的值，UI 不会先闪默认再被覆盖。
@@ -228,6 +301,8 @@ export class VscodeRuntimeHost {
           this.initialPermissionMode = undefined;
         }
         this.attachEventListeners(this.runtime);
+        // v1.0 MCP：runtime 就绪后立即下发一次 server 列表（面板可能已打开）。
+        this.postMcpServers();
         log("runtime created, sending runtime_ready");
         this.postMessage({ type: "runtime_ready" });
         this.postMessage({ type: "mode_changed", mode: this.runtime.getPermissionMode() });
@@ -340,6 +415,65 @@ export class VscodeRuntimeHost {
       }
       case "open_file": {
         // Handled by the provider (it has access to vscode.commands), not here.
+        return;
+      }
+      case "mcp_list":
+        // runtime 未启动时回空列表；面板引导用户先发消息/配置 model 以启动 runtime。
+        this.postMcpServers();
+        return;
+      case "mcp_refresh":
+        // runtime 已启动：重连所有 failed server，并立刻推一次最新快照。
+        // runtime 未启动：仅重新下发配置兜底视图（由 provider 转发前处理，到这里通常已有 runtime）。
+        if (this.runtime) {
+          this.runtime.refreshMcpServers();
+          this.postMcpServers();
+        }
+        return;
+      case "mcp_connect":
+        if (this.runtime) await this.runtime.connectMcpServer(message.id);
+        return;
+      case "mcp_disconnect":
+        if (this.runtime) await this.runtime.disconnectMcpServer(message.id);
+        return;
+      case "mcp_enable":
+        if (this.runtime) await this.runtime.enableMcpServer(message.id);
+        return;
+      case "mcp_disable":
+        if (this.runtime) await this.runtime.disableMcpServer(message.id);
+        return;
+      case "mcp_trust":
+        if (this.runtime) {
+          await this.runtime.trustMcpServer(message.id, message.scope, true);
+        }
+        return;
+      case "mcp_deny":
+        if (this.runtime) await this.runtime.denyMcpServer(message.id);
+        return;
+      case "mcp_authenticate": {
+        if (!this.runtime) return;
+        try {
+          const result = await this.runtime.authenticateMcpServer(message.id);
+          if (result) {
+            this.postMessage({
+              type: "mcp_auth_started",
+              serverId: message.id,
+              authUrl: result.authUrl,
+            });
+          }
+        } catch (err) {
+          this.postMessage({
+            type: "error",
+            message: err instanceof Error ? err.message : String(err),
+          });
+        }
+        return;
+      }
+      case "mcp_elicitation_response": {
+        const respond = this.pendingElicitations.get(message.requestId);
+        if (respond) {
+          this.pendingElicitations.delete(message.requestId);
+          respond(message.response);
+        }
         return;
       }
     }
@@ -463,8 +597,22 @@ export class VscodeRuntimeHost {
       resolver(false);
     }
     this.pendingPermissions.clear();
+    // v1.0 MCP：取消所有未应答的 elicitation 表单（runtime 正在关闭）。
+    for (const respond of this.pendingElicitations.values()) {
+      respond({ action: "cancel" });
+    }
+    this.pendingElicitations.clear();
     void this.runtime?.close();
     this.runtime = undefined;
+  }
+
+  /** v1.0 MCP：下发一次全量 server 列表快照（脱敏）。 */
+  private postMcpServers(): void {
+    if (!this.runtime) return;
+    this.postMessage({
+      type: "mcp_servers",
+      servers: this.runtime.listMcpServers(),
+    });
   }
 
   private attachEventListeners(runtime: AgentRuntime): void {
@@ -478,11 +626,22 @@ export class VscodeRuntimeHost {
         name: call.name,
         startedAt: Date.now(),
       });
+      // v1.0 MCP：给 MCP 工具卡片附带 server badge / destructive 标记。
+      // resolveMcpTool 按工具名反查，非 MCP 工具返回 null（不附带 mcp 字段）。
+      const mcp = runtime.resolveMcpTool(call.name);
       this.postMessage({
         type: "tool_started",
         toolCallId: call.id,
         name: call.name,
         input: call.input,
+        ...(mcp ? {
+          mcp: {
+            server: mcp.serverId,
+            normalizedName: mcp.normalizedName,
+            destructive: mcp.destructive,
+            readOnly: mcp.readOnly,
+          },
+        } : {}),
       });
     });
 
@@ -573,6 +732,29 @@ export class VscodeRuntimeHost {
     // v0.21：会话模型切换（用户在选择器里选了另一个模型，或"设为默认"持久化）。
     runtime.events.on("modelChanged", (model) => {
       this.postMessage({ type: "model_changed", model });
+    });
+
+    // ── v1.0 MCP 事件桥接 ──
+    // server 状态变化：下发脱敏 server 视图 + 当前工具清单，webview 增量刷新面板。
+    runtime.events.on("mcpServerStatus", () => {
+      this.postMcpServers();
+    });
+    runtime.events.on("mcpToolsDiscovered", (serverId) => {
+      // 状态变化已会触发一次全量下发；这里单独通知 tools 变化（list_changed），
+      // 让面板在 server 仍 connected 时也能刷新工具数。
+      const all = runtime.listMcpServers();
+      const match = all.find((e) => e.server.id === serverId);
+      if (match) {
+        this.postMessage({ type: "mcp_tools_changed", serverId, tools: match.tools });
+      }
+    });
+    runtime.events.on("mcpElicitationRequested", (request, respond) => {
+      // respond 是不可序列化的回调，留在 host 侧等 webview 回传 requestId。
+      this.pendingElicitations.set(request.requestId, respond);
+      this.postMessage({ type: "mcp_elicitation", request });
+    });
+    runtime.events.on("mcpError", (serverId, message) => {
+      error(`[mcp] ${serverId}: ${message}`);
     });
 
     // 第一条用户消息自动命名会话后，runtime 发 sessionRenamed；桥接成已有的

@@ -87,3 +87,57 @@ describe("RunningSession 模型元数据延迟刷盘", () => {
     await expect(session.flushPendingModelMeta()).resolves.toBeUndefined();
   });
 });
+
+describe("RunningSession MCP deferred 工具加载状态", () => {
+  it("markMcpToolsLoaded 幂等，getLoadedMcpTools 返回副本", () => {
+    const session = new RunningSession(
+      "s1", noopLog(), 0, { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+      "/tmp",
+    );
+    expect(session.getLoadedMcpTools()).toEqual([]);
+
+    session.markMcpToolsLoaded(["mcp__s__a", "mcp__s__b"]);
+    session.markMcpToolsLoaded(["mcp__s__a"]); // 重复，幂等
+    expect(session.getLoadedMcpTools().sort()).toEqual(["mcp__s__a", "mcp__s__b"]);
+
+    // 返回副本，外部 mutate 不影响内部状态。
+    const got = session.getLoadedMcpTools();
+    got.push("mcp__s__evil");
+    expect(session.getLoadedMcpTools()).not.toContain("mcp__s__evil");
+  });
+
+  it("unloadMcpToolsByPrefix 只清该前缀的已加载工具，返回被清名单", () => {
+    const session = new RunningSession(
+      "s1", noopLog(), 0, { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+      "/tmp",
+    );
+    session.markMcpToolsLoaded([
+      "mcp__gh__a", "mcp__gh__b", "mcp__linear__c", "read_file",
+    ]);
+
+    const removed = session.unloadMcpToolsByPrefix("mcp__gh").sort();
+    expect(removed).toEqual(["mcp__gh__a", "mcp__gh__b"]);
+    expect(session.getLoadedMcpTools().sort()).toEqual(["mcp__linear__c", "read_file"]);
+
+    // 对不存在前缀幂等。
+    expect(session.unloadMcpToolsByPrefix("mcp__nope")).toEqual([]);
+  });
+
+  it("recordTurn 把 loadedMcpTools 写进 metadata", async () => {
+    const cwd = await makeCwd();
+    const session = await makeSession(cwd);
+    session.markMcpToolsLoaded(["mcp__s__a", "mcp__s__b"]);
+    await session.recordTurn();
+
+    const meta = await readSessionMetadata("s1", { cwd });
+    expect(meta?.loadedMcpTools?.sort()).toEqual(["mcp__s__a", "mcp__s__b"]);
+  });
+
+  it("构造期 initialLoadedMcpTools 恢复已加载集合", () => {
+    const session = new RunningSession(
+      "s1", noopLog(), 3, { inputTokens: 1, outputTokens: 2, totalTokens: 3 },
+      "/tmp", [], ["mcp__s__a"],
+    );
+    expect(session.getLoadedMcpTools()).toEqual(["mcp__s__a"]);
+  });
+});

@@ -143,6 +143,7 @@ describe("Hooks lifecycle integration", () => {
       sessionId: "test-session",
       sessionLog: { close: async () => {} },
       getTodos: () => [],
+      getLoadedMcpTools: () => [],
       recordMessage: async () => {},
       recordToolCall: async () => {},
       recordToolResult: async () => {},

@@ -76,6 +76,7 @@ function stubRunningSession(): RunningSession {
     sessionId: "test-session",
     sessionLog: { close: async () => {} },
     getTodos: () => [],
+    getLoadedMcpTools: () => [],
     recordMessage: async () => {},
     recordMessages: async () => {},
     recordToolCall: async () => {},

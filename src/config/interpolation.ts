@@ -1,8 +1,12 @@
 /**
- * 受限 `{env:VAR}` 插值。
+ * 受限环境变量插值。
  *
- * Provider 配置的 request.headers / request.body 里允许写 `{env:VAR}`，在加载期
- * 一次性替换成环境变量字面值。例如自建网关需要 `X-Org: "{env:ORG_ID}"`。
+ * Provider 配置的 request.headers / request.body 里允许写 `${env:VAR}`，在加载期
+ * 一次性替换成环境变量字面值。例如自建网关需要 `X-Org: "${env:ORG_ID}"`。
+ *
+ * 统一语法：v1.0 起所有配置（provider headers/body 与 MCP env/headers）统一使用
+ * `${env:VAR}`（与 .mcp.json 生态标准、POSIX shell 习惯一致）；旧的 `{env:VAR}`
+ * 仍向后兼容、继续识别，但文档/模板只教 `${env:VAR}`。
  *
  * 安全边界：
  * - 插值只对白名单字段路径生效（request.headers.* / request.body.*），不对任意
@@ -19,10 +23,11 @@ export type InterpolationWarning = {
   message: string;
 };
 
-const PLACEHOLDER_RE = /\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g;
+/** 同时匹配 `${env:VAR}`（推荐）和 `{env:VAR}`（旧语法，向后兼容）。 */
+const PLACEHOLDER_RE = /\$\{env:([A-Za-z_][A-Za-z0-9_]*)\}|\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g;
 
 /**
- * 对一个对象里的所有字符串值做 {env:VAR} 替换。
+ * 对一个对象里的所有字符串值做环境变量插值替换。
  *
  * @param obj 要处理的 headers / body 对象（会被浅拷贝，不改原对象）
  * @param basePath 配置路径前缀，用于 warning 定位
@@ -48,7 +53,9 @@ function interpolateValue(
   warnings: InterpolationWarning[],
 ): unknown {
   if (typeof raw === "string") {
-    return raw.replace(PLACEHOLDER_RE, (match, varName: string) => {
+    return raw.replace(PLACEHOLDER_RE, (match, dollarVar: string, braceVar: string) => {
+      // 两个分支二选一：`${env:VAR}` 走 dollarVar，`{env:VAR}` 走 braceVar。
+      const varName = dollarVar ?? braceVar;
       const resolved = process.env[varName];
       if (resolved === undefined || resolved === "") {
         warnings.push({

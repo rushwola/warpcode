@@ -59,8 +59,31 @@ export class PermissionGate {
    */
   private prePlanMode: PermissionMode | null = null;
 
+  /**
+   * v1.0 MCP：本会话内被"信任该 server 全部工具"放行的 server id 集合（内存态，不落盘）。
+   *
+   * 用户在 MCP 工具确认卡片里选"本次会话允许该 server 的所有工具"后加入；新会话清空。
+   * 它只跳过**确认**，不跳过硬安全护栏（destructive 工具仍强制确认，见 checkToolCall）。
+   */
+  private readonly trustedMcpServers = new Set<string>();
+
   constructor(private readonly policy: PermissionPolicy) {
     this.mode = policy.mode;
+  }
+
+  /**
+   * v1.0 MCP：把某个 MCP server 加入本会话信任集合。
+   *
+   * 由入口层在用户对 mcp_confirm 提示选择"信任整个 server"后调用。只影响当前会话，
+   * 不写磁盘，与跨会话的 server 信任（mcp-trust.json 控制是否连接）是两层不同的东西。
+   */
+  trustMcpServerForSession(serverId: string): void {
+    this.trustedMcpServers.add(serverId);
+  }
+
+  /** 本会话是否已信任该 server 的全部非破坏性工具。 */
+  isMcpServerTrustedForSession(serverId: string): boolean {
+    return this.trustedMcpServers.has(serverId);
   }
 
   /** 当前 Runtime 的权限模式，供 Hook 信任门、agent loop 等判断当前状态。 */
@@ -152,11 +175,55 @@ export class PermissionGate {
      * 先查找显式规则。
      *
      * 如果配置中已经声明某个工具应该 allow / confirm / deny，就优先使用配置规则。
+     * v1.0：规则匹配支持单层通配（`mcp__github__*` 匹配该 server 下所有工具，但不跨 `__`）。
      */
     const rule = findMatchingRule(this.policy.rules, input.toolName);
 
     /**
+     * v1.0 MCP：破坏性工具的硬安全地板。
+     *
+     * destructiveHint 的 MCP 工具（删数据、发不可逆外部动作）始终强制确认——即使用户配了
+     * allow 规则或处于 bypassPermissions，也不静默放行（显式 deny 仍优先）。dontAsk 无法
+     * 询问，直接拒绝。这与 write_memory / dangerous bash 同属"任何模式都不能跳过"的护栏。
+     */
+    if (isMcpTool(input.toolName) && input.destructive) {
+      if (rule?.behavior === "deny" || this.mode === "dontAsk") {
+        return {
+          behavior: "deny",
+          message:
+            "Destructive MCP tool requires user confirmation and cannot run without it.",
+          decisionReason: "tool_call_denied_mcp_destructive",
+        };
+      }
+      return {
+        behavior: "confirm",
+        message: `MCP tool "${input.toolName}" is marked destructive and may make irreversible changes.`,
+        decisionReason: "tool_call_requires_confirmation_mcp_destructive",
+      };
+    }
+
+    /**
+     * v1.0 MCP：本会话已信任整个 server 的非破坏性工具，直接放行。
+     *
+     * 这是用户在确认卡片里显式选择"本会话信任该 server"后的降级路径，作用域仅限当前
+     * Runtime 实例（内存态）；destructive 工具在上一块已被强制确认，到不了这里。
+     */
+    if (
+      isMcpTool(input.toolName) &&
+      input.mcpServerId &&
+      this.trustedMcpServers.has(input.mcpServerId)
+    ) {
+      return {
+        behavior: "allow",
+        decisionReason: "tool_call_allowed_mcp_server_session_trust",
+      };
+    }
+
+    /**
      * 如果没有显式规则，则用工具只读标记作为兜底：只读工具默认 allow，非只读工具默认 confirm。
+     *
+     * v1.0 MCP：readOnlyHint 的 MCP 工具在 default 模式下随只读工具默认 allow（探索零摩擦）；
+     * 非只读 MCP 工具默认 confirm。显式规则可覆盖这一兜底。
      */
     const baseBehavior = rule?.behavior ?? (input.isReadOnly ? "allow" : "confirm");
 
@@ -400,11 +467,35 @@ function checkBashRisk(
 
 function findMatchingRule(rules: ResolvedPermissionRule[], toolName: string): ResolvedPermissionRule | undefined {
   /**
-   * v0.5 先只按 tool 名匹配，保持规则系统简单可测。
+   * v1.0：支持工具名通配规则。
    *
-   * PermissionRule.pattern 已预留给后续 path / bash command 级别的细粒度匹配。
+   * - 精确名（read_file、bash）原样匹配；
+   * - `*` 匹配"单层"字符：不跨越 `__` 边界，因此 `mcp__github__*` 命中该 server 下的
+   *   `mcp__github__create_issue`，但不会误中 `mcp__github__sub__x`（更不会跨 server）。
+   *   这与工具名按 `__` 分段的约定一致，避免一条通配规则放大到所有 MCP server。
+   * 先精确匹配优先，再按顺序找第一条通配命中，保证可预测。
    */
-  return rules.find((rule) => rule.tool === toolName);
+  const exact = rules.find((rule) => rule.tool === toolName);
+  if (exact) return exact;
+  return rules.find((rule) => rule.tool.includes("*") && matchToolGlob(rule.tool, toolName));
+}
+
+/** 判断工具名是否匹配通配模式；`*` 匹配除 `__` 段边界外的任意字符。 */
+function matchToolGlob(pattern: string, toolName: string): boolean {
+  // 把 pattern 转成正则：`*` → [^]*? 但不跨越 "__"。逐字符转义其余元字符。
+  const regex =
+    "^" +
+    pattern
+      .split("*")
+      .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
+      .join("(?:(?!__).)*") +
+    "$";
+  return new RegExp(regex).test(toolName);
+}
+
+/** 判断工具名是否是 MCP 投影工具（mcp__<server>__<tool>）。 */
+function isMcpTool(toolName: string): boolean {
+  return toolName.startsWith("mcp__");
 }
 
 function applyMode(input: {

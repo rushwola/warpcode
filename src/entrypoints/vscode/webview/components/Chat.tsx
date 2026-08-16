@@ -4,18 +4,20 @@
 
 import { h, Fragment } from "preact";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
-import type { PermissionPrompt, PermissionMode, TodoItem } from "../../../../runtime/types.js";
+import type { PermissionPrompt, PermissionMode, TodoItem, McpElicitationRequest, McpServerView } from "../../../../runtime/types.js";
 // components/ → webview/ → vscode/ → entrypoints/ → src/ → runtime/types
 import type { TimelineItem, ToolItem } from "./types.js";
 import { ToolCard } from "./ToolCard.js";
 import { TodoPanel } from "./TodoPanel.js";
+import { McpElicitationForm } from "./McpElicitationForm.js";
 import { WelcomeMessage } from "./WelcomeMessage.js";
 import { renderMarkdown } from "../lib/markdown.js";
 import { formatClockTime } from "../lib/time.js";
-
 import { vscode as getApi } from "../lib/vscode.js";
 import { ModelSelector, type SelectableModelOption, type CurrentModel } from "./ModelSelector.js";
+
 const api = getApi();
+
 
 type Props = {
   items: TimelineItem[];
@@ -41,14 +43,21 @@ type Props = {
   onClear: () => void;
   onOpenSettings: () => void;
   onOpenHistory: () => void;
+  onOpenMcp: () => void;
   onNewSession: () => void;
+  /** v1.0 MCP：待用户填写的 elicitation 表单（null 时不渲染）。 */
+  elicitation: McpElicitationRequest | null;
+  onDismissElicitation: () => void;
+  /** v1.0 MCP：待审批的项目级 server（untrusted），在消息区顶部显示信任卡片。 */
+  untrustedServers: McpServerView[];
 };
 
 export function Chat(props: Props) {
   const {
     items, status, error, configured, permission, mode, version, sessionName, todos,
     currentModel, selectableModels, onSend, onCancel, onRespondPermission, onChangeMode,
-    onSelectModel, onSetDefaultModel, onClear, onOpenSettings, onOpenHistory, onNewSession,
+    onSelectModel, onSetDefaultModel, onClear, onOpenSettings, onOpenHistory, onOpenMcp,
+    onNewSession, elicitation, onDismissElicitation, untrustedServers,
   } = props;
   const [input, setInput] = useState("");
   const listRef = useRef<HTMLDivElement>(null);
@@ -115,23 +124,42 @@ export function Chat(props: Props) {
           key: "new",
           class: "secondary icon-btn",
           onClick: onNewSession,
-          title: "New chat",
+          "aria-label": "New chat",
+          "data-tooltip": "New chat",
         }, "+ New"),
         h("button", {
           key: "history",
           class: "secondary icon-btn",
           onClick: onOpenHistory,
-          title: "History",
+          "aria-label": "History",
+          "data-tooltip": "Chat history",
         }, "📜"),
+        h("button", {
+          key: "mcp",
+          class: "secondary icon-btn",
+          onClick: onOpenMcp,
+          "aria-label": "MCP servers",
+          "data-tooltip": "MCP servers",
+        }, "🔌"),
         h("button", {
           key: "settings",
           class: "secondary icon-btn",
           onClick: onOpenSettings,
-          title: "Settings",
+          "aria-label": "Settings",
+          "data-tooltip": "Settings",
         }, "⚙️"),
       ]),
     ]),
     h("div", { key: "msgs", ref: listRef, id: "messages" }, [
+      // v1.0 MCP：未信任的项目级 server 卡片（非抢焦，用户可信任/本次放行/拒绝）。
+      ...untrustedServers.map((s) =>
+        h(UntrustedServerCard, {
+          key: `trust-${s.id}`,
+          server: s,
+          onTrust: (scope) => api.postMessage({ type: "mcp_trust", id: s.id, scope }),
+          onDeny: () => api.postMessage({ type: "mcp_deny", id: s.id }),
+        }),
+      ),
       items.length === 0
         ? h(WelcomeMessage, { key: "welcome", version, onOpenSettings })
         : items.map((item) => renderTimelineItem(item)),
@@ -153,6 +181,14 @@ export function Chat(props: Props) {
           prompt: permission.prompt,
           onApprove: () => onRespondPermission(true),
           onDeny: () => onRespondPermission(false),
+        })
+      : null,
+    // v1.0 MCP：server 发起的 elicitation 表单，内联在输入区上方（非抢焦弹窗）。
+    elicitation
+      ? h(McpElicitationForm, {
+          key: "elicitation",
+          request: elicitation,
+          onClose: onDismissElicitation,
         })
       : null,
     h(TodoPanel, { key: "todos", items: todos }),
@@ -334,3 +370,32 @@ function PermissionBox(props: {
 
 // Re-export timeline item types
 export type { TimelineItem, ToolItem };
+
+/**
+ * v1.0 MCP：未信任 server 的审批卡片。
+ *
+ * 非抢焦（不弹 Modal、不抢输入焦点），展示 server id、command/url 与来源，
+ * 三个动作：Trust & Connect（持久化指纹）/ This Session（仅本次）/ Deny（拒绝并记住）。
+ */
+function UntrustedServerCard({
+  server,
+  onTrust,
+  onDeny,
+}: {
+  server: McpServerView;
+  onTrust: (scope: "persist" | "session") => void;
+  onDeny: () => void;
+}) {
+  return h("div", { class: "perm mcp-trust-card" }, [
+    h("div", { key: "t", style: "font-weight:600;margin-bottom:4px" },
+      `Trust MCP server "${server.id}"?`),
+    h("div", { key: "d", style: "font-size:12px;opacity:0.9;margin-bottom:6px" },
+      `This ${server.transport} server is declared by this project (source: ${server.source}) and has not been approved yet. It can run tools on your behalf.`),
+    h("pre", { key: "ep", class: "diff", style: "margin:4px 0" }, server.endpoint),
+    h("div", { key: "actions", style: "margin-top:8px;display:flex;gap:6px;flex-wrap:wrap" }, [
+      h("button", { key: "persist", onClick: () => onTrust("persist") }, "Trust & Connect"),
+      h("button", { key: "session", class: "secondary", onClick: () => onTrust("session") }, "This Session"),
+      h("button", { key: "deny", class: "secondary", onClick: onDeny }, "Deny"),
+    ]),
+  ]);
+}

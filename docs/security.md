@@ -1,6 +1,6 @@
 # 安全说明
 
-> 最后更新：warpcode v0.21
+> 最后更新：warpcode v1.0
 
 Warpcode 会执行 shell 命令、读写文件、访问网络。理解它的安全模型能帮你决定在什么场景下使用它。
 
@@ -37,6 +37,17 @@ Warpcode 的所有工具调用都经过 `PermissionGate`：
 - **AGENTS.md** 是项目指令，会被注入 system prompt——只在你信任的项目里启用，不要随便 `cd` 到不可信仓库
 - **项目 Skills**（`.warpcode/skills/`）可注入提示词，但脚本执行仍走 bash 工具 + 权限确认
 - **Hooks**（`.warpcode/hooks.json`）能在生命周期点执行命令——加载时需要信任确认。不要在不信任的项目里批准 hook
+
+## MCP 的信任与副作用边界
+
+[Model Context Protocol](mcp.md) 让外部 server 提供工具，攻击面更大，因此有专门护栏：
+
+- **项目级 server 首次连接需审批**：`.mcp.json` 进 git，恶意仓库可声明 stdio server 执行任意命令。项目级 server 启动是 `untrusted`，必须经你信任后才连接；信任基于指纹（stdio = command+args，http = url），command/args/url 变化会重新审批。全局配置的 server 视为你自有、直接连接。
+- **破坏性工具硬地板**：标注 `destructiveHint` 的 MCP 工具始终强制确认，即使用户配了 allow 规则或处于 `bypassPermissions`（YOLO）模式也不静默放行；`dontAsk` 下直接拒绝。
+- **`acceptEdits` 不放行 MCP**：该模式只自动批准 `edit_file`/`write_file`，任何 `mcp__*` 工具仍按其注解确认或拒绝。
+- **结果是不可信数据**：MCP tool/resource 内容经递归 Unicode 清洗 + secret 脱敏 + 边界包裹后才进入模型上下文；stdio server 的 stderr 只进审计日志，不回灌模型。
+- **子 agent 隔离**：只读子 agent 的工具白名单不含任何 `mcp__*` 与 `tool_search`，子 agent 不能触发外部副作用。
+- **最小进程环境**：stdio server 不经 shell（`shell:false`）启动，只透传你在配置里声明的 `env` + PATH/HOME 等基线变量；OAuth token 等密钥存 auth.json（0600），不进可提交配置，VSCode 面板展示的 server 视图也剔除了 env/headers。
 
 ## 已知限制
 

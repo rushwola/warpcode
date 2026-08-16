@@ -7,7 +7,8 @@
  * 安全约束：
  * - 写入后强制 chmod 0600；若文件已存在但权限比 0600 宽松（组/其他可读），读取时拒绝
  *   并报错——防止用户误把它放进同步盘共享或误改权限导致泄漏。
- * - v0.21 只读写 `api_key` 类型；`oauth` 分支仅在类型层预留，store 不主动写入。
+ * - v0.21 只读写 `api_key` 类型；v1.0 起新增 `oauth` 类型（MCP 远程 server 的
+ *   OAuth 2.1 PKCE 令牌），由 setOAuthCredential/getOAuthCredential 读写。
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -15,6 +16,9 @@ import { dirname } from "node:path";
 import { WarpcodeError } from "../../utils/errors.js";
 import { authFilePath } from "../paths.js";
 import type { AuthFile, Credential } from "./types.js";
+
+/** 一个已存储的 OAuth 凭证（MCP 远程 server 用）。 */
+export type OAuthCredential = Extract<Credential, { type: "oauth" }>;
 
 const AUTH_VERSION = 1 as const;
 /** 0600：仅所有者可读写。 */
@@ -71,13 +75,52 @@ export function listCredentialIds(path: string = authFilePath()): string[] {
   return Object.keys(readAuthFile(path).credentials);
 }
 
-/** 取某个凭证；只返回 api_key 的明文，oauth 分支在 v0.21 不被消费。 */
+/** 取某个 api_key 凭证的明文；非 api_key 类型返回 undefined。 */
 export function getApiKey(id: string, path: string = authFilePath()): string | undefined {
   const credential = readAuthFile(path).credentials[id];
   if (credential?.type === "api_key") {
     return credential.key;
   }
   return undefined;
+}
+
+/**
+ * 取某个 OAuth 凭证（v1.0 MCP 远程 server 用）。
+ *
+ * @param id 凭证 id；约定 OAuth 凭证 id 由调用方按 server 维度派生（如 `oauth:<serverId>`）。
+ */
+export function getOAuthCredential(id: string, path: string = authFilePath()): OAuthCredential | undefined {
+  const credential = readAuthFile(path).credentials[id];
+  if (credential?.type === "oauth") {
+    return credential;
+  }
+  return undefined;
+}
+
+/**
+ * 写入/更新一个 OAuth 凭证（read-modify-write，强制 0600）。
+ *
+ * 与 setCredential(api_key) 分开：OAuth 凭证字段较多（access/refresh/过期时间/关联
+ * server/client），避免和静态 key 的简单签名混淆。
+ */
+export function setOAuthCredential(
+  id: string,
+  credential: OAuthCredential,
+  path: string = authFilePath(),
+): void {
+  if (!id || id.trim() === "") {
+    throw new WarpcodeError("Credential id must be a non-empty string.");
+  }
+  if (!credential.accessToken || credential.accessToken.trim() === "") {
+    throw new WarpcodeError("OAuth credential requires a non-empty accessToken.");
+  }
+  if (!credential.serverUrl || credential.serverUrl.trim() === "") {
+    throw new WarpcodeError("OAuth credential requires a non-empty serverUrl.");
+  }
+
+  const auth = readAuthFile(path);
+  auth.credentials[id] = credential;
+  writeAuthFile(auth, path);
 }
 
 /** 完整写入 auth.json 并 chmod 0600。 */
@@ -140,15 +183,19 @@ function validateCredential(value: unknown, where: string): Credential {
   }
 
   if (value.type === "oauth") {
-    // v0.21 仅 schema 预留：能解析通过即可，不做任何运行时消费。
-    if (typeof value.access !== "string") {
-      throw new WarpcodeError(`Invalid credential at ${where}: oauth requires an "access" string.`);
+    if (typeof value.accessToken !== "string" || value.accessToken.trim() === "") {
+      throw new WarpcodeError(`Invalid credential at ${where}: oauth requires a non-empty "accessToken".`);
+    }
+    if (typeof value.serverUrl !== "string" || value.serverUrl.trim() === "") {
+      throw new WarpcodeError(`Invalid credential at ${where}: oauth requires a non-empty "serverUrl".`);
     }
     return {
       type: "oauth",
-      access: value.access,
-      ...(typeof value.refresh === "string" ? { refresh: value.refresh } : {}),
+      accessToken: value.accessToken,
+      serverUrl: value.serverUrl,
+      ...(typeof value.refreshToken === "string" ? { refreshToken: value.refreshToken } : {}),
       ...(typeof value.expiresAt === "string" ? { expiresAt: value.expiresAt } : {}),
+      ...(typeof value.clientId === "string" ? { clientId: value.clientId } : {}),
     };
   }
 

@@ -1,6 +1,6 @@
 import type { LlmToolCallContent, LlmToolResultContent } from "../llm/provider.js";
 import { PermissionGate } from "../permissions/gate.js";
-import type { PermissionDecision } from "../permissions/types.js";
+import type { PermissionDecision, PermissionPrompt } from "../permissions/types.js";
 import type { PreparedToolAction, ToolContext, ToolExecutionContext, ToolResult } from "./types.js";
 import { ToolRegistry } from "./registry.js";
 
@@ -76,6 +76,9 @@ export class ToolExecutor {
       toolName: toolCall.name,
       toolInput: toolCall.input,
       isReadOnly: tool.isReadOnly,
+      // v1.0 MCP：把投影工具上的破坏性标记 / server id 透传给权限门做分类。
+      destructive: tool.destructive,
+      mcpServerId: tool.mcpServerId,
     });
 
     if (decision.behavior === "deny") {
@@ -126,7 +129,10 @@ export class ToolExecutor {
          * 这类工具通常是只读工具，或者未来某些不需要 preview 的简单工具。如果权限策略要求
          * confirm，executeRunnableToolAction 会生成通用确认提示；否则直接调用 run。
          */
-        result = await this.executeRunnableToolAction(toolCall.name, tool.run, toolCall.input, decision, context);
+        result = await this.executeRunnableToolAction(toolCall.name, tool.run, toolCall.input, decision, context, {
+          mcpServerId: tool.mcpServerId,
+          destructive: tool.destructive,
+        });
       } else {
         /**
          * ToolDefinition 至少应该实现 prepare 或 run 之一。
@@ -160,19 +166,36 @@ export class ToolExecutor {
     input: Record<string, unknown>,
     decision: PermissionDecision,
     context: ToolExecutionContext,
+    mcpMeta: { mcpServerId?: string; destructive?: boolean } = {},
   ): Promise<ToolResult> {
     /**
      * run-only 工具没有 prepared action，因此如果权限决策要求 confirm，ToolExecutor 只能生成
      * 通用确认提示。只读工具默认 allow，不会走到这里；这里主要服务未来“无需 preview 但仍需确认”的工具。
+     *
+     * v1.0 MCP：MCP 投影工具走 run-only，确认时构造 mcp_confirm 卡片（带来源/参数/破坏性标记），
+     * 并支持用户选择"本会话信任该 server"→ gate.trustMcpServerForSession。
      */
     if (decision.behavior === "confirm") {
-      const approval = await context.requestPermission({
-        toolName,
-        message: decision.message,
-      });
+      const isMcp = toolName.startsWith("mcp__") && mcpMeta.mcpServerId;
+      const prompt: PermissionPrompt = isMcp
+        ? {
+            kind: "mcp_confirm",
+            toolName,
+            message: decision.message,
+            mcpServerId: mcpMeta.mcpServerId,
+            mcpDestructive: mcpMeta.destructive,
+            mcpArguments: input,
+          }
+        : { toolName, message: decision.message };
+
+      const approval = await context.requestPermission(prompt);
 
       if (approval.status === "rejected") {
         return createUserRejectedResult(toolName, decision);
+      }
+      // 用户选择"本会话信任该 server"：记入 gate，后续该 server 非破坏性工具直接放行。
+      if (isMcp && approval.trustServerForSession && mcpMeta.mcpServerId) {
+        this.permissionGate.trustMcpServerForSession(mcpMeta.mcpServerId);
       }
     }
 

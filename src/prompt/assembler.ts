@@ -26,6 +26,7 @@ import { prepareForInference } from "../working-memory/context.js";
 import { injectPlanModeNotice } from "../working-memory/plan-mode/inject.js";
 import { injectTodoState } from "../working-memory/todo/inject.js";
 import type { TodoItem } from "../working-memory/todo/types.js";
+import { injectMcpState, type McpPromptSource } from "./mcp-section.js";
 import type { ModelInput } from "./types.js";
 
 /**
@@ -55,6 +56,18 @@ export interface AssembleModelInputOptions {
   tools: ToolRegistry;
   /** 当前 todo state（从 RunningSession 获取） */
   todos: TodoItem[];
+  /**
+   * v1.0 MCP（可选）：MCP 注入数据来源。
+   *
+   * 未配置 MCP 时不传；配置了则由 McpRegistry 实现，assembler 用它结合
+   * 会话级已加载集合决定本轮导出哪些 MCP schema、是否追加延迟清单尾消息。
+   */
+  mcpSource?: McpPromptSource;
+  /**
+   * v1.0 MCP：本会话已从 deferred 实体化的工具全名集合（从 RunningSession 获取）。
+   * 未配置 MCP 时可省略。
+   */
+  loadedMcpTools?: Set<string>;
   /**
    * 当前权限模式（从 PermissionGate 获取）。
    *
@@ -129,8 +142,22 @@ export function assembleModelInput(
     injectedDynamicSections.push("plan-mode");
   }
 
+  // 3.6 v1.0 MCP：计算本轮 MCP 注入。
+  // mcpSource 结合自适应阈值决定：导出哪些 MCP 工具的完整 schema（effectiveLoaded），
+  // 以及是否追加"延迟清单 + server instructions"尾消息。必须在裁剪之后、导出工具之前。
+  let effectiveLoadedMcpTools: Set<string> | undefined;
+  if (options.mcpSource) {
+    const sessionLoaded = options.loadedMcpTools ?? new Set<string>();
+    const { effectiveLoaded, injection } = options.mcpSource.buildInjection(sessionLoaded);
+    effectiveLoadedMcpTools = effectiveLoaded;
+    const before = messages;
+    messages = injectMcpState(messages, injection);
+    if (messages !== before) injectedDynamicSections.push("mcp");
+  }
+
   // 4. 导出工具 schema
-  const llmTools: LlmToolDefinition[] = options.tools.toLlmToolDefinitions();
+  // 非 deferred 工具始终导出；deferred（MCP）工具仅当名字在已加载集合中才导出。
+  const llmTools: LlmToolDefinition[] = options.tools.toLlmToolDefinitions(effectiveLoadedMcpTools);
 
   // 5. 返回组装结果
   // meta.injectedDynamicSections 记录本轮注入了哪些动态段（"todo" / "plan-mode"），

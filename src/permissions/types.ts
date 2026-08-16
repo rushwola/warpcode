@@ -137,16 +137,25 @@ export type PermissionCheckInput = {
   toolInput: Record<string, unknown>;
   /** ToolDefinition 上声明的只读标记；没有明确规则时只读工具通常默认 allow。 */
   isReadOnly: boolean;
+  /**
+   * v1.0 MCP：server 标注的破坏性工具（destructiveHint）。
+   * 命中时强制确认，dontAsk 下拒绝，且不被 bypassPermissions 静默放行。
+   */
+  destructive?: boolean;
+  /** v1.0 MCP：工具所属 server id（仅 MCP 工具存在），用于会话级 server 放行。 */
+  mcpServerId?: string;
 };
 
 export type PermissionPrompt = {
   /**
    * 权限提示类别。
    *
-   * `tool` 是普通工具确认；`hook_trust` 表示是否信任当前项目配置的自动命令。
+   * `tool` 是普通工具确认；`hook_trust` 表示是否信任当前项目配置的自动命令；
+   * `mcp_confirm` 是 MCP 工具调用确认（卡片展示 server/参数，destructive 红警）；
+   * `mcp_trust` 是 MCP server 首次连接的信任审批（spec §5.2）。
    * 字段可选以保持既有调用兼容，缺省按 tool 处理。
    */
-  kind?: "tool" | "hook_trust";
+  kind?: "tool" | "hook_trust" | "mcp_confirm" | "mcp_trust";
   /** 请求权限的工具名，例如 edit_file、write_file、bash。 */
   toolName: string;
   /** 展示给用户的确认说明，也可作为拒绝类 tool_result.content 的基础文案。 */
@@ -163,6 +172,15 @@ export type PermissionPrompt = {
   url?: string;
   /** v0.6.2：bash 命令的风险等级，供 CLI 展示和 session log 记录；非 bash 工具留空。 */
   riskLevel?: BashRiskLevel;
+  /**
+   * v1.0 MCP：工具所属 server id / 传输方式 / 是否破坏性 / 调用参数预览，
+   * 供 mcp_confirm 卡片渲染来源徽标和红警。
+   */
+  mcpServerId?: string;
+  mcpTransport?: "stdio" | "http";
+  mcpDestructive?: boolean;
+  mcpArguments?: Record<string, unknown>;
+
   /**
    * v0.16.1 Plan Mode：exit_plan_mode 提交的计划摘要全文。
    *
@@ -186,4 +204,9 @@ export type PermissionPrompt = {
 export type PermissionPromptResult = {
   /** 用户对本次权限请求的选择；approved 才允许继续提交副作用。 */
   status: "approved" | "rejected";
+  /**
+   * v1.0 MCP：用户在 mcp_confirm 卡片选择"本会话信任该 server 全部工具"时置位。
+   * ToolExecutor 据此调用 gate.trustMcpServerForSession，后续非破坏性工具不再确认。
+   */
+  trustServerForSession?: boolean;
 };

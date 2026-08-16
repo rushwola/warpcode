@@ -156,13 +156,18 @@ export async function prepareResumeSession(
   const initialTodos = isAllCompleted(restoredTodos) ? [] : restoredTodos;
 
   // Manager 层负责创建 RunningSession，CLI 层直接使用
+  // v1.0 MCP：从 metadata 恢复已加载 deferred 工具集合。这里先原样传入；对"工具已不
+  // 在注册表 / server 已下线"的过期名字，由 assembler 调 toLlmToolDefinitions 时容错
+  // 跳过（registry 里没有就不导出），registry 侧 buildInjection 也只列在线 server 的
+  // 工具，因此过期名字是惰性无害的。Step 11 可在 registry 就绪后做一次主动过滤。
   const runningSession = new RunningSession(
     sessionId,
     sessionLog,
     metadata.turnCount,
     metadata.usage,
-    cwd,           // 必填：cwd 在 initialTodos 之前
-    initialTodos,  // v0.9：传入恢复的 todo state
+    cwd,                              // 必填：cwd 在 initialTodos 之前
+    initialTodos,                     // v0.9：传入恢复的 todo state
+    metadata.loadedMcpTools ?? [],    // v1.0：恢复已加载 MCP 工具集合
   );
 
   // v0.16.1：扫描权限模式切换事件，恢复到最后一次切换后的模式。

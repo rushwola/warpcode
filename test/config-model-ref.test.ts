@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { parseModelRef, resolveModelRef } from "../src/config/model-ref.js";
 import { WarpcodeError } from "../src/utils/errors.js";
 import type { LlmProvider } from "../src/llm/provider.js";
-import type { ResolvedConfig } from "../src/config/types.js";
+import { DEFAULT_MCP_RUNTIME, type ResolvedConfig } from "../src/config/types.js";
 
 function mockProvider(contextWindow = 128_000): LlmProvider {
   return {
@@ -28,6 +28,7 @@ function configWith(
     permissions: { mode: "default", rules: [] },
     features: { memory: true, todo: true, hooks: true, projectInstructions: true, webSearch: false },
     runtime: { contextWindow: null, shell: "auto", contextDebug: false },
+    mcp: { servers: {}, runtime: { ...DEFAULT_MCP_RUNTIME } },
   };
 }
 

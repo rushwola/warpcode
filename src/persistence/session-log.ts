@@ -77,6 +77,68 @@ export type SessionLogEvent =
       providerId: string;
       modelId: string;
       reason: string;
+    }
+  | {
+      /**
+       * v1.0 MCP：server 连接状态变化审计事件。
+       * 不进入 LLM 上下文，仅用于 replay/时间线与问题排查。
+       */
+      type: "mcp_connect";
+      serverId: string;
+      /** 连接结果状态（connected / failed / untrusted 等）。 */
+      status: string;
+      transport: "stdio" | "http";
+      error?: string;
+    }
+  | {
+      /** v1.0 MCP：server 主动断开或被禁用。 */
+      type: "mcp_disconnect";
+      serverId: string;
+      reason: string;
+    }
+  | {
+      /**
+       * v1.0 MCP：一次 tools/call 的审计记录。
+       * args 已脱敏（密钥打码）；resultPreview 截断到合理长度，不写全量 base64/blob。
+       */
+      type: "mcp_tool_call";
+      serverId: string;
+      toolName: string;
+      args: Record<string, unknown>;
+      isError?: boolean;
+      resultPreview?: string;
+    }
+  | {
+      /** v1.0 MCP：resources/read 审计。 */
+      type: "mcp_resource_read";
+      serverId: string;
+      uri: string;
+    }
+  | {
+      /** v1.0 MCP：连接/调用期错误审计。 */
+      type: "mcp_error";
+      serverId: string;
+      message: string;
+      kind?: string;
+    }
+  | {
+      /** v1.0 MCP：OAuth 授权流程的关键节点审计（start/success/fail/refresh）。 */
+      type: "mcp_auth";
+      serverId: string;
+      phase: "started" | "succeeded" | "failed" | "refreshed";
+      message?: string;
+    }
+  | {
+      /** v1.0 MCP：server 信任审批结果（trusted/untrusted/denied）。 */
+      type: "mcp_trust";
+      serverId: string;
+      decision: "trusted" | "untrusted" | "denied";
+    }
+  | {
+      /** v1.0 MCP：elicitation 表单请求的应答结果。 */
+      type: "mcp_elicitation";
+      serverId: string;
+      action: "accept" | "decline" | "cancel";
     };
 
 /**

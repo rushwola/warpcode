@@ -1,4 +1,4 @@
-> 对应版本：v0.21（下一版本规划中）
+> 对应版本：v1.0（MCP 支持已完成）
 
 # Warpcode 产品迭代规划
 
@@ -71,9 +71,9 @@ Warpcode 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 
 排序原则：先做杠杆最高的（让 agent 能力倍增），再做体验打磨和安全加固。
 
-| 版本 | 名称 | 核心能力 |
-|------|------|---------|
-| v1.0 | MCP 支持 | 接入 Model Context Protocol，标准外部工具生态（杠杆最高） |
+| 版本 | 名称 | 状态 | 核心能力 | 设计文档 |
+|------|------|------|---------|---------|
+| v1.0 | MCP 支持 | ✅ 完成 | 完整接入 Model Context Protocol：Tools + Resources + Roots + Elicitation + OAuth 2.1 PKCE；Deferred Tools + ToolSearch 元工具（注意力保护）；.mcp.json 生态配置兼容；server 信任审批；tool annotations/progress/list_changed | [stages/v1.0](stages/v1.0-mcp.md) |
 | v1.1 | LSP 集成 | 接入 Language Server Protocol，代码结构理解（定义/引用/诊断） |
 | v1.2 | Project Index | 大项目理解（文件/symbol/依赖索引 + 增量更新） |
 | v1.3 | Plugin System | 社区扩展能力（自定义 tool/skill/hook） |
@@ -568,9 +568,15 @@ v0.1 以来配置一直是"扁平 `.env` + 仅权限的 `config.json`"双文件�
 
 ## v1.0 MCP 支持
 
-v1.x 第一个里程碑——**杠杆最高**的功能。接入 Model Context Protocol 标准外部工具生态，agent 能力直接从"十几个内置工具"扩展到整个 MCP 生态。包括 MCP client、server 管理、tool discovery、tool execution、权限确认、server 配置。
+v1.x 第一个里程碑——**杠杆最高**的功能。完整接入 Model Context Protocol，agent 能力直接从"十几个内置工具"扩展到整个 MCP 生态。
 
-为什么放第一个：MCP 是标准协议，社区工具现成的不用自己写；投入一份实现，能力指数级扩展；也是后续 Plugin System 的前置（外部工具注册/权限/隔离思路共用）。
+**完整范围**：Tools（discovery/call/annotations/progress/list_changed）+ Resources（list/read）+ Roots（workspace 声明）+ Elicitation（form 模式）+ OAuth 2.1 PKCE（远程 server 认证）+ stdio + streamable HTTP transport。
+
+**关键设计——Deferred Tools + ToolSearch**：MCP 生态中一个 server 可暴露几十个工具，全量注入 schema 会导致上下文爆炸和注意力稀释。所有 MCP 工具默认只暴露名字，模型通过常驻的 `tool_search` 元工具按需加载完整 schema；支持 `alwaysLoad` 豁免和 token 阈值自适应（小项目不 defer）。
+
+**生态兼容**：读标准 `.mcp.json`（与 VS Code/Cursor/Zed/Claude Code 共享配置）+ `warpcode.jsonc` 的 `mcp.servers` 段；项目级 server 首次连接需信任审批（fingerprint 变化重新审批）。MCP 工具投影为 `ToolDefinition` 走现有 ToolExecutor/PermissionGate/AbortSignal，不新增执行路径。
+
+为什么放第一个：MCP 是标准协议，社区工具现成的不用自己写；投入一份实现，能力指数级扩展；deferred tools 解决了"开放工具集 vs 模型注意力"的核心张力；trust/permission/isolation 思路也是后续 Plugin System（v1.3）的前置。
 
 ## v1.1 LSP 集成
 

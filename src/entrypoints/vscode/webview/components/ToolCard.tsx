@@ -55,14 +55,28 @@ export function ToolCard({ tool }: { tool: ToolItem }) {
     }
   };
 
-  return h("div", { class: `tool-card${tool.isError ? " failed" : ""}` }, [
+  return h(
+    "div",
+    {
+      class: `tool-card${tool.isError ? " failed" : ""}${tool.mcp?.destructive ? " mcp-destructive" : ""}`,
+    },
+    [
     h("div", {
       key: "head",
       onClick: () => setOpen(!open),
       style: "cursor:pointer;display:flex;justify-content:space-between;align-items:center;user-select:none;gap:8px;",
     }, [
-      h("span", { key: "name", class: "tool-name", style: `color:${statusColor};flex:1;` },
-        `${tool.status === "running" ? "● " : "✓ "}${tool.name}${duration}`),
+      h("span", { key: "name", class: "tool-name", style: `color:${statusColor};flex:1;display:flex;align-items:center;gap:6px;flex-wrap:wrap;` }, [
+        h("span", null, `${tool.status === "running" ? "● " : "✓ "}${tool.name}${duration}`),
+        // v1.0 MCP：MCP 工具在工具名旁打 server badge；destructive 工具由卡片红框强调。
+        tool.mcp
+          ? h("span", {
+              key: "badge",
+              class: `badge mcp-tool-badge${tool.mcp.destructive ? " destructive" : ""}`,
+              title: `MCP server: ${tool.mcp.server}${tool.mcp.destructive ? " · destructive" : ""}`,
+            }, tool.mcp.normalizedName)
+          : null,
+      ]),
       isFileTool && filePath
         ? h("button", {
             key: "open",

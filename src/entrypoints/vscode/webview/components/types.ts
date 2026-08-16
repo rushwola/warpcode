@@ -21,6 +21,10 @@ export type ToolItem = {
   output?: string;
   isError?: boolean;
   durationMs?: number;
+  /** v1.0 MCP：投影工具的展示元数据（server badge / destructive 红框 / readOnly）。 */
+  mcp?: { server: string; normalizedName: string; destructive: boolean; readOnly: boolean };
+  /** v1.0 MCP：工具执行进度（server 经 notifications/progress 回推），渲染成进度条/文案。 */
+  progress?: unknown;
 };
 
 export type UserItem = {

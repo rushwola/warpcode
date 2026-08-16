@@ -23,6 +23,80 @@ import type { SessionMetadata } from "../persistence/session-metadata.js";
 import type { SessionLogEvent } from "../persistence/session-log.js";
 import type { TurnStatus, TurnOutcome } from "./turn-controller.js";
 import type { ResolvedModel } from "../config/types.js";
+import type { McpServerHandle, McpToolDescriptor } from "../mcp/types.js";
+
+/**
+ * v1.0 MCP：elicitation/create 表单字段（已由内核规范化）。
+ *
+ * UI 只需渲染这几种类型：string/number/boolean/enum/json；嵌套对象已降级为 json 文本。
+ */
+export type McpElicitationFieldType = "string" | "number" | "boolean" | "enum" | "json";
+
+export type McpElicitationField = {
+  name: string;
+  type: McpElicitationFieldType;
+  label: string;
+  description?: string;
+  required: boolean;
+  enumValues?: string[];
+  default?: unknown;
+};
+
+/**
+ * v1.0 MCP：elicitation/create 表单请求（server → client 反向请求）。
+ *
+ * UI 层收到 mcpElicitationRequested 后渲染表单，用户提交/取消时调用 respond 回传结果。
+ * fields 只支持 string/number/boolean/enum/json，嵌套对象已在下发前降级为 JSON 文本。
+ */
+export type McpElicitationRequest = {
+  /** 本次请求的标识，respond 时回传。 */
+  requestId: string | number;
+  serverId: string;
+  title: string;
+  message?: string;
+  fields: McpElicitationField[];
+};
+
+/** v1.0 MCP：OAuth 授权所需信息（needs-auth 状态时发出）。 */
+export type McpAuthRequired = {
+  serverId: string;
+  reason: string;
+  /** 已生成的授权 URL（Step 15 接入 PKCE flow 后才有；占位期间为空）。 */
+  authUrl?: string;
+  /**
+   * true：该 server 走 OAuth（显式配置或 401 带 Bearer challenge），UI 应展示
+   * "Authenticate" 按钮触发 PKCE；false/缺省：纯静态头 401，应提示用户检查
+   * headers/Authorization 配置（没有可发现的授权服务器）。
+   */
+  oauth?: boolean;
+};
+
+/**
+ * v1.0 MCP：一个 server 的可序列化、已脱敏视图，供 VSCode/CLI 面板展示。
+ *
+ * 刻意不直接下发 McpServerHandle.config —— 其中 stdio `env` 与 http `headers`
+ * 可能含密钥（Authorization、API token），跨 webview 消息边界前必须剥离，
+ * 只保留展示用的非敏感字段（command/url、source、oauth 是否启用、工具数）。
+ */
+export type McpServerView = {
+  id: string;
+  /** 规范化后的工具前缀名（mcp__<normalized>）。 */
+  normalizedName: string;
+  transport: "stdio" | "http";
+  status: import("../mcp/types.js").McpServerStatus;
+  /** stdio: command；http: url。 */
+  endpoint: string;
+  /** 配置来源（global-jsonc 预信任；project-jsonc / mcp-json 需审批）。 */
+  source: string;
+  /** 当前已投影的工具数（仅 connected 时有意义）。 */
+  toolCount: number;
+  /** 是否启用了 OAuth（仅 http）。 */
+  oauth: boolean;
+  /** failed/needs-auth 的人类可读原因。 */
+  error?: string;
+  /** disabled/denied 的归类原因。 */
+  reason?: "manual" | "denied";
+};
 
 /**
  * 当前会话所用模型的可序列化快照，供 modelChanged 事件和 UI 展示使用。
@@ -181,6 +255,34 @@ export interface RuntimeEvents extends Record<string, unknown[]> {
     previous: RuntimeModelInfo | null,
     reason: string,
   ];
+
+  // ── v1.0 MCP 事件 ──────────────────────────────────────────────
+  /**
+   * MCP server 状态变化（connecting/connected/failed/needs-auth/disabled/denied/untrusted）。
+   * UI 据此渲染 server 列表徽标和信任卡片。
+   */
+  mcpServerStatus: [handle: McpServerHandle];
+
+  /** MCP server 完成工具发现（或 tools/list_changed 增量更新）。 */
+  mcpToolsDiscovered: [serverId: string, tools: McpToolDescriptor[]];
+
+  /** MCP 工具执行进度（server 经 notifications/progress 回推）。 */
+  mcpToolProgress: [serverId: string, toolName: string, data: unknown];
+
+  /** MCP 连接/调用错误（不致命，单 server 隔离）。 */
+  mcpError: [serverId: string, message: string];
+
+  /** MCP server 需要 OAuth 授权（needs-auth 状态）；UI 弹授权入口。 */
+  mcpAuthRequired: [auth: McpAuthRequired];
+
+  /**
+   * server 请求 elicitation 表单；UI 渲染后调用 respond 回传
+   * （{action:"accept", content} / {action:"decline"} / {action:"cancel"}）。
+   */
+  mcpElicitationRequested: [
+    request: McpElicitationRequest,
+    respond: (response: unknown) => void,
+  ];
 }
 
 /**
@@ -193,6 +295,20 @@ export type CreateRuntimeOptions = {
   sessionName?: string;
   /** 恢复已有会话的 ID（指定此参数时走 resume 流程） */
   resumeSessionId?: string;
+  /**
+   * v1.0 MCP：宿主注入的服务。
+   *
+   * OAuth 回调接收器（VSCode 用 registerUriHandler，缺省用本地 loopback HTTP）和
+   * 外部浏览器打开器（VSCode 用 env.openExternal，缺省用系统命令）。CLI 可不传。
+   * 内核 mcp/oauth/ 不 import vscode，入口层在此注入实现。
+   */
+  hostServices?: import("../mcp/oauth/host-services.js").OAuthHostServices;
+  /**
+   * v1.0 MCP 常驻服务（VSCode 宿主在激活时创建并 start()）。传入后 createRuntime 复用它
+   * （不重连、不随 close 销毁），只 attach 自己的 ToolRegistry。不传则 bootstrap 自建
+   * 一个（CLI 交互路径，本 runtime 拥有、close 时销毁）。
+   */
+  mcpService?: import("./mcp-service.js").McpService;
 };
 
 /**

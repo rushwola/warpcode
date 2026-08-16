@@ -131,12 +131,12 @@ export async function runAgent(
   const messages = [...input.messages];
 
   /**
-   * v0.9 Todo：构造增强的 toolExecutionContext，注入 sessionState 接口
-   * 供 update_todo 等内部状态工具访问 RunningSession 和触发 UI 回调。
+   * v0.9 Todo / v1.0 MCP：构造增强的 toolExecutionContext，注入 sessionState 接口
+   * 供 update_todo / tool_search 等内部状态工具访问 RunningSession。
    *
-   * 不直接把整个 RunningSession 传给工具，而是通过窄接口只暴露 todo 需要的能力。
+   * 不直接把整个 RunningSession 传给工具，而是通过窄接口只暴露各工具需要的能力。
    */
-  const enhancedExecContext = enhanceContextWithTodoState(
+  const enhancedExecContext = enhanceContextWithSessionState(
     input.toolExecutionContext,
     input.runningSession,
   );
@@ -384,6 +384,10 @@ async function runOneModelTurn(input: {
    *   contextWindowSize 由 run-agent 层提前从 provider 查询后传入。
    */
   const currentTodos = runInput.runningSession?.getTodos() ?? [];
+  // v1.0 MCP：本会话已从 deferred 实体化的工具名集合（tool_search 结果即加载）。
+  const loadedMcpTools = runInput.runningSession
+    ? new Set(runInput.runningSession.getLoadedMcpTools())
+    : undefined;
   // 优先用配置层已解析好的 contextWindow（含 model.limit.context/全局覆盖），避免用上游
   // model id 反查按别名建键的 provider 映射时查不到、错误回退到 128K（别名 ≠ 上游 id 时）。
   const contextWindowSize =
@@ -400,6 +404,9 @@ async function runOneModelTurn(input: {
     mode: config.toolExecutor.permissionGate.getMode(),
     // v0.21：debug 日志开关来自 config.runtime.contextDebug（经 AgentConfig 透传）。
     contextDebug: config.contextDebug,
+    // v1.0 MCP：MCP 注入来源 + 会话级已加载集合（未配置 MCP 时均为 undefined）。
+    mcpSource: config.mcpSource,
+    loadedMcpTools,
   });
 
   // 触发裁剪回调，让 CLI/UI 层决定是否给用户展示提示。
@@ -715,7 +722,7 @@ function normalizeMaxTurns(maxTurns: number | undefined): number {
  * 如果没有 runningSession（纯单轮调用场景），不注入 sessionState，此时
  * update_todo 工具会在 run() 中返回错误提示。
  */
-function enhanceContextWithTodoState(
+function enhanceContextWithSessionState(
   toolExecutionContext: ToolExecutionContext,
   runningSession: RunningSession | undefined,
 ): ToolExecutionContext {
@@ -732,6 +739,12 @@ function enhanceContextWithTodoState(
         todos: {
           getTodos: () => runningSession.getTodos(),
           setTodos: (items) => runningSession.setTodos(items),
+        },
+        // v1.0 MCP：注入 deferred 工具加载状态的窄接口。tool_search 经 markLoaded
+        // 把命中工具写进会话集合，下一轮 assembler 据此导出完整 schema。
+        mcp: {
+          markLoaded: (names) => runningSession.markMcpToolsLoaded(names),
+          getLoaded: () => runningSession.getLoadedMcpTools(),
         },
       },
     },

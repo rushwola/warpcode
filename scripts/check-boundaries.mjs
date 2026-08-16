@@ -45,6 +45,7 @@ const FORBIDDEN_CORE = [
   "workspace",
   "config",
   "hooks",
+  "mcp",
 ];
 
 // 允许直接 import 的 runtime 子文件（barrel）

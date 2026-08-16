@@ -26,7 +26,30 @@ export type {
   RuntimeModelInfo,
   TurnStatus,
   TurnOutcome,
+  McpServerView,
+  McpElicitationField,
+  McpElicitationFieldType,
+  McpElicitationRequest,
+  McpAuthRequired,
 } from "./types.js";
+
+// v1.0 MCP：宿主注入 OAuth 回调/浏览器打开器所需的接口与错误类型。
+// 内核 src/mcp/oauth/ 不得被入口层直接 import；这里经 runtime barrel 透出，
+// 供 VSCode（registerUriHandler）等宿主实现 OAuthCallbackReceiver。
+export type {
+  OAuthCallbackReceiver,
+  CallbackListener,
+} from "../mcp/oauth/callback-receiver.js";
+export type { BrowserOpener, OAuthHostServices } from "../mcp/oauth/host-services.js";
+export { McpError } from "../mcp/errors.js";
+export type { McpErrorKind } from "../mcp/errors.js";
+export type {
+  McpServerHandle,
+  McpServerStatus,
+  McpToolDescriptor,
+  McpResourceDescriptor,
+  McpToolAnnotations,
+} from "../mcp/types.js";
 
 /**
  * 创建一个 AgentRuntime 实例。
@@ -43,7 +66,9 @@ export async function createRuntime(
   // CLI/TUI 不传入 cwd 时，fallback 到 process.cwd()——这在命令行场景是正确的。
   // VSCode 扩展必须显式传入 workspace root（见 VscodeRuntimeHost）。
   const cwd = options.cwd ?? process.cwd();
-  const deps = await createAppDependencies(cwd);
+  // VSCode 传入常驻 MCP 服务：取其内核 registry 给 bootstrap 复用（不重连、不随 close 销毁）。
+  const sharedMcp = options.mcpService?.getInternalRegistry();
+  const deps = await createAppDependencies(cwd, options.hostServices, sharedMcp);
   const sessionResult = options.resumeSessionId
     ? await prepareResumeSession(options.resumeSessionId, deps, cwd)
     : await prepareNewSession(options.sessionName, deps, cwd);
@@ -107,3 +132,32 @@ export type {
 // LLM 消息工具函数（TUI history-loader 等用）和类型
 export { getMessageText, getToolCalls } from "../llm/provider.js";
 export type { LlmContentBlock } from "../llm/provider.js";
+
+// v1.0 MCP 管理面 facade（CLI/VSCode 唯一合法的 MCP 访问路径；写方法只落盘不热重载）
+export {
+  listMcpServerConfigs,
+  addMcpServer,
+  removeMcpServer,
+  setMcpServerEnabled,
+  trustMcpServer,
+  untrustMcpServer,
+  openMcpController,
+  listMcpServers,
+  isMcpConnected,
+  connectMcpServer,
+  disconnectMcpServer,
+  reconnectMcpServer,
+  triggerMcpAuth,
+  callMcpTool,
+  listMcpResources,
+  listMcpTools,
+} from "./mcp.js";
+export type {
+  McpServerSummary,
+  McpController,
+  McpServerConfig,
+} from "./mcp.js";
+
+// v1.0 MCP 常驻服务（VSCode 激活即连接，跨 runtime/会话复用；无需 model）。
+export { createMcpService } from "./mcp-service.js";
+export type { McpService, McpServersSnapshot } from "./mcp-service.js";

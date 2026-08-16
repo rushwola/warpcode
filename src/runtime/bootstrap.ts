@@ -30,6 +30,8 @@ import type { GhCliCapabilities } from "../tools/gh-detect.js";
 import { HookRegistry } from "../hooks/registry.js";
 import { HookExecutor } from "../hooks/executor.js";
 import { loadHooksConfig } from "../hooks/config.js";
+import { McpRegistry, type McpAttachment } from "../mcp/registry.js";
+import type { OAuthHostServices } from "../mcp/oauth/host-services.js";
 
 /**
  * 应用启动依赖。
@@ -169,6 +171,20 @@ export type AppDependencies = {
   hookExecutor: HookExecutor;
 
   /**
+   * v1.0：MCP 常驻服务 + 本 runtime 对它的附件。
+   *
+   * 无 MCP server 配置时为 null，bootstrap 不注册 tool_search/resource 元工具、
+   * 静态 prompt 不含 MCP 教育段。registry 是连接/目录的常驻所有者（VSCode 下跨 runtime
+   * 复用），attachment 是本 runtime 向其 ToolRegistry 投影出的会话期句柄（close 时 detach）。
+   * ownsService=true 表示 registry 由本 runtime 自建（CLI 路径），close 时需销毁。
+   */
+  mcp: {
+    service: McpRegistry;
+    attachment: McpAttachment;
+    ownsService: boolean;
+  } | null;
+
+  /**
    * v0.11：预构建的静态 System Prompt。
    *
    * 由 buildStaticSystemPrompt() 在 bootstrap 阶段一次性构建，包含身份、
@@ -208,6 +224,17 @@ export type AppDependencies = {
  */
 export async function createAppDependencies(
   cwd: string = process.cwd(),
+  /**
+   * v1.0 MCP：宿主注入的 OAuth 服务（回调接收器 + 浏览器打开器）。
+   * CLI 不传 → 默认本地 loopback HTTP + 系统浏览器；VSCode 注入 registerUriHandler 实现。
+   */
+  hostServices: OAuthHostServices = {},
+  /**
+   * v1.0 常驻 MCP：宿主（VSCode）已创建并启动的 McpRegistry。传入时复用它（不重连、
+   * 不随本 runtime close 销毁），runtime 只 attach 自己的 ToolRegistry。
+   * 不传（CLI 交互路径）则自建一个、本 runtime 拥有、close 时销毁。
+   */
+  sharedMcp?: McpRegistry,
 ): Promise<AppDependencies> {
   // ─── 第一步：加载配置 ─────────────────────────────────────────────
   // v0.21：loadConfig 合并 catalog→全局 jsonc→项目 jsonc→env 覆盖，产出冻结的
@@ -373,6 +400,39 @@ export async function createAppDependencies(
     workspace,
   }));
 
+  // ─── 第八点五步：MCP 常驻服务 + 本 runtime 附件（v1.0）──────────────────
+  // McpRegistry 是连接/工具目录的常驻所有者：VSCode 下宿主在激活时建好并 start()，
+  // 跨 runtime/会话复用（不重连）；CLI 交互路径这里自建一个、本 runtime 拥有。
+  // attach(tools) 会注册三个元工具（tool_search + resource 列/读）、把已连接工具从缓存
+  // 投影进本 runtime 的 ToolRegistry。必须在静态 system prompt 构建之前
+  // （priority=52 教育段按 tool_search 是否存在开关）。无 server 配置时不启用。
+  let mcp: AppDependencies["mcp"] = null;
+  const mcpServerEntries = Object.entries(config.mcp.servers);
+  if (mcpServerEntries.length > 0) {
+    let service: McpRegistry;
+    let ownsService: boolean;
+    if (sharedMcp) {
+      // 宿主（VSCode）已创建并启动常驻服务：直接复用，不在本 runtime 销毁。
+      service = sharedMcp;
+      ownsService = false;
+    } else {
+      // CLI 交互路径：自建、自启、自闭。
+      service = new McpRegistry(
+        workspace,
+        config.mcp.runtime,
+        config.mcp.servers,
+        undefined,
+        hostServices,
+      );
+      ownsService = true;
+      void service.start().catch((err) => {
+        console.warn(`[mcp] registry start failed: ${(err as Error).message}`);
+      });
+    }
+    const attachment = service.attach(tools);
+    mcp = { service, attachment, ownsService };
+  }
+
   // ─── 第九步：组装工具执行器 ──────────────────────────────────────────
   // ToolExecutor 是工具系统的"运行时"：它拿到 tool call → 查注册表 →
   // 过权限门 → 执行 prepare → 可能要用户确认 → 执行 commit → 返回结果。
@@ -459,6 +519,7 @@ export async function createAppDependencies(
     skillRegistry,
     hookRegistry,
     hookExecutor,
+    mcp,
     staticSystemMessage,
   };
 }

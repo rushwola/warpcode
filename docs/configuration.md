@@ -74,7 +74,7 @@ warpcode config show
       "baseURL": "https://llm.internal.example.com/v1",
       "env": ["INTERNAL_LLM_KEY"],         // 从这些环境变量读 key
       "request": {
-        "headers": { "X-API-Key": "{env:INTERNAL_LLM_KEY}" }
+        "headers": { "X-API-Key": "${env:INTERNAL_LLM_KEY}" }
       }
     },
     "ollama": {}                           // 本地无 key provider
@@ -150,13 +150,13 @@ warpcode config show
     "baseURL": "https://example.com/v1",
     "env": ["MY_GATEWAY_KEY"],              // 可选：声明从哪些环境变量读 key
     "request": {
-      "headers": { "X-Org": "{env:ORG_ID}" } // 可选：静态 headers/body，支持 {env:} 插值
+      "headers": { "X-Org": "${env:ORG_ID}" } // 可选：静态 headers/body，支持 ${env:} 插值
     }
   }
 }
 ```
 
-`{env:VAR}` 插值只允许出现在 `request.headers.*` 和 `request.body.*`；变量缺失替换为空串。v0.21 所有 provider 都走 OpenAI-compatible 协议（Claude 可经 OpenRouter 使用）。
+`${env:VAR}` 插值只允许出现在 `request.headers.*` 和 `request.body.*`（旧的 `{env:VAR}` 语法仍向后兼容）；变量缺失替换为空串。所有 provider 都走 OpenAI-compatible 协议（Claude 可经 OpenRouter 使用）。
 
 ### 功能开关 features
 
@@ -207,6 +207,34 @@ warpcode config show
 ```
 
 搜索服务的 key 经 auth.json 或环境变量（如 `TAVILY_API_KEY`）提供，不写在 jsonc 里。
+
+### MCP servers（可选）
+
+`mcp.servers` 注册 [Model Context Protocol](https://modelcontextprotocol.io) server，agent 自动获得它们暴露的工具与资源。完整说明见 [MCP 文档](mcp.md)。
+
+```jsonc
+"mcp": {
+  "runtime": { "deferThreshold": 4000, "deferToolCountCap": 25 },
+  "servers": {
+    "fs": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/path/to/repo"],
+      "env": { "FOO": "${env:FOO}" }
+    },
+    "linear": {
+      "url": "https://mcp.linear.app/mcp",
+      "oauth": {}
+    }
+  }
+}
+```
+
+- `transport` 可省略：有 `command` 即推断为 stdio，有 `url` 即推断为 http（与 `.mcp.json` 一致，条目可原样互相粘贴）。需要时也可显式写 `"transport": "stdio"|"http"`。
+- stdio：`command` + `args`（不经 shell 直接 spawn），可选 `env`（只透传声明项 + 最小基线）。
+- http：`url`（Streamable HTTP），可选 `headers`（静态认证，支持 `${env:VAR}`）或 `oauth: {}`（OAuth 2.1 PKCE，浏览器授权，token 存 auth.json）。
+- `enabled: false` 保留配置但不连接。
+- 项目级 server（项目 `warpcode.jsonc` 或 `.mcp.json`）首次连接需信任审批；全局配置和 `.mcp.json` 合并规则见 [MCP 信任模型](mcp.md#信任模型为什么第一次要审批)。
+- MCP 工具默认延迟加载（经 `tool_search` 按需取 schema），`runtime` 两个阈值控制自适应行为。
 
 ### 校验原则
 
@@ -287,11 +315,15 @@ warpcode config unset-key <id>               # 从 auth.json 删除
 
 ```
 .warpcode/
-├── warpcode.jsonc     # 🆕 项目主配置（团队共享，可提交，无密钥）
+├── warpcode.jsonc     # 项目主配置（团队共享，可提交，无密钥）
 ├── sessions/          # JSONL 会话日志 + .meta.json
 ├── memory/            # auto-memory（按类型分目录）
 ├── skills/            # 项目级技能包
 ├── hooks.json         # 生命周期 hooks 配置（独立信任边界，不并入主配置）
+├── local/             # 本机状态（已 gitignore，不提交）
+│   ├── mcp-trust.json # MCP server 指纹信任记录
+│   └── mcp-state.json # MCP server 本机禁用/denied 状态
+├── tmp/               # MCP resource 二进制等临时落盘
 └── AGENTS.md          # Warpcode 专属项目指令（最高优先级）
 ```
 

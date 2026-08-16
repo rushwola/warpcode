@@ -20,6 +20,9 @@ import type {
   AgentModelConfig,
   Config,
   FeaturesConfig,
+  McpConfig,
+  McpServerConfig,
+  McpServerSource,
   ModelConfig,
   ProviderConfig,
   RuntimeConfig,
@@ -167,4 +170,39 @@ function deepMergeRecord(
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** 一个带来源标记的 MCP server（合并中间态，loader 据此决定是否预信任）。 */
+export type SourcedMcpServer = McpServerConfig & { source: McpServerSource };
+
+/**
+ * 合并三个来源的 MCP server 定义。
+ *
+ * 优先级（高 → 低）：项目 warpcode.jsonc > 全局 warpcode.jsonc > 项目 .mcp.json。
+ * 与 providers 深合并不同，同名 server 采用**整条替换**语义：不同文件里的同名 server
+ * 被视为对该 server 的完整重定义（stdio/http 判别联合也无法做字段级合并）。
+ * runtime 阈值就近取项目级、否则全局级、否则 undefined（loader 填默认值）。
+ */
+export function mergeMcpServers(
+  globalMcp: McpConfig | undefined,
+  projectMcp: McpConfig | undefined,
+  mcpJsonServers: Record<string, McpServerConfig>,
+): { servers: Record<string, SourcedMcpServer>; runtime?: McpConfig["runtime"] } {
+  const servers: Record<string, SourcedMcpServer> = {};
+
+  // 从低到高依次覆盖。
+  for (const [id, server] of Object.entries(mcpJsonServers)) {
+    servers[id] = { ...server, source: "mcp-json" };
+  }
+  for (const [id, server] of Object.entries(globalMcp?.servers ?? {})) {
+    servers[id] = { ...server, source: "global-jsonc" };
+  }
+  for (const [id, server] of Object.entries(projectMcp?.servers ?? {})) {
+    servers[id] = { ...server, source: "project-jsonc" };
+  }
+
+  return {
+    servers,
+    runtime: projectMcp?.runtime ?? globalMcp?.runtime,
+  };
 }

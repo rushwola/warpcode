@@ -59,6 +59,21 @@ export type SessionTodoState = {
 };
 
 /**
+ * v1.0 MCP：会话级 deferred 工具加载状态。
+ *
+ * 只维护"本 session 哪些 MCP 工具已从 deferred 实体化"（loadedMcpTools 集合），
+ * 搜索索引本身挂 runtime 级 McpRegistry（跨 session 复用），tool_search 工具经
+ * 构造期注入的搜索入口访问，不在这里。
+ */
+export type McpSessionState = {
+  /** 把一批工具名标记为已加载（幂等，结果即加载）。 */
+  markLoaded(names: string[]): void;
+
+  /** 返回当前已加载工具名（副本）。 */
+  getLoaded(): string[];
+};
+
+/**
  * 会话级状态聚合接口。
  *
  * 每个字段都是可选的——只有相应功能启用时才会被注入。
@@ -67,4 +82,6 @@ export type SessionTodoState = {
 export type SessionState = {
   /** v0.9 Todo 任务状态读写接口。 */
   todos?: SessionTodoState;
+  /** v1.0 MCP deferred 工具加载状态。 */
+  mcp?: McpSessionState;
 };

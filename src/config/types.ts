@@ -55,7 +55,7 @@ export type ProviderConfig = {
    * 未声明时用 catalog 为内置 provider 约定的变量名。
    */
   env?: string[];
-  /** 附加到每个请求的静态 headers/body（支持受限 {env:VAR} 插值，在加载期解析）。 */
+  /** 附加到每个请求的静态 headers/body（支持受限 ${env:VAR} 插值，在加载期解析；旧 {env:VAR} 向后兼容）。 */
   request?: { headers?: Record<string, string>; body?: Record<string, unknown> };
   /** 用户声明的模型；key 是模型别名。 */
   models?: Record<string, ModelConfig>;
@@ -93,6 +93,117 @@ export type WebSearchConfig = {
 };
 
 /**
+ * Deferred tools 自适应阈值（v1.0 MCP，spec §3.7）。
+ *
+ * 全量实体化（不启用 deferred）当且仅当两个条件同时满足：
+ *   1. 所有 MCP 工具 schema 估算总 token < deferThreshold；
+ *   2. 全量实体化后工具总数（内置 + MCP）≤ deferToolCountCap。
+ * 任一不满足就启用 deferred（模型经 tool_search 按需加载 schema）。
+ * 两个维度都可独立用 -1 关闭；deferThreshold=0 表示强制全部 defer。
+ */
+export type McpRuntimeConfig = {
+  /** MCP schema token 上限；默认 4000；0=强制全部 defer；-1=不看 token。 */
+  deferThreshold: number;
+  /** 实体化后工具总数上限（含内置）；默认 25；-1=不看数量。 */
+  deferToolCountCap: number;
+};
+
+/**
+ * 单个 MCP server 配置（warpcode.jsonc 的 mcp.servers 段）。
+ *
+ * stdio（本地子进程）与 http（远程 Streamable HTTP）的判别联合：
+ * 有 command 走 stdio，有 url 走 http。
+ */
+export type McpServerConfig =
+  | {
+      transport: "stdio";
+      /** 可执行文件，如 "npx"；不经 shell 包装，直接 spawn。 */
+      command: string;
+      /** 命令参数；缺省 []。 */
+      args?: string[];
+      /**
+       * 传给子进程的环境变量；支持 ${env:VAR} 插值（旧 {env:VAR} 兼容）。
+       * 只透传这里声明的 + 最小基线（PATH/HOME/...），不继承整个 process.env。
+       */
+      env?: Record<string, string>;
+      /** 子进程工作目录；缺省 workspace root。 */
+      cwd?: string;
+      /** 缺省 true；false 表示禁用但保留配置。 */
+      enabled?: boolean;
+    }
+  | {
+      transport: "http";
+      /** Streamable HTTP endpoint。 */
+      url: string;
+      /** 每次连接附带的 HTTP 头；支持 ${env:VAR} 插值（如 Authorization，旧 {env:VAR} 兼容）。 */
+      headers?: Record<string, string>;
+      enabled?: boolean;
+      /** 配置后走 OAuth 2.1 PKCE 授权（spec §9）；不配则用静态 headers。 */
+      oauth?: {
+        /** 已注册的 client id；缺省时走 RFC 7591 动态客户端注册。 */
+        clientId?: string;
+        /** 本地 loopback 回调端口；缺省随机可用端口。 */
+        callbackPort?: number;
+        /** OAuth Server Metadata 地址；缺省走 RFC 8414 .well-known 自动发现。 */
+        authServerMetadataUrl?: string;
+      };
+    };
+
+/** MCP 顶层配置（warpcode.jsonc 的 "mcp" 段）。 */
+export type McpConfig = {
+  /** server 定义表；key 是 server id（也是工具名前缀的来源）。 */
+  servers: Record<string, McpServerConfig>;
+  /** deferred tools 自适应调优；缺省值见 DEFAULT_MCP_RUNTIME。 */
+  runtime?: Partial<McpRuntimeConfig>;
+};
+
+/**
+ * 合并并插值后的单个 MCP server（运行时形态）。
+ *
+ * 与原始 McpServerConfig 的区别：args/env/headers 已填默认值并完成环境变量插值，
+ * enabled 已归约为布尔；额外带 source 标识来源（决定是否预信任，spec §5.2）。
+ */
+export type ResolvedMcpServerConfig =
+  | {
+      transport: "stdio";
+      id: string;
+      source: McpServerSource;
+      command: string;
+      args: string[];
+      env: Record<string, string>;
+      cwd?: string;
+      enabled: boolean;
+    }
+  | {
+      transport: "http";
+      id: string;
+      source: McpServerSource;
+      url: string;
+      headers: Record<string, string>;
+      enabled: boolean;
+      oauth?: {
+        clientId?: string;
+        callbackPort?: number;
+        authServerMetadataUrl?: string;
+      };
+    };
+
+/** server 配置来源：决定信任策略（全局预信任，项目级需审批）。 */
+export type McpServerSource = "project-jsonc" | "global-jsonc" | "mcp-json";
+
+/** 合并并解析后的 MCP 配置（运行时形态）。 */
+export type ResolvedMcpConfig = {
+  servers: Record<string, ResolvedMcpServerConfig>;
+  runtime: McpRuntimeConfig;
+};
+
+/** MCP deferred 自适应的默认阈值（spec §3.7）。 */
+export const DEFAULT_MCP_RUNTIME: McpRuntimeConfig = {
+  deferThreshold: 4000,
+  deferToolCountCap: 25,
+};
+
+/**
  * warpcode.jsonc 的完整原始结构。
  *
  * 所有字段在用户文件中都可省略（由 catalog/默认策略兜底），但 loader 合并后会产出
@@ -109,19 +220,33 @@ export type Config = {
   features?: Partial<FeaturesConfig>;
   runtime?: Partial<RuntimeConfig>;
   webSearch?: WebSearchConfig;
+  /** v1.0 MCP server 注册表与 deferred 自适应调优。 */
+  mcp?: McpConfig;
 };
 
 /**
  * auth.json 凭证联合类型。
  *
- * v0.21 只实际使用 `api_key` 一种类型。`oauth` 分支仅在类型层面预留——本版本没有
- * 任何登录/刷新/过期检测的运行时行为，留着它是为了未来支持 OAuth provider 时
- * 不必改动 auth.json 的文件格式。
+ * `api_key` 用于 LLM provider / 搜索 provider 的静态密钥。
+ * `oauth` 用于 v1.0 MCP 远程 HTTP server 的 OAuth 2.1 PKCE 令牌（access/refresh
+ * + 过期时间 + 关联的 client/server）。令牌存取经 0600 的 auth.json，
+ * 与 api_key 同一安全边界。
  */
 export type Credential =
   | { type: "api_key"; key: string }
-  // v0.21 预留：以下分支无任何运行时行为，等未来真正支持 OAuth 时再实现。
-  | { type: "oauth"; access: string; refresh?: string; expiresAt?: string };
+  | {
+      type: "oauth";
+      /** OAuth access token（Bearer 凭据）。 */
+      accessToken: string;
+      /** 刷新令牌；server 不返回 refresh_token 时缺失。 */
+      refreshToken?: string;
+      /** ISO 时间戳；缺失表示不过期或未知。 */
+      expiresAt?: string;
+      /** 动态/静态注册的 client id；缺失表示未使用动态注册。 */
+      clientId?: string;
+      /** 关联的 MCP server URL，用于区分不同 server 的 OAuth 凭据。 */
+      serverUrl: string;
+    };
 
 /** auth.json 文件结构（纯 JSON，不支持注释）。 */
 export type AuthFile = {
@@ -241,6 +366,8 @@ export type ResolvedConfig = {
   features: FeaturesConfig;
   runtime: RuntimeConfig;
   webSearch?: WebSearchConfig;
+  /** v1.0 解析后的 MCP 配置（servers 已插值、enabled 归约，runtime 填默认值）。 */
+  mcp: ResolvedMcpConfig;
 };
 
 /** 配置校验错误（带 JSON 路径，供设置页实时校验展示）。 */

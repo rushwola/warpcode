@@ -42,6 +42,18 @@ Agent 推理需要模型服务，但你可以：
 
 在 `warpcode.jsonc` 里设 `"features": { "webSearch": false }`（默认就是关闭）即可——`web_search` / `web_fetch` 工具不会被注册。
 
+## 怎么接外部工具（MCP）？
+
+在 `warpcode.jsonc` 的 `mcp.servers` 或项目根 `.mcp.json` 里声明 server（stdio 本地命令或带 OAuth 的 HTTP），首次连接项目级 server 时信任审批即可。MCP 工具默认延迟加载，模型通过 `tool_search` 按需取 schema。详见 [MCP 文档](mcp.md)。VSCode 里可点标题栏 🔌 图形化增删管理。
+
+## 为什么某个 MCP 工具模型不调用？
+
+MCP 工具默认 deferred——首轮只给模型名字和一句话描述，需要先调 `tool_search`（关键词或 `select:<工具全名>`）加载完整 schema 后才能调用。如果你希望某个工具始终可用，让 server 端给它标 `_meta["warpcode/alwaysLoad"]: true`，或调小 `mcp.runtime` 阈值让小工具集自动全量导出。
+
+## MCP server 一直 untrusted / needs-auth 怎么办？
+
+`untrusted` 是项目级 server 还没审批：VSCode 聊天顶部点信任卡片，或 `warpcode mcp trust <id>`。`needs-auth` 是 OAuth 未授权：面板点 Authenticate 或 `warpcode mcp auth <id>` 走浏览器授权。详见 [MCP 故障排查](mcp.md#故障排查)。
+
 ## 怎么在 Windows 上跑？
 
 推荐安装 [Git for Windows](https://git-scm.com)，在 Git Bash 里运行。WSL2 也可以。PowerShell 支持为实验性。详见 [README 平台支持](../README.md#平台支持)。

@@ -148,6 +148,7 @@ warpcode session resume <id>   # 恢复某个会话
 ## 7. 下一步
 
 - [使用手册](usage.md) — TUI 操作、权限模式、斜杠命令完整列表
+- [MCP](mcp.md) — 接入外部工具/资源（Model Context Protocol）
 - [配置参考](configuration.md) — 所有环境变量和 `.warpcode/` 目录说明
 - [安全说明](security.md) — 权限模型、secret 脱敏、信任边界
 - [FAQ](faq.md)
