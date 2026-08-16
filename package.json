@@ -1,6 +1,6 @@
 {
   "name": "warpcode",
-  "version": "0.21.0",
+  "version": "1.0.0",
   "description": "A from-scratch local coding agent harness.",
   "type": "module",
   "license": "MIT",
