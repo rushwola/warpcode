@@ -283,6 +283,13 @@ export interface RuntimeEvents extends Record<string, unknown[]> {
     request: McpElicitationRequest,
     respond: (response: unknown) => void,
   ];
+
+  // ── v1.1 LSP 事件 ──────────────────────────────────────────────
+  /**
+   * 某个 language server 的状态变化（starting/ready/error）。
+   * UI 据此渲染状态栏 chip 和设置页徽标；error 视图带 installHint。
+   */
+  lspServerStatus: [view: import("../lsp/types.js").LspServerView];
 }
 
 /**
@@ -309,6 +316,12 @@ export type CreateRuntimeOptions = {
    * 一个（CLI 交互路径，本 runtime 拥有、close 时销毁）。
    */
   mcpService?: import("./mcp-service.js").McpService;
+  /**
+   * v1.1 LSP 常驻服务（VSCode 宿主在激活时创建）。传入后 createRuntime 复用其 manager
+   * （不随 close 销毁）；不传（CLI 交互路径）则在 features.lsp 启用时自建一个、
+   * 本 runtime 拥有、close 时销毁。
+   */
+  lspService?: import("./lsp.js").LspService;
 };
 
 /**

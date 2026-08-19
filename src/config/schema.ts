@@ -15,11 +15,13 @@
 import { parse, printParseErrorCode, type ParseError } from "jsonc-parser";
 import { WarpcodeError } from "../utils/errors.js";
 import { parsePermissionConfig } from "../permissions/config.js";
-import { PROVIDER_ID_PATTERN } from "./types.js";
+import { BUILTIN_LSP_SERVER_IDS, PROVIDER_ID_PATTERN } from "./types.js";
 import type {
   Config,
   ConfigValidationError,
   FeaturesConfig,
+  LspConfig,
+  LspServerConfig,
   McpConfig,
   McpServerConfig,
   ProviderConfig,
@@ -38,17 +40,20 @@ const TOP_LEVEL_FIELDS = [
   "runtime",
   "webSearch",
   "mcp",
+  "lsp",
 ] as const;
 
 const PROVIDER_FIELDS = ["name", "api", "baseURL", "env", "request", "models"] as const;
 const MODEL_FIELDS = ["id", "name", "limit"] as const;
 const LIMIT_FIELDS = ["context", "input", "output"] as const;
 const REQUEST_FIELDS = ["headers", "body"] as const;
-const FEATURES_FIELDS = ["memory", "todo", "hooks", "projectInstructions", "webSearch"] as const;
+const FEATURES_FIELDS = ["memory", "todo", "hooks", "projectInstructions", "webSearch", "lsp"] as const;
 const RUNTIME_FIELDS = ["contextWindow", "shell", "contextDebug"] as const;
 const AGENT_FIELDS = ["model"] as const;
 const WEB_SEARCH_FIELDS = ["provider", "baseURL", "credentialRef"] as const;
 const MCP_FIELDS = ["servers", "runtime"] as const;
+const LSP_FIELDS = ["servers"] as const;
+const LSP_SERVER_FIELDS = ["enabled", "command", "args", "extensions", "env", "initialization"] as const;
 const MCP_STDIO_FIELDS = ["transport", "command", "args", "env", "cwd", "enabled"] as const;
 const MCP_HTTP_FIELDS = ["transport", "url", "headers", "enabled", "oauth"] as const;
 const MCP_OAUTH_FIELDS = ["clientId", "callbackPort", "authServerMetadataUrl"] as const;
@@ -124,7 +129,90 @@ export function validateConfig(raw: unknown): { config: Config; errors: ConfigVa
     config.mcp = readMcp(raw.mcp, errors);
   }
 
+  if (raw.lsp !== undefined) {
+    config.lsp = readLsp(raw.lsp, errors);
+  }
+
   return { config, errors };
+}
+
+/** 校验并读取 lsp 段（servers map：内置 partial 覆盖或自定义 server）。 */
+function readLsp(value: unknown, errors: ConfigValidationError[]): LspConfig | undefined {
+  if (!isRecord(value)) {
+    errors.push({ path: "lsp", message: "expected an object" });
+    return undefined;
+  }
+
+  rejectUnknownFields(value, LSP_FIELDS, "lsp", errors);
+  const config: LspConfig = { servers: {} };
+
+  if (value.servers !== undefined) {
+    if (!isRecord(value.servers)) {
+      errors.push({ path: "lsp.servers", message: "expected an object" });
+    } else {
+      for (const [id, rawServer] of Object.entries(value.servers)) {
+        const path = `lsp.servers.${id}`;
+        if (id.trim() === "") {
+          errors.push({ path, message: "server id must be non-empty" });
+          continue;
+        }
+        const server = readLspServer(rawServer, path, id, errors);
+        if (server) config.servers![id] = server;
+      }
+    }
+  }
+
+  return config;
+}
+
+/** 校验单个 LSP server：内置 id 可 partial 覆盖；未知 id 成为自定义 server，必须有 command + extensions。 */
+function readLspServer(value: unknown, path: string, id: string, errors: ConfigValidationError[]): LspServerConfig | undefined {
+  if (!isRecord(value)) {
+    errors.push({ path, message: "expected an object" });
+    return undefined;
+  }
+  rejectUnknownFields(value, LSP_SERVER_FIELDS, path, errors);
+
+  const config: LspServerConfig = {};
+  if (value.enabled !== undefined) {
+    if (typeof value.enabled !== "boolean") errors.push({ path: `${path}.enabled`, message: "expected a boolean" });
+    else config.enabled = value.enabled;
+  }
+  if (value.command !== undefined) {
+    if (typeof value.command !== "string" || value.command.trim() === "") {
+      errors.push({ path: `${path}.command`, message: "expected a non-empty string" });
+    } else config.command = value.command;
+  }
+  if (value.args !== undefined) {
+    if (!Array.isArray(value.args) || !value.args.every((a) => typeof a === "string")) {
+      errors.push({ path: `${path}.args`, message: "expected an array of strings" });
+    } else config.args = value.args;
+  }
+  if (value.extensions !== undefined) {
+    if (!Array.isArray(value.extensions) || !value.extensions.every((a) => typeof a === "string")) {
+      errors.push({ path: `${path}.extensions`, message: "expected an array of strings" });
+    } else config.extensions = value.extensions;
+  }
+  if (value.env !== undefined) {
+    if (!isRecord(value.env) || !Object.values(value.env).every((v) => typeof v === "string")) {
+      errors.push({ path: `${path}.env`, message: "expected an object of string values" });
+    } else config.env = value.env as Record<string, string>;
+  }
+  if (value.initialization !== undefined) {
+    if (!isRecord(value.initialization)) {
+      errors.push({ path: `${path}.initialization`, message: "expected an object" });
+    } else config.initialization = value.initialization;
+  }
+
+  // 自定义 server（catalog 无同名 id）：必须提供 command + extensions，否则无法路由/启动。
+  const isBuiltin = BUILTIN_LSP_SERVER_IDS.has(id);
+  if (!isBuiltin) {
+    if (!config.command) errors.push({ path, message: `custom LSP server "${id}" requires a non-empty "command"` });
+    if (!config.extensions || config.extensions.length === 0) {
+      errors.push({ path, message: `custom LSP server "${id}" requires a non-empty "extensions" array` });
+    }
+  }
+  return config;
 }
 
 /** 校验并读取 mcp 段（servers map + runtime 阈值）。 */

@@ -26,13 +26,18 @@ import { resolveCredential } from "./auth/resolve.js";
 import { globalConfigPath, projectConfigPath } from "./paths.js";
 import { parseModelRef } from "./model-ref.js";
 import {
+  BUILTIN_LSP_SERVER_IDS,
   DEFAULT_FEATURES,
   DEFAULT_MCP_RUNTIME,
   DEFAULT_RUNTIME,
   FALLBACK_CONTEXT_WINDOW,
   type Config,
+  type ConfigScope,
+  type LspServerConfig,
   type McpServerConfig,
   type ResolvedConfig,
+  type ResolvedLspConfig,
+  type ResolvedLspServerConfig,
   type ResolvedMcpConfig,
   type ResolvedMcpServerConfig,
   type ResolvedProviderConfig,
@@ -67,6 +72,7 @@ export function loadConfig(options: LoadConfigOptions = {}): ResolvedConfig {
 
   const providers = resolveProviders(merged, options.authPath, options.quiet ?? false);
   const mcp = resolveMcp(globalConfig, projectConfig, mcpJson.servers, cwd);
+  const lsp = resolveLsp(globalConfig?.lsp, projectConfig?.lsp);
 
   const config: ResolvedConfig = {
     model: merged.model ?? "",
@@ -78,6 +84,7 @@ export function loadConfig(options: LoadConfigOptions = {}): ResolvedConfig {
     runtime: { ...DEFAULT_RUNTIME, ...merged.runtime },
     ...(merged.webSearch ? { webSearch: merged.webSearch } : {}),
     mcp,
+    lsp,
   };
 
   validateModelRefs(config);
@@ -165,6 +172,86 @@ function resolveMcpServer(
     headers: headerResult.value,
     enabled: server.enabled ?? true,
     ...(server.oauth ? { oauth: server.oauth } : {}),
+  };
+}
+
+/**
+ * 把合并后的 LSP 配置归约成运行时 ResolvedLspConfig。
+ *
+ * 与 MCP 不同，LSP 的 24 个内置 server 由 catalog（src/lsp/catalog/builtin.ts）在构造
+ * LspManager 时按 workspaceRoot 生成默认值；这里只负责把用户 jsonc 里的 lsp.servers
+ * patch 转成一份"覆盖表"：
+ *   - 内置 id：enabled 默认 true；用户可显式 enabled:false 关掉（从结果过滤掉）；
+ *   - 自定义 id（不在 BUILTIN_LSP_SERVER_IDS）：schema 已强制 command+extensions 非空，
+ *     这里原样保留，作为自定义 server 交给 LspManager；
+ *   - env/command/args/initialization 里的字符串做 ${env:VAR} 插值（缺失替空串并 warn）。
+ *
+ * 注意：catalog 的默认 command/extensions 不在这里复制（会产生双源真相），runtime 层
+ * 把这里的 resolved 覆盖应用到 buildBuiltinServers() 的结果上即可。
+ */
+function resolveLsp(
+  globalLsp: Config["lsp"],
+  projectLsp: Config["lsp"],
+): ResolvedLspConfig {
+  const servers: ResolvedLspServerConfig[] = [];
+  const disabledBuiltins = new Map<string, ConfigScope>();
+
+  // 复刻 mergeLspConfigs 的字段级 patch（项目覆盖全局），同时记录每个 id 的来源层：
+  // 仅全局有=user；项目有（无论全局是否有）=project。catalog 内置且未被任何 jsonc
+  // 提及的 server 不进 resolved 覆盖表（由 catalog 默认补回，scope=builtin）。
+  const globalServers = globalLsp?.servers ?? {};
+  const projectServers = projectLsp?.servers ?? {};
+  const mergedServers: Record<string, LspServerConfig> = { ...globalServers };
+  const scopeById: Record<string, ConfigScope> = {};
+  for (const id of Object.keys(globalServers)) scopeById[id] = "user";
+  for (const [id, patch] of Object.entries(projectServers)) {
+    mergedServers[id] = { ...(mergedServers[id] ?? {}), ...patch };
+    scopeById[id] = "project";
+  }
+
+  for (const [id, raw] of Object.entries(mergedServers)) {
+    const builtin = BUILTIN_LSP_SERVER_IDS.has(id);
+    const scope = scopeById[id] ?? "user";
+    const enabled = raw.enabled ?? true;
+    // enabled:false 表示保留配置但不启用。内置 server 需记录其 id，让 catalog 构造默认
+    // 列表时跳过（否则会被未覆盖内置的补回逻辑重新加回，禁用失效）；自定义 server 直接丢弃。
+    if (!enabled) {
+      if (builtin) disabledBuiltins.set(id, scope);
+      continue;
+    }
+
+    // env 走 ${env:VAR} 插值（复用 provider headers/body 的同一套受限插值）。
+    let env: Record<string, string> = {};
+    if (raw.env) {
+      const { value, warnings } = interpolateEnvVars(raw.env, `lsp.servers.${id}.env`);
+      for (const w of warnings) console.warn(`[config] ${w.message}`);
+      env = value as Record<string, string>;
+    }
+
+    // initializationOptions 允许嵌套结构，递归插值其中的字符串。
+    let initialization: Record<string, unknown> | undefined;
+    if (raw.initialization) {
+      const { value } = interpolateEnvVars(raw.initialization, `lsp.servers.${id}.initialization`);
+      initialization = value;
+    }
+
+    servers.push({
+      id,
+      enabled: true,
+      ...(raw.command ? { command: raw.command } : {}),
+      args: raw.args ? [...raw.args] : [],
+      // 内置 server 的 extensions 由 catalog 提供；自定义 server schema 已保证非空。
+      extensions: raw.extensions ? [...raw.extensions] : [],
+      env,
+      ...(initialization ? { initialization } : {}),
+      builtin,
+      scope,
+    });
+  }
+
+  return {
+    servers,
+    disabledBuiltins: [...disabledBuiltins.entries()].map(([id, scope]) => ({ id, scope })),
   };
 }
 
@@ -283,6 +370,7 @@ function applyEnvOverrides(merged: MergedConfig): void {
   if (env.WARPCODE_DISABLE_TODO === "1") merged.features.todo = false;
   if (env.WARPCODE_DISABLE_HOOKS === "1") merged.features.hooks = false;
   if (env.WARPCODE_DISABLE_PROJECT_INSTRUCTIONS === "1") merged.features.projectInstructions = false;
+  if (env.WARPCODE_DISABLE_LSP === "1") merged.features.lsp = false;
 
   if (env.WARPCODE_CONTEXT_WINDOW?.trim()) {
     const n = parseInt(env.WARPCODE_CONTEXT_WINDOW, 10);

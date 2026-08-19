@@ -85,6 +85,14 @@ export class AgentRuntime {
   private hookTrustRequest: Promise<boolean> | undefined;
   /** runtime 是否已关闭 */
   private closed = false;
+  /** v1.1：detach LSP service 状态监听的句柄（close 时调用）。 */
+  private detachLspListeners: (() => void) | null = null;
+  /**
+   * v1.1.1：turn 运行中发生 LSP 总开关跳变时，把"重建静态 system prompt"延迟到 turn
+   * 回到 idle。service 侧已 live 地 register/unregister 了 `lsp` 工具，runtime 只需让
+   * priority=55 教育段跟上；在 API round 中途换静态 prompt 会破坏请求一致性，故延后。
+   */
+  private pendingLspToggleRebuild = false;
 
   // ─── v0.19 Turn 生命周期状态机 ─────────────────────────────
   /**
@@ -194,6 +202,27 @@ export class AgentRuntime {
         },
       });
     }
+
+    // v1.1 LSP：把 service 的 server 状态变化桥成 runtime typed 事件。
+    // service 不 import runtime（反向依赖倒置），这里是唯一接缝：kernel 上报，runtime 广播。
+    // 宿主共享服务可能已有全局监听者（VSCode 面板）；这里的监听是会话期附加桥接，close 时 detach。
+    if (this.deps.lsp) {
+      this.detachLspListeners = this.deps.lsp.service.setListeners({
+        onStatus: (view) => this.events.emit("lspServerStatus", view),
+      });
+      // v1.1.1：LSP 总开关跳变时，service 已 live 地 register/unregister 了 `lsp` 工具；
+      // 这里只需让静态 system prompt（priority=55 LSP 教育段按工具是否存在开关）跟上。
+      // turn 运行中延迟到 idle 再重建，避免 API round 中途改静态前缀。
+      this.deps.lsp.attachment.setListeners({
+        onEnabledChanged: () => {
+          if (this.turnStatus === "idle" || this.turnStatus === "error") {
+            this.rebuildStaticSystemMessage();
+          } else {
+            this.pendingLspToggleRebuild = true;
+          }
+        },
+      });
+    }
   }
 
   // ─── 状态查询方法 ─────────────────────────────────────────
@@ -228,6 +257,12 @@ export class AgentRuntime {
     }
     this.turnStatus = next;
     this.events.emit("statusChanged", next);
+    // turn 收敛到 idle/error 后，补做运行中被延迟的 LSP 静态 prompt 重建。
+    // 放在广播之后：UI 先收到 idle，再感知 prompt 已更新（不影响当前已结束的 turn）。
+    if ((next === "idle" || next === "error") && this.pendingLspToggleRebuild) {
+      this.pendingLspToggleRebuild = false;
+      this.rebuildStaticSystemMessage();
+    }
   }
 
   /** 会话 ID（用于 session list/resume 等） */
@@ -1084,6 +1119,17 @@ export class AgentRuntime {
       this.deps.mcp.attachment.detach();
       if (this.deps.mcp.ownsService) {
         await this.deps.mcp.service.dispose();
+      }
+    }
+    // v1.1 LSP：先 detach 工具附件（从本 runtime ToolRegistry 注销 `lsp`）和状态监听；
+    // 仅当 service 由本 runtime 自建（CLI 路径 ownsService=true）才 stop 关闭所有 language
+    // server 进程。VSCode 下服务由宿主拥有、跨 runtime 复用，不能随会话 close 销毁。
+    if (this.deps.lsp) {
+      this.detachLspListeners?.();
+      this.detachLspListeners = null;
+      this.deps.lsp.attachment.detach();
+      if (this.deps.lsp.ownsService) {
+        await this.deps.lsp.service.stop();
       }
     }
   }

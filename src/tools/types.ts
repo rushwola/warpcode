@@ -104,6 +104,21 @@ export type ToolResult = {
 };
 
 /**
+ * 文件写入后的副作用钩子（v1.1：LSP 诊断注入）。
+ *
+ * edit_file / write_file 在成功落盘、updateAfterWrite 之后、return 之前调用它。
+ * 钩子收到已写入文件的绝对路径和最新内容，返回一段要追加到 ToolResult.content 的文本
+ * （如 `<diagnostics>` 块）；返回 undefined 表示无追加。
+ *
+ * 约束：钩子必须 try/catch 内部所有错误，绝不能让诊断/索引等副作用导致编辑本身失败；
+ * 也必须尊重 ctx.signal（中断时尽快返回）。tools 层不 import lsp，具体实现由 bootstrap 注入。
+ */
+export type FileWrittenHandler = (
+  file: { path: string; content: string },
+  ctx: ToolContext,
+) => Promise<string | undefined>;
+
+/**
  * 工具 prepare 阶段生成的可确认动作。
  *
  * prepare 可以读取文件、校验输入、生成 diff / command preview，但不能提交副作用；

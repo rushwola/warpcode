@@ -167,6 +167,7 @@ warpcode config show
 | `hooks` | `true` | 不加载 `.warpcode/hooks.json` |
 | `projectInstructions` | `true` | 不加载 AGENTS.md |
 | `webSearch` | `false` | 不注册 `web_search` / `web_fetch` |
+| `lsp` | `true` | 不启动任何 language server，不注册 `lsp` 工具、不注入诊断 |
 
 ### 运行时 runtime
 
@@ -207,6 +208,49 @@ warpcode config show
 ```
 
 搜索服务的 key 经 auth.json 或环境变量（如 `TAVILY_API_KEY`）提供，不写在 jsonc 里。
+
+### Language servers（LSP，v1.1）
+
+`features.lsp`（默认 `true`，可用 `WARPCODE_DISABLE_LSP=1` 环境变量强制关闭）开启后，Warpcode 会在编辑/查询代码时按需启动 language server，给 agent 提供语义能力：`hover`、`definition`、`references`、`implementation`、`documentSymbol`、`workspaceSymbol`、`incomingCalls`、`outgoingCalls` 八个只读操作（聚合为一个 `lsp` 工具），以及在 `edit_file`/`write_file` 落盘后自动注入 `<diagnostics>` 诊断块（push/pull 双通道）。
+
+内置 catalog 覆盖 24 种语言（TypeScript、Go、Python、Rust、C/C++、Lua、Zig、Ruby、Elixir、Swift、Svelte、Vue、Bash、YAML、ESLint、Oxlint、Biome、Deno、Astro、Prisma、Terraform、Dockerfile、PHP、Dart）。server **懒启动**——只在打开它负责的文件时才 spawn，按 `(项目根, serverId)` 缓存；找不到可执行文件时给出 installHint，不会反复重试。
+
+`lsp.servers` 按 id 对内置 server 做 partial patch，或声明自定义 server：
+
+```jsonc
+"lsp": {
+  "servers": {
+    // 禁用某个内置 server（取消勾选即写 enabled:false）
+    "bash": { "enabled": false },
+    // 覆盖内置 server 的启动命令/扩展名/环境/初始化选项
+    "typescript": {
+      "command": "npx",
+      "args": ["-y", "typescript-language-server", "--stdio", "--tsserver-path", "./node_modules/.bin/tsserver"],
+      "env": { "TSS_LOG": "-" }
+    },
+    // 自定义 server：必须给 command 和非空 extensions；root 回退到工作区根
+    "my-lang": {
+      "command": "my-lsp",
+      "args": ["--stdio"],
+      "extensions": [".ml"],
+      "env": { "MY_LSP_HOME": "${env:HOME}/.my-lsp" },
+      "initialization": { "preferences": { "quoteStyle": "double" } }
+    }
+  }
+}
+```
+
+字段说明：
+
+| 字段 | 说明 |
+|------|------|
+| `enabled` | 默认 `true`；内置 server 设为 `false` 即从路由表移除（设置页显示为未勾选） |
+| `command` / `args` | 覆盖 spawn 命令；自定义 server 必填 `command`，内置 server 省略时用 catalog 默认 |
+| `extensions` | 该 server 负责的扩展名（含点，如 `.ts`）；自定义 server 必填，内置 server 省略时用 catalog 默认 |
+| `env` | 叠加在内核白名单基线之上的环境变量；支持 `${env:VAR}` 插值 |
+| `initialization` | initialize 请求的 `initializationOptions`（同时用于响应 `workspace/configuration`），递归做 `${env:VAR}` 插值 |
+
+VSCode 设置页的 **Project config → Language servers** 提供勾选内置 server、查看 installHint、添加自定义 server 的表单；更复杂的配置用 **Advanced (JSONC)** 直接编辑。LSP server 的命令在工作区根执行、经 ShellProvider 进程树终止，其返回的诊断/悬停内容视为不可信数据处理。
 
 ### MCP servers（可选）
 

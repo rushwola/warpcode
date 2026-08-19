@@ -1,7 +1,8 @@
 import { WarpcodeError } from "../utils/errors.js";
 import { renderUnifiedDiff } from "./diff.js";
+import { invokeOnFileWritten } from "./file-written.js";
 import { hashContent } from "./read-tracker.js";
-import type { ApprovalStatus, JsonSchema, PreparedToolAction, ToolContext, ToolDefinition, ToolResult } from "./types.js";
+import type { ApprovalStatus, FileWrittenHandler, JsonSchema, PreparedToolAction, ToolContext, ToolDefinition, ToolResult } from "./types.js";
 
 /**
  * write_file 工具的输入类型。
@@ -67,73 +68,81 @@ type WritePreview = {
  *
  * v0.5 起，write_file 采用 two-phase 结构：prepare 阶段只生成候选内容和 diff preview，
  * commit 阶段才真正写入文件。用户确认由 ToolExecutor 在两个阶段之间统一处理。
+ *
+ * v1.1 改为工厂：可选注入 onFileWritten，在落盘后触发 LSP 诊断等副作用。未注入时
+ * 行为与旧静态单例一致（LSP 关闭即不传回调）。
  */
-export const writeFileTool: ToolDefinition<WriteFileInput> = {
-  name: "write_file",
-  description: "Create or overwrite a workspace text file after showing a diff and receiving user approval.",
-  inputSchema: writeFileInputSchema,
-  /** write_file 会创建或覆盖文件，因此必须标记为非只读工具。 */
-  isReadOnly: false,
-  /**
-   * 写入工具不能安全并发执行。
-   *
-   * 两个 write_file 同时写同一路径时会产生覆盖竞争；即使路径不同，后续权限系统也应该把
-   * 写入类工具当作有副作用操作串行或确认执行。
-   */
-  isConcurrencySafe: false,
-
-  async prepare(input, context): Promise<PreparedToolAction> {
+export function createWriteFileTool(options: { onFileWritten?: FileWrittenHandler } = {}): ToolDefinition<WriteFileInput> {
+  return {
+    name: "write_file",
+    description: "Create or overwrite a workspace text file after showing a diff and receiving user approval.",
+    inputSchema: writeFileInputSchema,
+    /** write_file 会创建或覆盖文件，因此必须标记为非只读工具。 */
+    isReadOnly: false,
     /**
-     * prepare 阶段只负责生成可确认的写入动作，不直接写入磁盘。
-     * 真正的 workspace.writeFile 被封装在 commit 中，由 ToolExecutor 在权限通过后调用。
-     */
-    /** 第一步：把模型输入校验并归一化成工具内部可安全使用的结构。 */
-    const parsed = parseWriteFileInput(input);
-
-    /**
-     * 第二步：准备写入目标。
+     * 写入工具不能安全并发执行。
      *
-     * 这里会判断目标是新文件还是已有文件；如果是已有文件，还会检查 read snapshot 和
-     * staleness，确保模型没有基于过期内容覆盖用户修改。
+     * 两个 write_file 同时写同一路径时会产生覆盖竞争；即使路径不同，后续权限系统也应该把
+     * 写入类工具当作有副作用操作串行或确认执行。
      */
-    const target = await prepareWriteTarget(parsed.path, context);
+    isConcurrencySafe: false,
 
-    /**
-     * 第三步：基于旧内容和新内容生成 diff preview。
-     *
-     * preview 只是给用户确认用，此时还没有写入磁盘。
-     */
-    const preview = createWritePreview(parsed, target);
-
-    return {
+    async prepare(input, context): Promise<PreparedToolAction> {
       /**
-       * prompt 是给 PermissionGate 和用户交互层看的确认材料。
+       * prepare 阶段只负责生成可确认的写入动作，不直接写入磁盘。
+       * 真正的 workspace.writeFile 被封装在 commit 中，由 ToolExecutor 在权限通过后调用。
+       */
+      /** 第一步：把模型输入校验并归一化成工具内部可安全使用的结构。 */
+      const parsed = parseWriteFileInput(input);
+
+      /**
+       * 第二步：准备写入目标。
        *
-       * ToolExecutor 会用它决定是否需要询问用户；CLI / TUI / IDE 可以用其中的 path 和 diff
-       * 渲染确认界面。
+       * 这里会判断目标是新文件还是已有文件；如果是已有文件，还会检查 read snapshot 和
+       * staleness，确保模型没有基于过期内容覆盖用户修改。
        */
-      prompt: {
-        toolName: "write_file",
-        message: `Approve write to ${parsed.path}?`,
-        path: parsed.path,
-        diff: preview.diff,
-      },
+      const target = await prepareWriteTarget(parsed.path, context);
+
       /**
-       * prepare 阶段还没有请求确认，所以 approvalStatus 记录为 not_requested。
+       * 第三步：基于旧内容和新内容生成 diff preview。
+       *
+       * preview 只是给用户确认用，此时还没有写入磁盘。
        */
-      metadata: createMetadata(
-        parsed.path,
-        target.created,
-        target.oldSizeBytes,
-        preview.newSizeBytes,
-        "not_requested",
-      ),
-      commit() {
-        return commitWriteFile(parsed, target, preview, context);
-      },
-    };
-  },
-};
+      const preview = createWritePreview(parsed, target);
+
+      return {
+        /**
+         * prompt 是给 PermissionGate 和用户交互层看的确认材料。
+         *
+         * ToolExecutor 会用它决定是否需要询问用户；CLI / TUI / IDE 可以用其中的 path 和 diff
+         * 渲染确认界面。
+         */
+        prompt: {
+          toolName: "write_file",
+          message: `Approve write to ${parsed.path}?`,
+          path: parsed.path,
+          diff: preview.diff,
+        },
+        /**
+         * prepare 阶段还没有请求确认，所以 approvalStatus 记录为 not_requested。
+         */
+        metadata: createMetadata(
+          parsed.path,
+          target.created,
+          target.oldSizeBytes,
+          preview.newSizeBytes,
+          "not_requested",
+        ),
+        commit() {
+          return commitWriteFile(parsed, target, preview, context, options.onFileWritten);
+        },
+      };
+    },
+  };
+}
+
+/** 无副作用钩子的默认单例，供测试和未启用 LSP 的场景复用。 */
+export const writeFileTool = createWriteFileTool();
 
 /** 校验 write_file 的模型输入，并把错误统一转换为清晰的工具错误。 */
 function parseWriteFileInput(input: WriteFileInput): WriteFileInput {
@@ -224,6 +233,7 @@ async function commitWriteFile(
   target: PreparedWriteTarget,
   preview: WritePreview,
   context: ToolContext,
+  onFileWritten?: FileWrittenHandler,
 ): Promise<ToolResult> {
   const staleResult = await checkStaleBeforeCommit(input.path, target, preview);
 
@@ -237,8 +247,11 @@ async function commitWriteFile(
   const written = await context.workspace.writeFile(input.path, input.content);
   context.readTracker.updateAfterWrite(written.path, input.content, written.sizeBytes);
 
+  // 写入后副作用（LSP 诊断注入）：吞错，绝不拖垮写入本身。
+  const extra = await invokeOnFileWritten(onFileWritten, written.path, input.content, context);
+
   return {
-    content: [`Wrote file ${written.path}.`, preview.diff].join("\n"),
+    content: [`Wrote file ${written.path}.`, preview.diff, extra].filter(Boolean).join("\n"),
     metadata: createMetadata(written.path, target.created, target.oldSizeBytes, written.sizeBytes, "approved"),
   };
 

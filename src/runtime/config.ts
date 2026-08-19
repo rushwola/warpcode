@@ -32,6 +32,7 @@ import { listCatalogProviders } from "../config/catalog/index.js";
 import { writeConfigTemplate } from "../config/init.js";
 import { WarpcodeError } from "../utils/errors.js";
 import type {
+  ConfigScope,
   ConfigValidationError,
   ProviderStatus,
   ResolvedConfig,
@@ -82,6 +83,31 @@ function safeListCredentialIds(): string[] {
 }
 
 /**
+ * 容错读取某层 warpcode.jsonc 里声明的 provider id 集合。
+ *
+ * listProviders 要给每个 provider 标来源徽标（builtin/user/project），但 loadConfig 合并后
+ * 会丢失来源信息。这里直接读两层原文做容错 parse（忽略语法/校验错误，参考 readRawModel），
+ * 仅取 providers 这个 map 的 key。文件语法坏掉时返回空集合——届时所有 provider 回落为
+ * builtin，用户修好配置后徽标恢复，不阻塞设置页渲染。
+ */
+function readProviderIds(workspace: string, scope: "project" | "global"): Set<string> {
+  const text = readConfigText(workspace, scope);
+  if (!text) return new Set();
+  try {
+    const parsed = parse(text);
+    if (parsed && typeof parsed === "object") {
+      const providers = (parsed as { providers?: unknown }).providers;
+      if (providers && typeof providers === "object") {
+        return new Set(Object.keys(providers as Record<string, unknown>));
+      }
+    }
+  } catch {
+    // 容错：坏配置不影响列表渲染。
+  }
+  return new Set();
+}
+
+/**
  * 列出所有 provider 及其凭证状态，供设置页 / `config show` 使用。
  *
  * 包含 catalog 内置 provider（即使用户没声明）、jsonc 里定义的自定义 provider，
@@ -89,6 +115,16 @@ function safeListCredentialIds(): string[] {
  * loadConfig 抛错时降级为 catalog + 孤儿凭证，保证设置页在配置坏掉时仍可渲染。
  */
 export function listProviders(workspace: string): ProviderStatus[] {
+  // 来源徽标：容错读两层 jsonc 原文的 provider id 集合（合并后 config.providers 丢失来源）。
+  // 项目层优先级高于全局层——同名 provider 在两层都存在时，徽标标 project（project 胜出）。
+  const globalProviderIds = readProviderIds(workspace, "global");
+  const projectProviderIds = readProviderIds(workspace, "project");
+  const scopeOf = (id: string, builtin: boolean): ConfigScope => {
+    if (projectProviderIds.has(id)) return "project";
+    if (globalProviderIds.has(id)) return "user";
+    return builtin ? "builtin" : "project";
+  };
+
   // 设置页的核心用途之一就是"配置坏掉时进来修"——即使 loadConfig 因 model 引用非法、
   // schema 错误等抛异常，也必须回退到 catalog 内置 provider 列表让页面可渲染。
   // 用户自定义 provider 在降级状态下不显示（无法解析），可在修复配置后恢复。
@@ -104,6 +140,7 @@ export function listProviders(workspace: string): ProviderStatus[] {
       // env=[]（如 ollama）是本地无 key provider，恒为可用；其余降级状态下不臆测凭证。
       hasCredential: p.env.length === 0,
       builtin: true,
+      scope: scopeOf(p.id, true),
       keyless: p.env.length === 0,
       orphan: false,
     }));
@@ -111,20 +148,24 @@ export function listProviders(workspace: string): ProviderStatus[] {
     const known = new Set(rows.map((r) => r.id));
     for (const id of safeListCredentialIds()) {
       if (known.has(id)) continue;
-      rows.push({ id, name: id, baseURL: "", hasCredential: true, builtin: false, keyless: false, orphan: true });
+      rows.push({ id, name: id, baseURL: "", hasCredential: true, builtin: false, scope: "builtin", keyless: false, orphan: true });
     }
     return rows;
   }
   const builtinIds = new Set(listCatalogProviders().map((p) => p.id));
-  const rows = Object.entries(config.providers).map(([id, provider]) => ({
-    id,
-    name: provider.name,
-    baseURL: provider.baseURL,
-    hasCredential: !provider.missingCredential,
-    builtin: builtinIds.has(id),
-    keyless: provider.keyless,
-    orphan: false,
-  }));
+  const rows = Object.entries(config.providers).map(([id, provider]) => {
+    const builtin = builtinIds.has(id);
+    return {
+      id,
+      name: provider.name,
+      baseURL: provider.baseURL,
+      hasCredential: !provider.missingCredential,
+      builtin,
+      scope: scopeOf(id, builtin),
+      keyless: provider.keyless,
+      orphan: false,
+    };
+  });
   // 补上"只存在于 auth.json、尚未在任何 jsonc/catalog 里定义"的凭证：用户可以先存 key，
   // 以后再定义 provider。没有这些行，用户在 Credentials tab 新增的孤儿凭证保存后就消失了，
   // 无法再次查看或删除。标记 orphan:true——只有 Credentials tab 展示它们，Project config
@@ -132,7 +173,7 @@ export function listProviders(workspace: string): ProviderStatus[] {
   const knownIds = new Set(rows.map((r) => r.id));
   for (const id of safeListCredentialIds()) {
     if (knownIds.has(id)) continue;
-    rows.push({ id, name: id, baseURL: "", hasCredential: true, builtin: false, keyless: false, orphan: true });
+    rows.push({ id, name: id, baseURL: "", hasCredential: true, builtin: false, scope: "builtin", keyless: false, orphan: true });
   }
   return rows;
 }
@@ -360,4 +401,9 @@ export type {
   FeaturesConfig,
   RuntimeConfig,
   WebSearchConfig,
+  LspConfig,
+  LspServerConfig,
+  ResolvedLspConfig,
+  ResolvedLspServerConfig,
 } from "../config/types.js";
+export { BUILTIN_LSP_SERVER_IDS } from "../config/types.js";

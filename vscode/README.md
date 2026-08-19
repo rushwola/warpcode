@@ -10,7 +10,7 @@ Warpcode uses the **OpenAI-compatible API**, so it works with any compatible mod
 - 🛠️ **Real tools** — read/write/edit files, list files, grep, glob, and run bash commands
 - 🔒 **Permission prompts** — approve or deny each file edit and command before it runs
 - 📜 **Session history** — browse, resume, rename, and delete past conversations
-- ⚙️ **Built-in settings page** — manage provider credentials and project config (`warpcode.jsonc`) with live validation, plus appearance (font sizes, compact mode, timestamps)
+- ⚙️ **Unified settings page** — a single ⚙️ entrypoint with a left-nav layout: appearance, Providers, Credentials, MCP, LSP, feature toggles & permission mode, and a raw JSONC editor. Merged views show where each setting comes from (`builtin`/`user`/`project`) with live validation
 - 🧵 **Chronological timeline** — text and tool calls display in the order they actually happen
 - 🎨 **Follows your VS Code theme**
 - 🔓 **Open source (MIT)** — read and modify every part
@@ -20,8 +20,8 @@ Warpcode uses the **OpenAI-compatible API**, so it works with any compatible mod
 1. Install the extension
 2. Open the Warpcode sidebar (the **Warpcode** icon in the right-side sidebar)
 3. Click the **⚙️ Settings** button
-4. On the **Credentials** tab, add an API key for your provider (writes `~/.warpcode/auth.json`, 0600)
-5. On the **Project config** tab, set the default model in `provider/model` form — e.g. `openai/gpt-4o`, `deepseek/deepseek-chat`, `openrouter/openai/gpt-5`
+4. On the **Providers** tab, confirm your provider and set the default model (`provider/model`, e.g. `openai/gpt-4o`, `deepseek/deepseek-chat`, `openrouter/openai/gpt-5`)
+5. On the **Credentials** tab, add an API key for your provider (writes `~/.warpcode/auth.json`, 0600)
 6. Start chatting
 
 Built-in providers (`openai`, `openrouter`, `deepseek`, `groq`, `ollama`) need no endpoint config; custom OpenAI-compatible endpoints can be added by editing the JSONC config. Configuration is shared with the Warpcode CLI.

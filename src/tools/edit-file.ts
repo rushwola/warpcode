@@ -1,7 +1,8 @@
 import { WarpcodeError } from "../utils/errors.js";
 import { renderUnifiedDiff } from "./diff.js";
 import { hashContent } from "./read-tracker.js";
-import type { ApprovalStatus, JsonSchema, PreparedToolAction, ToolContext, ToolDefinition, ToolResult } from "./types.js";
+import { invokeOnFileWritten } from "./file-written.js";
+import type { ApprovalStatus, FileWrittenHandler, JsonSchema, PreparedToolAction, ToolContext, ToolDefinition, ToolResult } from "./types.js";
 
 /**
  * edit_file 工具的输入类型。
@@ -63,69 +64,74 @@ export const editFileInputSchema: JsonSchema = {
  *
  * v0.5 起，edit_file 采用 two-phase 结构：prepare 阶段只生成候选修改和 diff preview，
  * commit 阶段才真正写入文件。用户确认由 ToolExecutor 在两个阶段之间统一处理。
+ *
+ * v1.1 改为工厂：可选注入 onFileWritten，在落盘后触发 LSP 诊断等副作用并把结果
+ * 追加到工具输出。未注入时行为与旧静态单例完全一致（LSP 关闭即不传回调）。
  */
-export const editFileTool: ToolDefinition<EditFileInput> = {
-  name: "edit_file",
-  description: "Edit an existing workspace file by replacing one exact string with another after user approval.",
-  inputSchema: editFileInputSchema,
-  /** edit_file 会修改工作区文件，因此必须标记为非只读工具。 */
-  isReadOnly: false,
-  /**
-   * 写入工具不能安全并发执行。
-   *
-   * 两个 edit_file 同时修改同一文件时，即使都有 snapshot，也可能产生写入顺序竞争；后续
-   * 权限 / 调度系统可以基于这个标记避免并发执行写入工具。
-   */
-  isConcurrencySafe: false,
-
-  async prepare(input, context): Promise<PreparedToolAction> {
+export function createEditFileTool(options: { onFileWritten?: FileWrittenHandler } = {}): ToolDefinition<EditFileInput> {
+  return {
+    name: "edit_file",
+    description: "Edit an existing workspace file by replacing one exact string with another after user approval.",
+    inputSchema: editFileInputSchema,
+    /** edit_file 会修改工作区文件，因此必须标记为非只读工具。 */
+    isReadOnly: false,
     /**
-     * prepare 阶段只负责生成可确认的编辑动作，不直接写入磁盘。
-     * 真正的 workspace.writeFile 被封装在 commit 中，由 ToolExecutor 在权限通过后调用。
-     */
-    /** 第一步：把模型输入校验并归一化成工具内部可安全使用的结构。 */
-    const parsed = parseEditFileInput(input);
-
-    /**
-     * 第二步：准备编辑目标。
+     * 写入工具不能安全并发执行。
      *
-     * edit_file 只修改已有文件，因此必须确认：
-     * 1. 文件在当前 session 中被完整 read_file 过
-     * 2. 文件内容没有在 read 后变化
-     * 3. oldString 在文件中精确出现一次
+     * 两个 edit_file 同时修改同一文件时，即使都有 snapshot，也可能产生写入顺序竞争；后续
+     * 权限 / 调度系统可以基于这个标记避免并发执行写入工具。
      */
-    const target = await prepareEditTarget(parsed, context);
+    isConcurrencySafe: false,
 
-    /**
-     * 第三步：基于旧内容和替换结果生成 diff preview。
-     *
-     * preview 只是给用户确认用，此时还没有写入磁盘。
-     */
-    const preview = createEditPreview(parsed, target);
-
-    return {
+    async prepare(input, context): Promise<PreparedToolAction> {
       /**
-       * prompt 是给 PermissionGate 和用户交互层看的确认材料。
+       * prepare 阶段只负责生成可确认的编辑动作，不直接写入磁盘。
+       * 真正的 workspace.writeFile 被封装在 commit 中，由 ToolExecutor 在权限通过后调用。
+       */
+      /** 第一步：把模型输入校验并归一化成工具内部可安全使用的结构。 */
+      const parsed = parseEditFileInput(input);
+
+      /**
+       * 第二步：准备编辑目标。
        *
-       * ToolExecutor 会用它决定是否需要询问用户；CLI / TUI / IDE 可以用其中的 path 和 diff
-       * 渲染确认界面。
+       * edit_file 只修改已有文件，因此必须确认：
+       * 1. 文件在当前 session 中被完整 read_file 过
+       * 2. 文件内容没有在 read 后变化
+       * 3. oldString 在文件中精确出现一次
        */
-      prompt: {
-        toolName: "edit_file",
-        message: `Approve edit to ${parsed.path}?`,
-        path: parsed.path,
-        diff: preview.diff,
-      },
+      const target = await prepareEditTarget(parsed, context);
+
       /**
-       * prepare 阶段还没有请求确认，所以 approvalStatus 记录为 not_requested。
+       * 第三步：基于旧内容和替换结果生成 diff preview。
+       *
+       * preview 只是给用户确认用，此时还没有写入磁盘。
        */
-      metadata: createMetadata(parsed.path, target.oldSizeBytes, preview.newSizeBytes, "not_requested"),
-      commit() {
-        return commitEditFile(parsed, target, preview, context);
-      },
-    };
-  },
-};
+      const preview = createEditPreview(parsed, target);
+
+      return {
+        /**
+         * prompt 是给 PermissionGate 和用户交互层看的确认材料。
+         *
+         * ToolExecutor 会用它决定是否需要询问用户；CLI / TUI / IDE 可以用其中的 path 和 diff
+         * 渲染确认界面。
+         */
+        prompt: {
+          toolName: "edit_file",
+          message: `Approve edit to ${parsed.path}?`,
+          path: parsed.path,
+          diff: preview.diff,
+        },
+        /**
+         * prepare 阶段还没有请求确认，所以 approvalStatus 记录为 not_requested。
+         */
+        metadata: createMetadata(parsed.path, target.oldSizeBytes, preview.newSizeBytes, "not_requested"),
+        commit() {
+          return commitEditFile(parsed, target, preview, context, options.onFileWritten);
+        },
+      };
+    },
+  };
+}
 
 /** 校验 edit_file 的模型输入，并把错误统一转换为清晰的工具错误。 */
 function parseEditFileInput(input: EditFileInput): EditFileInput {
@@ -242,11 +248,15 @@ function createEditPreview(input: EditFileInput, target: PreparedEditTarget): Ed
   };
 }
 
+/** 无副作用钩子的默认单例，供测试和未启用 LSP 的场景复用。 */
+export const editFileTool = createEditFileTool();
+
 async function commitEditFile(
   input: EditFileInput,
   target: PreparedEditTarget,
   preview: EditPreview,
   context: ToolContext,
+  onFileWritten?: FileWrittenHandler,
 ): Promise<ToolResult> {
   /**
    * commit 前再次做 staleness check。
@@ -276,8 +286,12 @@ async function commitEditFile(
   const written = await context.workspace.writeFile(input.path, preview.newContent);
   context.readTracker.updateAfterWrite(written.path, preview.newContent, written.sizeBytes);
 
+  const head = `Applied edit to ${written.path}.`;
+  // 写入后副作用（LSP 诊断注入）：必须 try/catch，诊断失败绝不能让编辑本身失败。
+  const extra = await invokeOnFileWritten(onFileWritten, written.path, preview.newContent, context);
+
   return {
-    content: [`Applied edit to ${written.path}.`, preview.diff].join("\n"),
+    content: [head, preview.diff, extra].filter(Boolean).join("\n"),
     metadata: createMetadata(written.path, target.oldSizeBytes, written.sizeBytes, "approved"),
   };
 }

@@ -7,11 +7,10 @@
 
 import { render, h } from "preact";
 import { useCallback, useEffect, useState } from "preact/hooks";
-import type { HostToWebviewMessage } from "./runtime-host.js";
+import type { HostToWebviewMessage, UiSettingsPayload } from "./runtime-host.js";
 import { Chat } from "./components/Chat.js";
-import { SettingsPage } from "./components/SettingsPage.js";
+import { SettingsPage, type SettingsTab } from "./components/SettingsPage.js";
 import { SessionHistoryPage } from "./components/SessionHistoryPage.js";
-import { McpPanel } from "./components/McpPanel.js";
 import { McpElicitationForm } from "./components/McpElicitationForm.js";
 import type { SelectableModelOption, CurrentModel } from "./components/ModelSelector.js";
 import type {
@@ -21,9 +20,8 @@ import type {
   McpElicitationRequest,
   McpServerView,
 } from "../../../runtime/types.js";
-import type { McpToolDescriptor } from "../../../runtime/index.js";
+import type { McpToolDescriptor, LspServerView } from "../../../runtime/index.js";
 import type { TimelineItem } from "./components/types.js";
-import type { UiSettingsPayload } from "./runtime-host.js";
 
 type PermissionRequest = {
   requestId: string;
@@ -46,6 +44,16 @@ function applyUiSettings(s: UiSettingsPayload): void {
   root.classList.toggle("show-timestamps", s.showTimestamps);
 }
 
+/** UI 设置的兜底默认值；host 回发 initial_state/ui_settings_data 后会被覆盖。 */
+// 与宿主 DEFAULT_UI_SETTINGS（ui-settings.ts）保持一致；仅作为 initial_state 到达前的瞬时回显。
+const DEFAULT_UI_SETTINGS: UiSettingsPayload = {
+  chatFontSize: 13,
+  inputFontSize: 13,
+  messageWidthPercent: 100,
+  showTimestamps: false,
+  compactMode: false,
+};
+
 export function App() {
   const [items, setItems] = useState<TimelineItem[]>([]);
   const [status, setStatus] = useState<string>("idle");
@@ -54,8 +62,12 @@ export function App() {
   // 初始值用 "default" 兜底，host 会在 initial_state 里带上真正的项目默认 mode；
   // runtime 启动后还会再发 mode_changed 同步一次，三者一致即可。
   const [mode, setMode] = useState<PermissionMode>("default");
-  // 当前视图：chat / settings / history / mcp
-  const [view, setView] = useState<"chat" | "settings" | "history" | "mcp">("chat");
+  // 当前视图：chat / settings / history（MCP 已并入设置页的一个 tab）。
+  const [view, setView] = useState<"chat" | "settings" | "history">("chat");
+  // 设置页左导航当前选中的 tab（由 openSettings(tab) 指定，默认通用）。
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
+  // UI 外观设置：除了写 CSS 变量即时生效，还存在 state 里供通用 tab 回显。
+  const [uiSettings, setUiSettings] = useState<UiSettingsPayload>(DEFAULT_UI_SETTINGS);
   // 版本号由 host 在 initial_state 中下发
   const [version, setVersion] = useState<string>("");
   // 当前会话名称（null 表示未命名/无名称未启动，标题显示 "New chat"
@@ -73,6 +85,8 @@ export function App() {
     Array<{ server: McpServerView; tools: McpToolDescriptor[] }>
   >([]);
   const [elicitation, setElicitation] = useState<McpElicitationRequest | null>(null);
+  // v1.1 LSP：language server 列表快照（常驻服务推送，状态栏/设置页用）。
+  const [lspServers, setLspServers] = useState<LspServerView[]>([]);
 
   useEffect(() => {
     const handler = (event: MessageEvent<HostToWebviewMessage>) => {
@@ -82,7 +96,10 @@ export function App() {
       switch (msg.type) {
         case "initial_state":
           setVersion(msg.version ?? "");
-          if (msg.uiSettings) applyUiSettings(msg.uiSettings);
+          if (msg.uiSettings) {
+            applyUiSettings(msg.uiSettings);
+            setUiSettings(msg.uiSettings);
+          }
           // 让 mode 选择器在首屏（runtime 还懒加载着）就显示正确的项目默认值。
           setMode(msg.mode);
           break;
@@ -236,8 +253,9 @@ export function App() {
           setTodos(msg.items);
           break;
         case "ui_settings_data":
-          // UI 设置保存后回发，实时应用到 DOM
+          // UI 设置保存后回发，实时应用到 DOM 并存入 state 供通用 tab 回显。
           applyUiSettings(msg.settings);
+          setUiSettings((prev) => ({ ...prev, ...msg.settings }));
           break;
         case "config_state": {
           // v0.21：记录配置就绪状态，未配置时 Chat 显示引导卡片；同时更新模型下拉选项。
@@ -305,6 +323,15 @@ export function App() {
           // eslint-disable-next-line no-console
           console.log("[warpcode] MCP auth started:", msg.authUrl);
           break;
+        case "lsp_servers":
+          // v1.1 LSP：全量快照替换（常驻服务在任一 server 状态变化时推送）。
+          setLspServers(msg.servers);
+          break;
+        case "navigate":
+          // 宿主（状态栏 quick pick）请求切换顶层视图；settings 可带 tab 直达指定页。
+          if (msg.target === "settings") setSettingsTab(msg.tab ?? "general");
+          setView(msg.target);
+          break;
       }
     };
     window.addEventListener("message", handler);
@@ -316,6 +343,8 @@ export function App() {
     api.postMessage({ type: "get_config_state" });
     // v1.0 MCP：拉取一次 server 列表（runtime 未启动时 host 用配置视图兜底）。
     api.postMessage({ type: "mcp_list" });
+    // v1.1 LSP：拉取一次 language server 快照（常驻服务的首推可能早于监听器挂载）。
+    api.postMessage({ type: "lsp_list" });
     return () => window.removeEventListener("message", handler);
   }, []);
 
@@ -374,16 +403,14 @@ export function App() {
     api.postMessage({ type: "clear" });
   }, []);
 
-  const openSettings = useCallback(() => setView("settings"), []);
+  // v1.1.1：MCP 与 ⚙️ 设置已合并为单一设置入口，可选指定打开的 tab。
+  const openSettings = useCallback((tab: SettingsTab = "general") => {
+    setSettingsTab(tab);
+    setView("settings");
+  }, []);
   const closeSettings = useCallback(() => setView("chat"), []);
   const openHistory = useCallback(() => setView("history"), []);
   const closeHistory = useCallback(() => setView("chat"), []);
-  // v1.0 MCP：打开 MCP 管理面板，同时拉取一次最新列表（runtime 可能已就绪）。
-  const openMcp = useCallback(() => {
-    api.postMessage({ type: "mcp_list" });
-    setView("mcp");
-  }, []);
-  const closeMcp = useCallback(() => setView("chat"), []);
   const dismissElicitation = useCallback(() => setElicitation(null), []);
 
   // 新建会话：通知 host dispose 旧 runtime，清空本地消息和会话名
@@ -408,7 +435,14 @@ export function App() {
   }, []);
 
   if (view === "settings") {
-    return h(SettingsPage, { onBack: closeSettings });
+    return h(SettingsPage, {
+      tab: settingsTab,
+      onTabChange: setSettingsTab,
+      onClose: closeSettings,
+      uiSettings,
+      mcpServers,
+      lspServers,
+    });
   }
 
   if (view === "history") {
@@ -419,10 +453,6 @@ export function App() {
   const untrustedServers = mcpServers
     .filter((e) => e.server.status === "untrusted")
     .map((e) => e.server);
-
-  if (view === "mcp") {
-    return h(McpPanel, { servers: mcpServers, onBack: closeMcp });
-  }
 
   return h(Chat, {
     items,
@@ -445,11 +475,11 @@ export function App() {
     onClear: clearChat,
     onOpenSettings: openSettings,
     onOpenHistory: openHistory,
-    onOpenMcp: openMcp,
     onNewSession: handleNewSession,
     elicitation,
     onDismissElicitation: dismissElicitation,
     untrustedServers,
+    lspServers,
   });
 }
 

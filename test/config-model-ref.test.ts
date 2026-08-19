@@ -26,9 +26,10 @@ function configWith(
     registry,
     agents: {},
     permissions: { mode: "default", rules: [] },
-    features: { memory: true, todo: true, hooks: true, projectInstructions: true, webSearch: false },
+    features: { memory: true, todo: true, hooks: true, projectInstructions: true, webSearch: false, lsp: true },
     runtime: { contextWindow: null, shell: "auto", contextDebug: false },
     mcp: { servers: {}, runtime: { ...DEFAULT_MCP_RUNTIME } },
+    lsp: { servers: [], disabledBuiltins: [] } as ResolvedConfig["lsp"],
   };
 }
 

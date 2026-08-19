@@ -35,9 +35,22 @@ export function activate(context: vscode.ExtensionContext): void {
       await provider?.reload();
     }),
   );
+
+  // v1.1 LSP：右下角状态栏项点击 → 列出 language server 与设置入口。
+  context.subscriptions.push(
+    vscode.commands.registerCommand("warpcode.showLspServers", async () => {
+      await provider?.showLspQuickPick();
+    }),
+  );
 }
 
-export function deactivate(): void {
-  provider?.dispose();
+/**
+ * 返回 dispose 的 thenable：VSCode 会在重载窗口/停用扩展时 await 它，让 LSP/MCP 有
+ * 时间干净地关闭（client.shutdown → 进程树 SIGTERM/SIGKILL），避免留下 detached 孤儿进程。
+ * dispose() 内部有 3s 硬上限，不会无限阻塞 VSCode 拆卸。
+ */
+export function deactivate(): Thenable<void> | undefined {
+  const p = provider?.dispose();
   provider = undefined;
+  return p;
 }

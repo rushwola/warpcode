@@ -1,4 +1,4 @@
-> 对应版本：v1.0（MCP 支持已完成）
+> 对应版本：v1.1 规划中（v1.0 MCP 支持已完成）
 
 # Warpcode 产品迭代规划
 
@@ -74,12 +74,13 @@ Warpcode 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 | 版本 | 名称 | 状态 | 核心能力 | 设计文档 |
 |------|------|------|---------|---------|
 | v1.0 | MCP 支持 | ✅ 完成 | 完整接入 Model Context Protocol：Tools + Resources + Roots + Elicitation + OAuth 2.1 PKCE；Deferred Tools + ToolSearch 元工具（注意力保护）；.mcp.json 生态配置兼容；server 信任审批；tool annotations/progress/list_changed | [stages/v1.0](stages/v1.0-mcp.md) |
-| v1.1 | LSP 集成 | 接入 Language Server Protocol，代码结构理解（定义/引用/诊断） |
-| v1.2 | Project Index | 大项目理解（文件/symbol/依赖索引 + 增量更新） |
-| v1.3 | Plugin System | 社区扩展能力（自定义 tool/skill/hook） |
-| v1.4 | IDE Integration 深化 | 编辑器工作流深化（v0.18 已有基础版；剩余：diff apply、selection context、diagnostics context） |
+| v1.1 | LSP 集成 | 🚧 规划中 | 基于语义的代码理解：单聚合 `lsp` 工具（hover/definition/references/documentSymbol/workspaceSymbol/implementation/incomingCalls/outgoingCalls 8 个只读操作）+ **push/pull 双诊断通道**（race-to-unblock，编辑后亚秒级类型/lint 反馈，含只 pull 的 lint server）+ **24 个内置 server catalog**（语义 + eslint/oxlint/biome 等 lint）+ 多 server 并行扇出 + warpcode.jsonc 配置覆盖 | [primer](stages/v1.1-lsp-primer.md) / [spec](stages/v1.1-lsp.md) |
+| v1.1.1 | 配置页统一 | 🔜 规划中 | VSCode 扩展设置页改造：合并右上角 MCP/⚙️ 两个入口为单一入口，设置页改为左侧 tab 导航 + 右侧内容（通用 / Providers / Credentials / MCP / LSP / 功能 / 配置文件 七个 tab），补齐通用外观设置（字体、宽度等）的 UI 缺口 | [spec](stages/v1.1.1-settings-unification.md) |
+| v1.2 | Project Index | 大项目理解（文件/symbol/依赖索引 + 增量更新）；在 v1.1 LSP 实时语义查询之上补跨语言、跨项目的离线全量索引，复用 LSP 的 workspaceSymbol/全项目诊断 |
+| v1.3 | Plugin System | 社区扩展能力（自定义 tool/skill/hook/**贡献 LSP server catalog 条目**） |
+| v1.4 | IDE Integration 深化 | 编辑器工作流深化（v0.18 已有基础版；剩余：diff apply、selection context、diagnostics 内联展示）；**LSP 写操作**：rename（应用 WorkspaceEdit）、codeAction/quickfix、formatting |
 | v1.5 | Advanced Orchestration | 复杂 agent 协作（v0.15 已有只读 subagent；剩余：reviewer/planner/verifier、可写子 agent、workflow 编排） |
-| v1.6 | OS-level Shell Sandbox | 系统级安全加固（bubblewrap/Seatbelt/Job Object），最后一步 |
+| v1.6 | OS-level Shell Sandbox | 系统级安全加固（bubblewrap/Seatbelt/Job Object），最后一步；**把 LSP server 子进程纳入沙箱**（文件系统视图、网络限制，针对会联网/下依赖的 server） |
 | v2.0 | Local Coding Agent | 稳定总和——v0.x + v1.x 全部能力的产品级主版本 |
 
 > 📌 原 v1.2 "Multi-Provider Factory" 已提前到 **v0.21 配置系统重构**中一口气完成——多 provider/多模型是配置重构的核心动因，拆成两个版本会产生半成品配置层。
@@ -580,25 +581,61 @@ v1.x 第一个里程碑——**杠杆最高**的功能。完整接入 Model Cont
 
 ## v1.1 LSP 集成
 
-让 agent 从"靠 grep 瞎摸"变成"真懂代码结构"。接入 Language Server Protocol，提供定义跳转、引用查找、补全建议、诊断信息等能力。
+让 agent 从"靠 grep 瞎摸"变成"真懂代码结构"。接入 Language Server Protocol——spawn 常驻语言 server 子进程（gopls/typescript-language-server/pyright/rust-analyzer 等），经 stdio JSON-RPC 通信，获得语义级代码理解。读前导引见 [v1.1-lsp-primer.md](stages/v1.1-lsp-primer.md)（LSP 是什么、角色、生命周期、术语、坑），实现规格见 [v1.1-lsp.md](stages/v1.1-lsp.md)。
 
-价值：代码理解和修改质量显著提升；相对独立，不依赖其他模块；与后续 Project Index 有协同。
+**核心范围（A 方案：只读语义 + 诊断闭环，不做写操作）**：
+
+- 单个聚合 `lsp` 工具（不拆成 N 个工具，避免注意力稀释）+ 8 个只读 operation：`hover` / `goToDefinition` / `findReferences` / `documentSymbol` / `workspaceSymbol` / `goToImplementation` / `incomingCalls` / `outgoingCalls`；行列参数对模型用 1-based，内部转 0-based。
+- **Push + Pull 双诊断闭环**：监听 `textDocument/publishDiagnostics`（push）；对声明 `diagnosticProvider`/动态注册 `textDocument/diagnostic` 的 server 主动 pull（含多 identifier 并行）。两路 **race-to-unblock**——谁先给当前文件产出诊断谁解锁 turn，慢通道后台继续合并（移植 opencode 方案，避免只 pull 不 push 的 lint server 漏诊断、避免逐 identifier 串行延迟）。`edit_file`/`write_file` 落盘后自动 touchFile，把类型/lint 错误以 `<diagnostics>` 块注入工具结果，形成亚秒级"改→看到错→修"回路。
+- 新增顶层内核模块 `src/lsp/`（client/manager/catalog/diagnostic/formatter），用 `vscode-jsonrpc` 薄协议层（不用绑定 VS Code 宿主的 vscode-languageclient）；stdio only。
+- **24 个内置 server catalog**：14 个语义/类型 server（typescript/gopls/pyright/rust-analyzer/clangd/sourcekit 等）+ 10 个 lint/额外语言 server（eslint/oxlint/biome/deno/astro/prisma/terraform/dockerfile/intelephense/dart），root 标记发现 + 二进制探测与安装引导；多 server 并行扇出（如 .ts 同时被 tsserver push 和 oxlint pull 诊断），typescript/deno 互斥。
+- 三层质量保障：initialize/请求/诊断超时、崩溃隔离与重启一次、spawn 去重、stderr 消费、进程树清理、AbortSignal 穿透、`window/workDoneProgress/create` 应答与 `$/progress` 消费（避免 server 挂起）、`lspServerStatus` runtime 事件。
+- 配置在 `warpcode.jsonc` 的 `lsp.servers` 段（禁用内置/覆盖 command·env·初始化选项/加自定义 server），`features.lsp` 开关（默认开，`WARPCODE_DISABLE_LSP=1` 可关）；LSP 工具作为独立权限类别走 PermissionGate。
+- **覆盖率定位**：本范围对齐参考实现 opencode LSP 能力的约 80%+——只读操作、push/pull 双通道诊断 + race、多 server 扇出、生命周期/可靠性全部对齐；差距主要在 catalog 长尾（需要捆绑运行时/自动下载的 csharp/jdtls/kotlin/haskell 等）和自动下载安装（刻意不做，安全/体积考虑）。
+
+**明确不在 v1.1（归入后续版本）**：
+
+- WorkDoneProgress 转发到 VSCode 状态栏 UI、"Show LSP Servers"面板 + 手动重启、更多长尾 catalog server（csharp/jdtls/kotlin/ocaml/haskell 等需要捆绑运行时或自动下载的）→ v1.1.x 补丁。
+- `workspace/diagnostic` 全项目诊断（v1.1 只 pull 当前文件）→ v1.2 Project Index。
+- `rename` / `codeAction`(quickfix) / `formatting` 等**写操作**（返回 WorkspaceEdit 需要和 edit_file/diff preview/PermissionGate 整合）→ v1.4 IDE Integration 深化。
+- 自动下载/安装 server（go install/npm install/GitHub release 拉二进制）、completion（逐字符补全对 agent 无用）、incremental text sync、HTTP transport → 不做或按需。
+
+价值：代码理解质量显著提升（语义 vs 文本匹配），验证回路从几十秒压缩到亚秒；相对独立，不依赖其他 v1.x 模块；与 v1.2 Project Index 互补（LSP 实时查询 + Index 离线全量），并为 v1.3 插件贡献 server、v1.4 写操作、v1.6 沙箱隔离打基础。
+
+## v1.1.1 配置页统一
+
+VSCode 扩展的 UI 打磨补丁版本（不引入新的 agent 能力）。随着 v1.0 MCP、v1.1 LSP 落地，设置项已经超过两个顶部 tab 能承载的量，且 MCP 面板本质是配置管理却占着一个与 Chat 平级的入口；同时 `UiSettings`（字体、消息宽度等）早已定义却没有编辑界面。本版本把右上角两个入口合并为单一 ⚙️，设置页改为左导航 + 右内容的七 tab 结构（通用 / Providers / Credentials / MCP / LSP / 功能 / 配置文件），并补齐外观设置 UI。详细规格、线框图、验收场景见 [v1.1.1-settings-unification.md](stages/v1.1.1-settings-unification.md)。
 
 ## v1.2 Project Index
 
 提升大项目理解能力。文件索引、symbol index、dependency graph、增量更新、搜索排序。大仓库里 agent 找文件像大海捞针，索引是刚需。
 
-放在 LSP 之后：LSP 本身能提供一部分 symbol 信息，可以复用；LSP 是"实时查询"，Project Index 是"离线全量 + 增量"，两者互补。
+放在 LSP 之后：LSP 本身能提供一部分 symbol 信息，可以复用；LSP 是"实时查询"，Project Index 是"离线全量 + 增量"，两者互补。v1.1 的 workspaceSymbol 和诊断能力是本版本的实时层基础。
+
+**承接的 LSP 能力**：
+
+- `workspace/diagnostic` 全项目诊断：v1.1 只做单文件 push diagnostics，本版本在此之上汇总跨文件/全项目的诊断快照，与索引一起供 agent 一次性掌握"整个仓库哪里报错"。
+- 复用 v1.1 的 `workspaceSymbol` 作为 symbol 索引的实时数据源之一，避免重复造解析器；索引负责跨语言、离线、可搜索，LSP 负责当前打开工程的精确语义。
 
 ## v1.3 Plugin System
 
 让社区扩展 Warpcode。本地插件、自定义 tool/skill/hook、插件清单与权限、插件生命周期管理。
+
+**承接的 LSP 能力**：插件可以向 v1.1 建立的 server catalog **贡献 LSP server 条目**（带扩展名匹配、root 发现、spawn 命令、初始化选项），让社区语言/小众语言无需改 Warpcode 内核即可获得语义支持；插件声明的 server 与内置 catalog 走同一套 spawn 去重、权限、超时和沙箱（v1.6）通道。
 
 为什么放 MCP 之后：MCP 已经是"外部工具"的标准方式，plugin 是更深层的扩展（自定义技能、hook、界面）。没有前面的基础，插件系统会设计歪。
 
 ## v1.4 IDE Integration 深化
 
 v0.18 已有基础版（侧边栏 chat + 会话历史 + 权限审批 + bash 终端集成），v1.4 做深化：diff apply（直接在编辑器应用 diff）、selection context（把选中代码带入对话）、diagnostics context（结合编辑器诊断信息）。
+
+**承接的 LSP 能力——从只读语义迈向写操作**：
+
+- `rename`：调用 server 的 `textDocument/rename`/`prepareRename`，拿到 `WorkspaceEdit` 后经现有的 edit_file 管线应用——生成 diff preview、过 PermissionGate、支持跨文件修改的原子应用与回滚。
+- `codeAction` / quickfix：`textDocument/codeAction` 获取修复动作，其中能产生 `WorkspaceEdit` 的部分同样走 edit_file/diff preview/确认链；命令类 action（server 要求执行命令）暂不执行或交 bash 通道。
+- `formatting`：`textDocument/formatting`/`rangeFormatting` 返回的 `TextEdit[]` 经 diff preview 应用，可与 hooks 的 afterFileWrite 格式化职责划清边界。
+
+这些写操作之所以不放在 v1.1：它们返回的 `WorkspaceEdit` 必须与 Warpcode 的编辑/审批/diff 管线深度整合，是"用着爽 + 需要稳"的能力，建立在 v1.1 只读语义层稳定之上。
 
 为什么放后面：基础版已经能用，深化是"用着爽"不是"必须有"；每一项都和编辑器深度耦合，工作量大但感知不强，ROI 递减。
 
@@ -613,6 +650,8 @@ v0.18 已有基础版（侧边栏 chat + 会话历史 + 权限审批 + bash 终�
 ## v1.6 Security Hardening / OS-level Shell Sandbox
 
 v1.x 最后一步——安全加固。为 bash 提供系统级隔离（Linux/WSL2 用 bubblewrap / macOS 用 Seatbelt sandbox-exec / Windows 用 Job Object），workspace-only 文件系统视图、默认禁网、临时 HOME、CPU/memory/process 限制、进程树隔离。
+
+**承接的 LSP 能力**：把 v1.1 起 spawn 的 **LSP server 子进程一并纳入沙箱**——某些 language server（rust-analyzer、gopls、sourcekit 等）会联网查依赖、触发构建、写缓存，需要与 bash 同等的文件系统视图约束和网络限制；catalog 中按 server 声明是否需要网络/文件系统外访问，默认收紧。
 
 > 📌 v0.6.2 的 bash-risk 分类 + PermissionGate 已经能防 90% 的误操作，属于"实用级"安全。v1.6 是"产品级"加固，跨平台差异巨大、工程量极大，没有大量真实用户之前做是提前优化。
 
@@ -666,7 +705,7 @@ v0.x + v1.x 所有核心能力的稳定总和：agent loop + 文件读写编辑 
 
 **不要跳过第 2 步（Manual Tool Loop）。** 这是整个项目最重要的学习节点。
 
-> 📌 截至 v0.20，第 1–25 步均已实现；v0.21（配置系统重构）规划中，之后进入 v1.x 阶段，终点是 v2.0 稳定版。
+> 📌 截至 v1.0，第 1–27 步均已实现（v0.21 配置系统重构、v1.0 MCP 已完成）；v1.1（LSP 集成）规划中，之后继续 v1.2 → v2.0 稳定版。
 
 # 每个阶段的学习产物
 

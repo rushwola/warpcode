@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.1.0
+
+- **Language Server Protocol (LSP) integration**: a single `lsp` tool gives the agent semantic code understanding — hover (types/docs), go-to-definition, find references, implementations, incoming/outgoing call hierarchy, document symbols, and workspace-wide symbol search. Multiple language servers run concurrently; their results are merged. This is the biggest capability addition since 1.0: the agent no longer has to rely on `grep` alone to understand code structure.
+- **Post-edit diagnostics (automatic)**: after every file edit, Warpcode feeds the new content to the relevant language server(s), waits for diagnostics to settle, and injects any errors/warnings as a `<diagnostics>` block on the next turn — forming a sub-second "edit → see error → fix" verify loop without running a full build.
+- **25+ built-in servers** via a curated catalog: TypeScript, ESLint, Biome, Oxlint, Go (gopls), Python (Pyright), Rust (rust-analyzer), C/C++, Zig, Lua, Ruby, Elixir, Swift, Bash, YAML, JSON, CSS, Vue, Svelte, Astro, Prisma, Terraform, Dockerfile, PHP, Dart. Each server starts lazily on first use; Node-based servers fall back to an isolated `npx` copy when no local binary is found. Add custom stdio servers from the settings UI.
+- **LSP panel**: a new **LSP** tab in settings shows all servers (built-in and custom) with live status (idle / ready / error), responsible file extensions, install hints, and error details. Toggle servers individually or turn LSP off entirely; changes hot-reload without dropping connections for unaffected servers.
+- **Settings page redesign**: the chat header now has a single ⚙️ Settings button. Inside, a left-nav with 7 tabs — **General, Providers, Credentials, MCP, LSP, Features, Config file** — replaces the old top-tab layout. The new **General** tab exposes chat font size, input font size, message width, timestamps, and compact mode (previously only editable via JSON).
+- **Scope badges throughout settings**: each provider/model/server now shows where it was defined (`builtin`, `user override`, `project override`) so you can tell which config layer a value comes from in the merged view.
+- **Fix: per-server LSP toggle no longer kills all servers**: disabling one language server now only stops that server's process; other running servers stay connected.
+- **Fix: `workspaceSymbol` reliability on TypeScript projects**: first-call empty results are now handled with automatic warmup (opening representative files), a semantic "kick" to trigger tsserver's lazy project loading, and polling. Test files (`.test.ts`/`.spec.ts`) are excluded from warmup to avoid a tsserver quirk where opening an `exclude`d file causes workspace symbols to return zero results permanently for that session.
+- **Fix: LSP status badges** now have readable text in both light and dark themes, and install commands (which can be long) have a one-click **Copy** button.
+
 ## 1.0.0
 
 - **MCP is now a resident, extension-level capability**: trusted MCP servers connect at VSCode activation — **without** starting an AgentRuntime or creating an empty session. Connections outlive runtime/config changes; only sending a chat message boots a runtime. The MCP panel shows **real live status** (connecting / connected / needs-auth / failed / disabled), and all management (connect, disconnect, enable, disable, trust/deny, refresh) plus OAuth work without a runtime.

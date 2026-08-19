@@ -236,6 +236,49 @@ function buildMcpEducationSection(
   };
 }
 
+/**
+ * LSP 语义工具教育段（priority=55）。
+ *
+ * 仅在 lsp 工具注册（features.lsp 启用且有可用 server）时注入，保护 prompt caching。
+ * 教模型"何时用"：优先用 LSP 做语义查询而非 grep；编辑后诊断自动附加；坐标 1-based；
+ * 无 server 时按 installHint 提示用户、不要反复重试。
+ */
+function buildLspEducationSection(
+  tools: SystemPromptSources["tools"],
+): PromptSection | null {
+  if (tools.get("lsp") === undefined) return null;
+
+  return {
+    heading: "# Language Server (LSP) Tools",
+    priority: 55,
+    body: [
+      "You have a single `lsp` tool that gives local semantic intelligence from the project's language servers.",
+      "",
+      "## When to use it (and when not to)",
+      "ALWAYS try `lsp` FIRST for semantic code questions — it is more precise than grep and read_file because it understands the code structure, not just text. Typical cases:",
+      "- You want to know what a function/class is, or where it's defined → use `workspaceSymbol` to find it by name, then `hover` for type/docs.",
+      "- You need all call sites of a function or all references to a variable → use `references`.",
+      "- You want to understand the structure of a file → use `documentSymbol` for an outline instead of reading the whole file.",
+      "- You need the type or signature at a specific location → use `hover`.",
+      "",
+      "Only fall back to grep if lsp returns no results (e.g. no language server for the file type, or the symbol is not in server index). Do NOT skip lsp and jump straight to grep for semantic questions.",
+      "",
+      "## Operations",
+      "- `workspaceSymbol` — search a symbol (function, class, variable, etc.) by name across the whole workspace. Use this when you have a symbol name but don't know which file it's in.",
+      "- `documentSymbol` — list all symbols (functions, classes, interfaces) in a file (an outline).",
+      "- `hover` — the type, docs, and signature under the cursor.",
+      "- `definition` — where the symbol at the cursor is defined.",
+      "- `references` — every call/use site of the symbol at the cursor.",
+      "- `implementation` — where an interface/abstract class is implemented.",
+      "- `incomingCalls` / `outgoingCalls` — callers / callees of a function.",
+      "",
+      "Coordinates (line, character) are 1-based, matching what you see in the editor.",
+      "After you edit a file, any language-server diagnostics are automatically appended to the edit result as a <diagnostics> block. You do NOT need to call any lsp operation to fetch them — fix the reported errors based on that block.",
+      "If the lsp tool reports no language server for a file, tell the user the suggested install command once and do not retry the same operation. A missing server is not an error in your code.",
+    ].join("\n"),
+  };
+}
+
 /** 渐进披露第一层（priority=90）：仅列元数据，不展开任何技能正文。 */
 function buildAvailableSkillsSection(skills: SkillListEntry[]): PromptSection | null {
   if (skills.length === 0) return null;
@@ -416,6 +459,10 @@ export function buildStaticSystemPrompt(
   // v0.15：只读子 Agent 教育（priority=50）
   const subagentEducationSection = buildSubagentEducationSection(sources.tools);
   if (subagentEducationSection) sections.push(subagentEducationSection);
+
+  // v1.1：LSP 语义工具教育（priority=55），仅在 lsp 工具注册时注入。
+  const lspEducationSection = buildLspEducationSection(sources.tools);
+  if (lspEducationSection) sections.push(lspEducationSection);
 
   const availableSkillsSection = buildAvailableSkillsSection(sources.skills ?? []);
   if (availableSkillsSection) sections.push(availableSkillsSection);

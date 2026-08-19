@@ -74,6 +74,8 @@ export type FeaturesConfig = {
   hooks: boolean;
   projectInstructions: boolean;
   webSearch: boolean;
+  /** v1.1 LSP 语义工具 + 编辑后诊断注入。本地、不联网，默认开启。 */
+  lsp: boolean;
 };
 
 /** 运行时调优参数。 */
@@ -204,6 +206,83 @@ export const DEFAULT_MCP_RUNTIME: McpRuntimeConfig = {
 };
 
 /**
+ * 单个 LSP server 配置（warpcode.jsonc 的 lsp.servers 段，v1.1）。
+ *
+ * catalog 内置 24 个 server；这里的条目按 id 做 partial patch 覆盖内置项
+ * （enabled / extensions / command / args / env），未知 id 则成为自定义 server。
+ * 自定义 server 必须非空 command + 非空 extensions，否则 schema 校验报错。
+ */
+export type LspServerConfig = {
+  /** false 时禁用该 server（内置或自定义）。默认 true。 */
+  enabled?: boolean;
+  /** 覆盖启动命令（自定义 server 必填）。 */
+  command?: string;
+  /** 覆盖命令参数。 */
+  args?: string[];
+  /** 覆盖/声明负责的扩展名（含点，如 ".ts"）；自定义 server 必填。 */
+  extensions?: string[];
+  /** 额外环境变量；叠加在内核白名单基线之上。 */
+  env?: Record<string, string>;
+  /** initialize.initializationOptions。 */
+  initialization?: Record<string, unknown>;
+};
+
+/** LSP 顶层配置（warpcode.jsonc 的 "lsp" 段）。 */
+export type LspConfig = {
+  servers?: Record<string, LspServerConfig>;
+};
+
+/**
+ * 内置 catalog 的 server id 集合。
+ *
+ * schema 据此区分"内置 server 的 partial 覆盖"（可只写 enabled/extensions）和
+ * "自定义 server"（必须提供 command + extensions）。与 src/lsp/catalog/builtin.ts
+ * 保持同步（稳定 id，改动极小）。
+ */
+export const BUILTIN_LSP_SERVER_IDS = new Set([
+  "typescript", "gopls", "pyright", "rust-analyzer", "clangd", "lua",
+  "zls", "ruby-lsp", "elixir-ls", "sourcekit", "svelte", "vue", "bash", "yaml",
+  "eslint", "oxlint", "biome", "deno", "astro", "prisma", "terraform",
+  "dockerfile", "intelephense", "dart",
+]);
+
+/**
+ * 配置条目的来源作用域，供设置页合并视图渲染来源徽标。
+ * - builtin：仅来自 catalog 默认（用户未自定义）；
+ * - user：来自全局 ~/.warpcode/warpcode.jsonc；
+ * - project：来自项目 .warpcode/warpcode.jsonc（两层都有时 project 胜出，标 project）。
+ */
+export type ConfigScope = "builtin" | "user" | "project";
+
+/** 合并并插值后的单个 LSP server（运行时形态）。 */
+export type ResolvedLspServerConfig = {
+  /** 内置 catalog id，或自定义 server 的 id。 */
+  id: string;
+  enabled: boolean;
+  command?: string;
+  args: string[];
+  extensions: string[];
+  env: Record<string, string>;
+  initialization?: Record<string, unknown>;
+  /** true 表示这是 catalog 内置 server（可被部分覆盖）。 */
+  builtin: boolean;
+  /** 该 server 定义/覆盖所在的配置层（设置页来源徽标用）。 */
+  scope: ConfigScope;
+};
+
+/** 合并并解析后的 LSP 配置（运行时形态）。 */
+export type ResolvedLspConfig = {
+  servers: ResolvedLspServerConfig[];
+  /**
+   * 用户显式 enabled:false 的内置 server。
+   * 这些 server 不进 servers（不构造自定义覆盖），但 catalog 构造默认列表时必须据此跳过，
+   * 否则"禁用内置 server"会被默认补回而失效。自定义 server 的 enabled:false 直接丢弃即可。
+   * scope 记录禁用声明所在层（user/project），供设置页徽标展示。
+   */
+  disabledBuiltins: Array<{ id: string; scope: ConfigScope }>;
+};
+
+/**
  * warpcode.jsonc 的完整原始结构。
  *
  * 所有字段在用户文件中都可省略（由 catalog/默认策略兜底），但 loader 合并后会产出
@@ -222,6 +301,8 @@ export type Config = {
   webSearch?: WebSearchConfig;
   /** v1.0 MCP server 注册表与 deferred 自适应调优。 */
   mcp?: McpConfig;
+  /** v1.1 LSP server 覆盖/自定义。 */
+  lsp?: LspConfig;
 };
 
 /**
@@ -337,6 +418,12 @@ export type ProviderStatus = {
   hasCredential: boolean;
   /** true 表示这是 catalog 内置 provider。 */
   builtin: boolean;
+  /**
+   * 该 provider 定义所在的配置层：catalog 内置且未被任何 jsonc 覆盖=builtin；
+   * 仅全局 jsonc 定义=user；项目 jsonc 定义（或覆盖了内置/全局）=project。
+   * orphan 凭证无定义层，恒为 builtin 兜底（UI 不展示其徽标）。
+   */
+  scope: ConfigScope;
   /** true 表示该 provider 不需要 key（如本地 ollama）；UI 隐藏 Add/Remove key。 */
   keyless: boolean;
   /**
@@ -368,6 +455,8 @@ export type ResolvedConfig = {
   webSearch?: WebSearchConfig;
   /** v1.0 解析后的 MCP 配置（servers 已插值、enabled 归约，runtime 填默认值）。 */
   mcp: ResolvedMcpConfig;
+  /** v1.1 解析后的 LSP 配置（catalog 合并、enabled 归约、过滤后的 server 列表）。 */
+  lsp: ResolvedLspConfig;
 };
 
 /** 配置校验错误（带 JSON 路径，供设置页实时校验展示）。 */
@@ -384,6 +473,7 @@ export const DEFAULT_FEATURES: FeaturesConfig = {
   hooks: true,
   projectInstructions: true,
   webSearch: false,
+  lsp: true,
 };
 
 /** 内置 runtime 默认值。 */

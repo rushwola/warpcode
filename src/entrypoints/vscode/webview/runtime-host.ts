@@ -9,7 +9,7 @@
 
 import { createRuntime, readSessionMetadata } from "../../../runtime/index.js";
 import { log, error } from "../logger.js";
-import type { AgentRuntime, OAuthHostServices, McpService } from "../../../runtime/index.js";
+import type { AgentRuntime, OAuthHostServices, McpService, LspService } from "../../../runtime/index.js";
 import type {
   PermissionPrompt,
   PermissionMode,
@@ -24,7 +24,7 @@ import type {
   McpServerView,
   McpElicitationRequest,
 } from "../../../runtime/types.js";
-import type { McpToolDescriptor } from "../../../runtime/index.js";
+import type { McpToolDescriptor, LspServerView } from "../../../runtime/index.js";
 import type { UiSettings } from "../ui-settings.js";
 
 /** UI 设置在消息中传输的格式（与 UiSettings 同形，这里单独定义是为了
@@ -85,13 +85,15 @@ export type HostToWebviewMessage =
       type: "config_state";
       model: string;
       configured: boolean;
-      providers: Array<{ id: string; name: string; baseURL: string; hasCredential: boolean; builtin: boolean; keyless: boolean; orphan: boolean }>;
+      providers: Array<{ id: string; name: string; baseURL: string; hasCredential: boolean; builtin: boolean; scope: "builtin" | "user" | "project"; keyless: boolean; orphan: boolean }>;
       /**
        * v0.21：可供 chat 头部模型选择器挑选的模型清单（catalog + jsonc 声明 + 当前默认）。
        * 运行时实际选中模型以 model_changed 消息为准，这里只提供下拉选项。
        */
       models: Array<{ ref: string; providerId: string; modelId: string; upstreamModelId: string; providerName: string; modelName?: string; hasCredential: boolean }>;
-      features: { memory: boolean; todo: boolean; hooks: boolean; projectInstructions: boolean; webSearch: boolean };
+      features: { memory: boolean; todo: boolean; hooks: boolean; projectInstructions: boolean; webSearch: boolean; lsp: boolean };
+      /** v1.1.1：配置里声明的默认权限模式（permissions.defaultMode，未设置时内核回落 default）。 */
+      permissionMode: PermissionMode;
       projectConfigPath: string;
       globalConfigPath: string;
       /**
@@ -136,7 +138,17 @@ export type HostToWebviewMessage =
   /** v1.0 MCP：server 发起 elicitation 表单请求（内联渲染在输入区上方）。 */
   | { type: "mcp_elicitation"; request: McpElicitationRequest }
   /** v1.0 MCP：授权流程启动（浏览器已打开），UI 给"完成授权"提示。 */
-  | { type: "mcp_auth_started"; serverId: string; authUrl: string };
+  | { type: "mcp_auth_started"; serverId: string; authUrl: string }
+  /**
+   * v1.1 LSP：server 列表快照（扩展激活、任一 server 状态变化时下发）。
+   * 状态栏/面板据此渲染 ⏳/✓/✗ 与失败原因、installHint、progressTitle。
+   */
+  | { type: "lsp_servers"; servers: LspServerView[] }
+  /**
+   * 宿主请求 webview 切换顶层视图（chat/settings/history/mcp）。
+   * 用于原生 UI（LSP 状态栏 quick pick 的"Configure in settings…"）跳转到设置页。
+   */
+  | { type: "navigate"; target: "chat" | "settings" | "history"; tab?: "general" | "providers" | "credentials" | "mcp" | "lsp" | "features" | "config-file" };
 
 /** Messages sent from the webview to the runtime host. */
 export type WebviewToHostMessage =
@@ -190,6 +202,13 @@ export type WebviewToHostMessage =
   | { type: "mcp_trust"; id: string; scope: "persist" | "session" }
   | { type: "mcp_deny"; id: string }
   | { type: "mcp_authenticate"; id: string }
+  // ── v1.1 LSP 管理面 ──
+  /** 请求当前 LSP server 列表快照（面板/状态栏打开时拉取）。 */
+  | { type: "lsp_list" }
+  /** 请求 host 弹出 LSP server quick pick（面板底部 LSP 指示器点击）。 */
+  | { type: "show_lsp_status" }
+  /** 请求 host 把文本写入剪贴板（安装命令复制按钮用）。 */
+  | { type: "copy_text"; text: string }
   /** 应答一个 elicitation 表单（requestId 关联）。 */
   | {
       type: "mcp_elicitation_response";
@@ -238,6 +257,11 @@ export class VscodeRuntimeHost {
    */
   private readonly mcpService: McpService | undefined;
   /**
+   * v1.1 LSP：扩展级常驻服务。createRuntime 时透传，runtime 复用同一个 manager
+   * 注册 `lsp` 工具与诊断回调（不随 close 销毁）。由 provider 持有，跨本 host 实例复用。
+   */
+  private readonly lspService: LspService | undefined;
+  /**
    * v1.0 MCP：待应答的 elicitation 表单，keyed by requestId。respond 回调由 runtime 持有，
    * 不能跨 postMessage 序列化；webview 提交时 host 按 requestId 找回并调用。
    */
@@ -256,12 +280,14 @@ export class VscodeRuntimeHost {
       initialPermissionMode?: PermissionMode;
       hostServices?: OAuthHostServices;
       mcpService?: McpService;
+      lspService?: LspService;
     },
   ) {
     this.resumeSessionId = options?.resumeSessionId;
     this.newSessionName = options?.sessionName;
     this.hostServices = options?.hostServices;
     this.mcpService = options?.mcpService;
+    this.lspService = options?.lspService;
     // resume 以历史记录为准，忽略预选值。
     if (!options?.resumeSessionId) {
       this.initialModelRef = options?.initialModelRef;
@@ -289,6 +315,8 @@ export class VscodeRuntimeHost {
           hostServices: this.hostServices,
           // 复用扩展级常驻 MCP 服务：runtime attach 已连工具，不重连、不随 close 销毁。
           mcpService: this.mcpService,
+          // 复用扩展级常驻 LSP 服务：runtime 用同一 manager 注册 lsp 工具与诊断回调。
+          lspService: this.lspService,
         });
         // 应用启动前的预选模型/权限模式。必须在 attachEventListeners 之前：此时切换不会
         // 被转发成事件，随后的 seed 消息直接读回切换后的值，UI 不会先闪默认再被覆盖。
@@ -755,6 +783,14 @@ export class VscodeRuntimeHost {
     });
     runtime.events.on("mcpError", (serverId, message) => {
       error(`[mcp] ${serverId}: ${message}`);
+    });
+
+    // ── v1.1 LSP 事件桥接 ──
+    // 常驻 LspService 已在 provider 侧直接订阅并广播 lsp_servers；这里再桥一次以覆盖
+    // runtime 自建服务（CLI 等）以及服务尚未注入的兜底。状态变化时下推全量快照。
+    runtime.events.on("lspServerStatus", () => {
+      if (!this.lspService) return;
+      this.postMessage({ type: "lsp_servers", servers: this.lspService.list() });
     });
 
     // 第一条用户消息自动命名会话后，runtime 发 sessionRenamed；桥接成已有的

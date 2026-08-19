@@ -15,6 +15,7 @@ import { renderMarkdown } from "../lib/markdown.js";
 import { formatClockTime } from "../lib/time.js";
 import { vscode as getApi } from "../lib/vscode.js";
 import { ModelSelector, type SelectableModelOption, type CurrentModel } from "./ModelSelector.js";
+import type { LspServerView } from "../../../../runtime/index.js";
 
 const api = getApi();
 
@@ -41,23 +42,25 @@ type Props = {
   onSelectModel: (ref: string) => void;
   onSetDefaultModel: (ref: string) => void;
   onClear: () => void;
-  onOpenSettings: () => void;
+  // v1.1.1：单一设置入口，可指定直达 tab（如未配置卡片直达 providers）。
+  onOpenSettings: (tab?: "general" | "providers" | "credentials" | "mcp" | "lsp" | "features" | "config-file") => void;
   onOpenHistory: () => void;
-  onOpenMcp: () => void;
   onNewSession: () => void;
   /** v1.0 MCP：待用户填写的 elicitation 表单（null 时不渲染）。 */
   elicitation: McpElicitationRequest | null;
   onDismissElicitation: () => void;
   /** v1.0 MCP：待审批的项目级 server（untrusted），在消息区顶部显示信任卡片。 */
   untrustedServers: McpServerView[];
+  /** v1.1 LSP：server 状态快照，用于面板底部状态行的紧凑指示器。 */
+  lspServers: LspServerView[];
 };
 
 export function Chat(props: Props) {
   const {
     items, status, error, configured, permission, mode, version, sessionName, todos,
     currentModel, selectableModels, onSend, onCancel, onRespondPermission, onChangeMode,
-    onSelectModel, onSetDefaultModel, onClear, onOpenSettings, onOpenHistory, onOpenMcp,
-    onNewSession, elicitation, onDismissElicitation, untrustedServers,
+    onSelectModel, onSetDefaultModel, onClear, onOpenSettings, onOpenHistory,
+    onNewSession, elicitation, onDismissElicitation, untrustedServers, lspServers,
   } = props;
   const [input, setInput] = useState("");
   const listRef = useRef<HTMLDivElement>(null);
@@ -135,16 +138,9 @@ export function Chat(props: Props) {
           "data-tooltip": "Chat history",
         }, "📜"),
         h("button", {
-          key: "mcp",
-          class: "secondary icon-btn",
-          onClick: onOpenMcp,
-          "aria-label": "MCP servers",
-          "data-tooltip": "MCP servers",
-        }, "🔌"),
-        h("button", {
           key: "settings",
           class: "secondary icon-btn",
-          onClick: onOpenSettings,
+          onClick: () => onOpenSettings(),
           "aria-label": "Settings",
           "data-tooltip": "Settings",
         }, "⚙️"),
@@ -170,7 +166,7 @@ export function Chat(props: Props) {
           h("div", { key: "t", style: "font-weight:600;margin-bottom:4px" }, "Warpcode isn't configured yet"),
           h("div", { key: "d", style: "opacity:0.85;margin-bottom:8px;font-size:12px" },
             "Choose a model and add its provider API key in Settings to start chatting."),
-          h("button", { key: "btn", onClick: onOpenSettings }, "Open Settings"),
+          h("button", { key: "btn", onClick: () => onOpenSettings("providers") }, "Open Settings"),
         ])
       : error
         ? h("div", { key: "err", class: "error-banner" }, `⚠️ ${error}`)
@@ -260,10 +256,48 @@ export function Chat(props: Props) {
                 style: "height:fit-content;padding:6px 10px",
               }, "▲")),
       ]),
-      // 状态行：只显示运行时状态文案（模型/权限已上移到 composer-bar）。
-      h("div", { key: "status", class: "composer-status" }, statusLabel(status)),
+      // 状态行：运行时状态文案 + v1.1 LSP 指示器（点击弹原生 quick pick）。
+      h("div", { key: "status", class: "composer-status" }, [
+        h("span", { key: "label" }, statusLabel(status)),
+        h(LspStatusChip, { key: "lsp", servers: lspServers }),
+      ]),
     ]),
   ]);
+}
+
+/**
+ * v1.1 LSP 紧凑指示器：只在至少有一个 server 被触发（starting 带 root / ready / error）时显示。
+ * 与原生状态栏口径一致；点击请求 host 弹 server 列表 quick pick（设置入口也在其中）。
+ * 未被触发的内置 server 不显示——它们是懒启动的，显示一长串 idle 没有意义。
+ */
+function LspStatusChip({ servers }: { servers: LspServerView[] }) {
+  const active = servers.filter(
+    (s) => s.status !== "disabled" && (s.status !== "starting" || s.root || s.error),
+  );
+  if (active.length === 0) return null;
+
+  const ready = active.filter((s) => s.status === "ready").length;
+  const starting = active.filter((s) => s.status === "starting").length;
+  const failed = active.filter((s) => s.status === "error").length;
+
+  const parts: string[] = [];
+  if (ready) parts.push(`${ready}✓`);
+  if (starting) parts.push(`${starting}⏳`);
+  if (failed) parts.push(`${failed}✗`);
+
+  // tooltip 汇总每个 server 的名字与状态。
+  const tooltip = active
+    .map((s) => {
+      const mark = s.status === "ready" ? "✓" : s.status === "error" ? "✗" : "⏳";
+      return `${mark} ${s.name}${s.error ? ` — ${s.error}` : ""}`;
+    })
+    .join("\n");
+
+  return h("button", {
+    class: `lsp-chip${failed > 0 ? " has-error" : ""}`,
+    title: tooltip,
+    onClick: () => api.postMessage({ type: "show_lsp_status" }),
+  }, `⎈ LSP ${parts.join(" ")}`);
 }
 
 function statusLabel(status: string): string {

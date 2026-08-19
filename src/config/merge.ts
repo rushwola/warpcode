@@ -20,6 +20,8 @@ import type {
   AgentModelConfig,
   Config,
   FeaturesConfig,
+  LspConfig,
+  LspServerConfig,
   McpConfig,
   McpServerConfig,
   McpServerSource,
@@ -40,6 +42,8 @@ export type MergedConfig = {
   webSearch?: WebSearchConfig;
   /** 合并后的 permissions 原始值；项目级整体替换全局级。 */
   permissions?: Config["permissions"];
+  /** 合并后的 lsp servers（global + project，按 id 字段级 patch）。 */
+  lsp?: LspConfig;
 };
 
 /** 把 catalog provider 转成同等形态的 ProviderConfig，作为合并基底。 */
@@ -92,7 +96,27 @@ export function mergeConfigs(
     webSearch: projectConfig?.webSearch ?? globalConfig?.webSearch,
     // permissions：项目级整体替换全局级。
     permissions: projectConfig?.permissions ?? globalConfig?.permissions,
+    lsp: mergeLspConfigs(globalConfig?.lsp, projectConfig?.lsp),
   };
+}
+
+/**
+ * 合并全局/项目两层 lsp.servers：项目级条目按 id 对全局级做字段级 patch。
+ *
+ * 与 MCP 的"整条替换"不同，LSP 配置是扁平的开关/命令覆盖，字段级合并更直观
+ * （例如全局禁用某 server，项目级只改 extensions 不应意外重新启用它——enabled 由
+ * 写入方显式声明，undefined 不覆盖）。
+ */
+function mergeLspConfigs(globalLsp: LspConfig | undefined, projectLsp: LspConfig | undefined): LspConfig | undefined {
+  if (!globalLsp && !projectLsp) return undefined;
+  const servers: Record<string, LspServerConfig> = {};
+  for (const [id, cfg] of Object.entries(globalLsp?.servers ?? {})) {
+    servers[id] = { ...cfg };
+  }
+  for (const [id, patch] of Object.entries(projectLsp?.servers ?? {})) {
+    servers[id] = { ...(servers[id] ?? {}), ...patch };
+  }
+  return { servers };
 }
 
 function mergeIntoProviders(

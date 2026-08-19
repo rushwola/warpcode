@@ -11,8 +11,8 @@ import { readFileTool } from "../tools/read-file.js";
 import { listFilesTool } from "../tools/list-files.js";
 import { globTool } from "../tools/glob.js";
 import { grepTool } from "../tools/grep.js";
-import { editFileTool } from "../tools/edit-file.js";
-import { writeFileTool } from "../tools/write-file.js";
+import { createEditFileTool } from "../tools/edit-file.js";
+import { createWriteFileTool } from "../tools/write-file.js";
 import { createBashTool } from "../tools/bash.js";
 import { webFetchTool } from "../tools/web-fetch.js";
 import { createWebSearchTool } from "../tools/web-search.js";
@@ -32,6 +32,8 @@ import { HookExecutor } from "../hooks/executor.js";
 import { loadHooksConfig } from "../hooks/config.js";
 import { McpRegistry, type McpAttachment } from "../mcp/registry.js";
 import type { OAuthHostServices } from "../mcp/oauth/host-services.js";
+import { createLspService, type LspService, type LspAttachment } from "./lsp.js";
+import type { FileWrittenHandler } from "../tools/types.js";
 
 /**
  * 应用启动依赖。
@@ -185,6 +187,21 @@ export type AppDependencies = {
   } | null;
 
   /**
+   * v1.1.1 LSP：常驻服务 + 本 runtime 对它的附件 + 所有权标记。
+   *
+   * 形态对齐 mcp：长生命周期 LspService（VSCode 宿主激活时创建并经 createRuntime 注入，
+   * ownsService=false，close 只 detach 不销毁；CLI 路径自建自销，ownsService=true）。
+   * service 是稳定句柄（不随配置写回替换），实现 LspController：`lsp` 工具与编辑诊断回调
+   * 经 getManager() 惰性取当前 manager，reloadFromConfig 切换 manager / 总开关时工具与
+   * priority=55 教育段由 attach 机制 live 地 register/unregister，无需重建 runtime。
+   */
+  lsp: {
+    service: import("./lsp.js").LspService;
+    attachment: import("./lsp.js").LspAttachment;
+    ownsService: boolean;
+  } | null;
+
+  /**
    * v0.11：预构建的静态 System Prompt。
    *
    * 由 buildStaticSystemPrompt() 在 bootstrap 阶段一次性构建，包含身份、
@@ -235,6 +252,12 @@ export async function createAppDependencies(
    * 不传（CLI 交互路径）则自建一个、本 runtime 拥有、close 时销毁。
    */
   sharedMcp?: McpRegistry,
+  /**
+   * v1.1.1 常驻 LSP：宿主（VSCode）已创建的 LspService（稳定句柄，跨 runtime 复用、
+   * reloadFromConfig 时切换内部 manager 但 service 本身不变）。传入时复用，close 只 detach
+   * 不 stop；不传（CLI 路径）则自建一个、本 runtime 拥有、close 时 stop。
+   */
+  sharedLspService?: import("./lsp.js").LspService,
 ): Promise<AppDependencies> {
   // ─── 第一步：加载配置 ─────────────────────────────────────────────
   // v0.21：loadConfig 合并 catalog→全局 jsonc→项目 jsonc→env 覆盖，产出冻结的
@@ -318,9 +341,61 @@ export async function createAppDependencies(
   tools.register(globTool);
   tools.register(grepTool);
 
-  // 文件写入工具：需要权限门控（prepare 阶段生成预览）
-  tools.register(editFileTool);
-  tools.register(writeFileTool);
+  // ─── LSP（v1.1.1）：常驻 service（attach 模型）+ 编辑后诊断的惰性注入 ───
+  // service 是长生命周期稳定句柄（VSCode 宿主创建并跨 runtime 复用；CLI 路径自建）。
+  // 它实现 LspController：lsp 工具与诊断回调经 getManager() 惰性取当前 manager，
+  // reloadFromConfig 切换 manager 或总开关时，attach 机制 live 地 register/unregister
+  // `lsp` 工具，无需重建 runtime。attach 必须在静态 system prompt 构建前完成
+  // （priority=55 的 LSP 教育段按 lsp 工具是否存在开关）。
+  let lsp: AppDependencies["lsp"] = null;
+  if (sharedLspService || config.features.lsp) {
+    let service: LspService;
+    let ownsService: boolean;
+    if (sharedLspService) {
+      // 宿主（VSCode）已创建常驻服务：直接复用，进程跨 runtime/会话共享，close 只 detach。
+      service = sharedLspService;
+      ownsService = false;
+    } else {
+      // CLI 交互路径：按 resolved 配置自建、本 runtime 拥有、close 时 stop。
+      // start() 必须在 attach() 之前 await 完成：attach 按当前 enabled/manager 决定是否注册
+      // `lsp` 工具（进而决定静态 prompt 是否含 priority=55 教育段）。start 只构造 manager
+      // （读配置建路由表，不 spawn），成本极低，故同步等待；不同于 MCP 的 fire-and-forget
+      // （MCP attach 不依赖连接状态，元工具立即注册，server 工具异步填充）。
+      service = createLspService(cwd);
+      ownsService = true;
+      try {
+        await service.start();
+      } catch (err) {
+        console.warn(`[lsp] service start failed: ${(err as Error).message}`);
+      }
+    }
+
+    // 编辑/写入落盘后的副作用：经 controller 惰性取当前 manager，同步文件给能处理它的
+    // language server，race-to-unblock 等待 push/pull 诊断（5s 兜底），把 error 格式化成
+    // <diagnostics> 块追加到工具结果。总开关关闭时 getManager() 返回 null → 无诊断，
+    // 与"无 LSP"行为一致。回调内部吞错，绝不拖垮编辑。
+    const onFileWritten: FileWrittenHandler = async (file, ctx) => {
+      const manager = service.getManager();
+      if (!manager) return undefined;
+      // workspace.writeFile 返回 workspace 相对路径；LSP manager 需要绝对路径
+      // （root 发现、pathToFileURL 都基于绝对路径），这里统一解析。
+      const absPath = ctx.workspace.resolvePath(file.path);
+      return manager.reportAfterWrite(absPath, file.content, ctx.signal);
+    };
+
+    // 文件写入工具：需要权限门控（prepare 阶段生成预览）。工厂注入 LSP 诊断回调。
+    tools.register(createEditFileTool({ onFileWritten }));
+    tools.register(createWriteFileTool({ onFileWritten }));
+
+    // 把 `lsp` 聚合工具投影进本 runtime 的 ToolRegistry（开启时当场注册，关闭时不注册）。
+    // onEnabledChanged 回调由 AgentRuntime 构造后经 attachment.setListeners 挂上。
+    const attachment = service.attach(tools);
+    lsp = { service, attachment, ownsService };
+  } else {
+    // LSP 关闭且无宿主服务：edit/write 走无回调工厂（不注入诊断）。
+    tools.register(createEditFileTool());
+    tools.register(createWriteFileTool());
+  }
 
   // v0.12 Auto-Memory：只有未禁用时才把 write_memory 暴露给模型。
   // write_memory 是 two-phase 写入工具，权限门会强制用户确认。
@@ -520,6 +595,7 @@ export async function createAppDependencies(
     hookRegistry,
     hookExecutor,
     mcp,
+    lsp,
     staticSystemMessage,
   };
 }

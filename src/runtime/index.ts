@@ -68,7 +68,10 @@ export async function createRuntime(
   const cwd = options.cwd ?? process.cwd();
   // VSCode 传入常驻 MCP 服务：取其内核 registry 给 bootstrap 复用（不重连、不随 close 销毁）。
   const sharedMcp = options.mcpService?.getInternalRegistry();
-  const deps = await createAppDependencies(cwd, options.hostServices, sharedMcp);
+  // VSCode 传入常驻 LSP 服务：直接把稳定 service 句柄交给 bootstrap（attach 模型，
+  // service 实现 LspController；reloadFromConfig 切换内部 manager 但 service 不变）。
+  const sharedLspService = options.lspService;
+  const deps = await createAppDependencies(cwd, options.hostServices, sharedMcp, sharedLspService);
   const sessionResult = options.resumeSessionId
     ? await prepareResumeSession(options.resumeSessionId, deps, cwd)
     : await prepareNewSession(options.sessionName, deps, cwd);
@@ -127,7 +130,12 @@ export type {
   FeaturesConfig,
   RuntimeConfig,
   WebSearchConfig,
+  LspConfig,
+  LspServerConfig,
+  ResolvedLspConfig,
+  ResolvedLspServerConfig,
 } from "./config.js";
+export { BUILTIN_LSP_SERVER_IDS } from "./config.js";
 
 // LLM 消息工具函数（TUI history-loader 等用）和类型
 export { getMessageText, getToolCalls } from "../llm/provider.js";
@@ -161,3 +169,8 @@ export type {
 // v1.0 MCP 常驻服务（VSCode 激活即连接，跨 runtime/会话复用；无需 model）。
 export { createMcpService } from "./mcp-service.js";
 export type { McpService, McpServersSnapshot } from "./mcp-service.js";
+
+// v1.1 LSP 常驻服务（VSCode 激活即建 manager，按文件懒启动 language server；无需 model）。
+export { createLspService } from "./lsp.js";
+export type { LspService } from "./lsp.js";
+export type { LspServerView, LspServerStatus } from "../lsp/types.js";

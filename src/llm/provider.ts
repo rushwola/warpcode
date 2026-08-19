@@ -30,11 +30,29 @@ export type LlmRole = "system" | "user" | "assistant";
  * “工具输入 schema 如何暴露给模型”这个底层机制。后续工具数量变多后，可以再考虑
  * 引入 Zod 或其他 schema 库。
  */
+/**
+ * 工具输入 schema（JSON Schema 子集）。
+ *
+ * v1.1 起支持判别联合（oneOf + const），供 lsp 工具按 operation 声明不同参数形状。
+ * 绝大多数工具只用 object/properties/required 形态；这里放宽成 JSON Schema 的常用子集，
+ * properties 与 oneOf 分支的具体字段不再强类型校验，由各工具自行保证 schema 合法。
+ */
 export type JsonSchema = {
-  type: "object";
-  properties: Record<string, unknown>;
+  type?: string | string[];
+  properties?: Record<string, unknown>;
   required?: string[];
   additionalProperties?: boolean;
+  oneOf?: JsonSchema[];
+  anyOf?: JsonSchema[];
+  allOf?: JsonSchema[];
+  const?: string | number | boolean | null;
+  enum?: (string | number | boolean | null)[];
+  items?: JsonSchema;
+  description?: string;
+  minimum?: number;
+  maximum?: number;
+  default?: unknown;
+  [key: string]: unknown;
 };
 
 /**

@@ -89,6 +89,43 @@ describe("runtime config facade", () => {
     expect(openai?.hasCredential).toBe(false); // no key in env/auth
   });
 
+  it("listProviders tags scope: builtin / user(global) / project, project wins", () => {
+    const { home, cwd } = makeWorkspace();
+    process.env.HOME = home;
+    // 全局层定义一个自定义 provider（user scope）。
+    mkdirSync(join(home, ".warpcode"), { recursive: true });
+    writeFileSync(join(home, ".warpcode", "warpcode.jsonc"), JSON.stringify({
+      providers: {
+        "user-co": { api: "openai-compatible", baseURL: "https://user.example.com" },
+        // 覆盖内置 openrouter 的 baseURL（user override）。
+        openrouter: { baseURL: "https://user-router.example.com" },
+      },
+    }), "utf8");
+    // 项目层定义另一个自定义 provider，并用项目层再次覆盖 openrouter（project override 胜出）。
+    mkdirSync(join(cwd, ".warpcode"), { recursive: true });
+    writeFileSync(join(cwd, ".warpcode", "warpcode.jsonc"), JSON.stringify({
+      model: "openai/gpt-4o",
+      providers: {
+        "proj-co": { api: "openai-compatible", baseURL: "https://proj.example.com" },
+        openrouter: { baseURL: "https://proj-router.example.com" },
+      },
+    }), "utf8");
+
+    const providers = listProviders(cwd);
+    const byId = Object.fromEntries(providers.map((p) => [p.id, p]));
+    // 未被任何 jsonc 提及的内置 provider = builtin。
+    expect(byId["openai"]?.scope).toBe("builtin");
+    // 仅全局层定义 = user。
+    expect(byId["user-co"]?.scope).toBe("user");
+    expect(byId["user-co"]?.builtin).toBe(false);
+    // 仅项目层定义 = project。
+    expect(byId["proj-co"]?.scope).toBe("project");
+    // 两层都覆盖内置 openrouter，project 胜出 = project，且生效值是项目层。
+    expect(byId["openrouter"]?.scope).toBe("project");
+    expect(byId["openrouter"]?.baseURL).toBe("https://proj-router.example.com");
+    expect(byId["openrouter"]?.builtin).toBe(true);
+  });
+
   it("validateConfigText accepts valid JSONC and rejects unknown fields", () => {
     expect(validateConfigText(`{ "model": "openai/gpt-4o" }`)).toEqual([]);
     const errors = validateConfigText(`{ "memroy": false }`);

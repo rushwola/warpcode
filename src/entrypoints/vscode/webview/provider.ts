@@ -28,6 +28,8 @@ import {
   listMcpServerConfigs,
   createMcpService,
   type McpService,
+  createLspService,
+  type LspService,
   type ResolvedConfig,
 } from "../../../runtime/index.js";
 import { readDefaultPermissionMode } from "../default-mode.js";
@@ -66,6 +68,29 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
   /** 防止并发 ensureMcpService 重复建服务。 */
   private mcpServiceCreating: Promise<McpService> | undefined;
   /**
+   * v1.1 LSP 常驻服务：扩展激活后创建并 start（只构造 manager，按文件懒启动 language
+   * server），生命周期与扩展一致、跨 runtime/会话重建复用。**不依赖 model**。状态栏与
+   * 诊断展示直接订阅它；createRuntime 时把同一个服务透传给 runtime 去注册 `lsp` 工具。
+   */
+  private lspService: LspService | undefined;
+  /** lspService.subscribe 返回的取消订阅句柄，dispose 时调用。 */
+  private lspUnsubscribe: (() => void) | undefined;
+  /**
+   * v1.1 LSP：右下角原生状态栏项，显示已被文件触发的活跃/失败 language server。
+   * 未被任何文件触发的懒启动 server 不显示（避免一上来列 24 个）。点击弹 quick pick。
+   */
+  private lspStatusBar: vscode.StatusBarItem | undefined;
+  /**
+   * v1.1 LSP：持久输出面板（View → Output，选 "Warpcode LSP"）。完整记录每个 server 的
+   * stderr 与状态迁移，启动失败时供用户查看/复制完整原因——状态栏 quick pick 里的错误
+   * 是截断的，点错误项会 reveal 这个面板看全文。
+   */
+  private lspOutput: vscode.OutputChannel | undefined;
+  /** lspService.subscribeLog 返回的取消订阅句柄。 */
+  private lspLogUnsubscribe: (() => void) | undefined;
+  /** 最近一次 LSP server 快照，状态栏 quick pick 点击时据此渲染。 */
+  private lspSnapshot: import("../../../runtime/index.js").LspServerView[] = [];
+  /**
    * runtime 尚未启动时，用户在选择器里预选的模型/权限模式。
    *
    * 切换模型/权限不应只为记住一个选择就拉起整个 runtime（那会建会话、建 bash 终端、
@@ -88,6 +113,162 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
     void this.ensureMcpService().catch((err) => {
       error("mcp service start failed", err);
     });
+    // v1.1 LSP 常驻服务：构造 manager（按文件懒启动 language server，不立即 spawn）。
+    // 订阅状态快照推给 webview 状态栏；与 MCP 一样不依赖 model、不建 runtime。
+    this.ensureLspService().catch((err) => {
+      error("lsp service start failed", err);
+    });
+  }
+
+  /**
+   * 懒创建并 start LSP 常驻服务（幂等）。
+   *
+   * createLspService 同步返回句柄，start() 只构造 manager（读配置、建路由表），
+   * 真正 spawn 发生在首次按文件路由时。订阅状态变化 → postMessage `lsp_servers`。
+   */
+  private async ensureLspService(): Promise<LspService> {
+    if (this.lspService) return this.lspService;
+    const cwd = this.getCwd();
+    await this.ensureGlobalStorage();
+    const service = createLspService(cwd);
+    // Output channel：完整 server 日志（stderr + 状态迁移）的持久落点。
+    if (!this.lspOutput) {
+      this.lspOutput = vscode.window.createOutputChannel("Warpcode LSP");
+      this.context.subscriptions.push(this.lspOutput);
+    }
+    this.lspLogUnsubscribe = service.subscribeLog((line) => {
+      this.lspOutput?.appendLine(line);
+    });
+    // 状态栏项：激活时创建一次（右下角），随快照更新文案/图标；没有活跃 server 时隐藏。
+    if (!this.lspStatusBar) {
+      this.lspStatusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
+      this.lspStatusBar.command = {
+        title: "Show LSP servers",
+        command: "warpcode.showLspServers",
+      };
+      this.context.subscriptions.push(this.lspStatusBar);
+    }
+    this.lspUnsubscribe = service.subscribe((servers) => {
+      this.lspSnapshot = servers;
+      this.updateLspStatusBar(servers);
+      void this.view?.webview.postMessage({
+        type: "lsp_servers",
+        servers,
+      } satisfies HostToWebviewMessage);
+    });
+    await service.start();
+    this.lspService = service;
+    return service;
+  }
+
+  /**
+   * 根据最新快照刷新右下角状态栏：只显示已被文件触发（status=ready/starting/error
+   * 且有 root 或处于 error）的 server，未启动的内置 server 不显示（spec §11.1）。
+   */
+  private updateLspStatusBar(servers: import("../../../runtime/index.js").LspServerView[]): void {
+    if (!this.lspStatusBar) return;
+    // "active" = 已 ready/starting（有 root 表示已按文件路由并启动）或 error（二进制缺失/崩溃）。
+    // disabled（用户在设置里关闭的内置 server）只在设置页展示，不进状态栏。
+    const active = servers.filter(
+      (s) => s.status !== "disabled" && (s.status !== "starting" || s.root || s.error),
+    );
+    if (active.length === 0) {
+      this.lspStatusBar.hide();
+      return;
+    }
+    const failed = active.filter((s) => s.status === "error").length;
+    const starting = active.filter((s) => s.status === "starting").length;
+    const ready = active.filter((s) => s.status === "ready").length;
+    // 文案：⎈ LSP  3✓ 1⏳ 0✗（任一失败用错误色）。图标用文本符号，避免引入 codicon 依赖。
+    const parts: string[] = [];
+    if (ready) parts.push(`${ready}✓`);
+    if (starting) parts.push(`${starting}⏳`);
+    if (failed) parts.push(`${failed}✗`);
+    this.lspStatusBar.text = `⎈ LSP  ${parts.join(" ")}`;
+    this.lspStatusBar.tooltip = active
+      .map((s) => {
+        const icon = s.status === "ready" ? "✓" : s.status === "error" ? "✗" : "⏳";
+        const detail = s.status === "error" ? (s.error ?? "") : (s.progressTitle ?? s.status);
+        return `${icon} ${s.name}${detail ? ` — ${detail}` : ""}`;
+      })
+      .join("\n");
+    this.lspStatusBar.color = failed > 0 ? new vscode.ThemeColor("errorForeground") : undefined;
+    this.lspStatusBar.show();
+  }
+
+  /**
+   * 状态栏点击：弹 quick pick 列出所有已触发 server（名/扩展名/状态/installHint），
+   * 底部一项"Configure in settings…"跳设置页（spec §11.1）。
+   */
+  async showLspQuickPick(): Promise<void> {
+    const servers = this.lspSnapshot.filter(
+      (s) => s.status !== "disabled" && (s.status !== "starting" || s.root || s.error),
+    );
+    if (servers.length === 0) {
+      // 尚未有 server 被触发：仍允许用户进设置页查看/启用。
+      const goSettings = "Configure in settings…";
+      const pick = await vscode.window.showQuickPick([goSettings], {
+        title: "LSP servers",
+      });
+      if (pick === goSettings) this.openSettings();
+      return;
+    }
+    type Item = vscode.QuickPickItem & {
+      isSettings?: boolean;
+      installHint?: string;
+      error?: string;
+    };
+    const items: Item[] = servers.map((s) => {
+      const icon = s.status === "ready" ? "$(check) " : s.status === "error" ? "$(error) " : "$(sync~spin) ";
+      // error 时：detail 里同时给出真实错误原因（含可能的 stderr 尾部）和安装引导，
+      // 二者缺一不可——只有 installHint 会让用户不知道为什么需要装，只有 error 又
+      // 不知道怎么解决。
+      let detail: string;
+      if (s.status === "error") {
+        const lines: string[] = [];
+        if (s.error) lines.push(s.error);
+        if (s.installHint) lines.push(`Install: ${s.installHint}`);
+        detail = lines.join("\n");
+      } else {
+        detail = s.progressTitle ?? (s.root ? `ready (${s.root})` : "starting…");
+      }
+      return {
+        label: `${icon}${s.name}`,
+        description: s.status,
+        detail,
+        installHint: s.installHint,
+        error: s.error,
+      };
+    });
+    // 始终提供"查看完整日志"入口：跳到持久 Output 面板看完整 stderr，而不是靠会消失的
+    // 右下角 toast 或被截断的 quick pick detail。
+    items.push({ label: "$(output) Show LSP logs…" });
+    items.push({ label: "$(gear) Configure in settings…", isSettings: true });
+    const pick = await vscode.window.showQuickPick(items, { title: "LSP servers" });
+    if (!pick) return;
+    if ((pick as { isSettings?: boolean }).isSettings) {
+      this.openSettings();
+      return;
+    }
+    // 其余情况（点失败 server 或"查看日志"）都 reveal 持久 Output 面板：完整 stderr、
+    // 可滚动、可复制、不会像 toast 一样几秒后消失。
+    if (pick.error) {
+      // 同时把该 server 的错误（含安装引导）复制到剪贴板，方便贴去搜索/反馈。
+      const full = [pick.error, pick.installHint ? `Install: ${pick.installHint}` : undefined]
+        .filter(Boolean)
+        .join("\n");
+      await vscode.env.clipboard.writeText(full);
+    }
+    this.lspOutput?.show(true);
+  }
+
+  /** 切换 webview 到设置页（状态栏 quick pick 用）。 */
+  private openSettings(): void {
+    void vscode.commands.executeCommand("workbench.view.extension.warpcode-sidebar");
+    void this.view?.webview.postMessage({
+      type: "navigate",
+      target: "settings",
+    } satisfies HostToWebviewMessage);
   }
 
   async resolveWebviewView(
@@ -257,6 +438,8 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
         // v1.0 MCP：复用扩展级常驻服务——runtime 只 attach 自己的 ToolRegistry，
         // 不重连、不随 close 销毁。未创建时兜底建一个（与 webview_ready 路径幂等）。
         mcpService: this.mcpService ?? (await this.ensureMcpService()),
+        // v1.1 LSP：复用扩展级常驻服务——runtime 用同一 manager 注册 lsp 工具与诊断回调。
+        lspService: this.lspService ?? (await this.ensureLspService()),
       },
     );
     // 已交给 host，宿主创建后清掉 provider 侧的副本。
@@ -308,8 +491,10 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
           // 设置页负责引导修复；chat 头部选择器在配置坏掉时本就不可用。
           models: listSelectableModels(cwd),
           features: config?.features ?? {
-            memory: true, todo: true, hooks: true, projectInstructions: true, webSearch: false,
+            memory: true, todo: true, hooks: true, projectInstructions: true, webSearch: false, lsp: true,
           },
+          // 配置里声明的默认权限模式（内核已把 undefined 解析成 "default"）。
+          permissionMode: config?.permissions.mode ?? "default",
           projectConfigPath: projectConfigPath(cwd),
           globalConfigPath: globalConfigPath(),
           configError,
@@ -354,11 +539,18 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
           const cwd = this.getCwd();
           writeConfigText(cwd, msg.scope, msg.text);
           await this.view?.webview.postMessage({ type: "config_saved" } satisfies HostToWebviewMessage);
-          // 其他字段（model/provider/...）仍需重建 runtime 生效；但不掐 MCP 常驻连接。
+          // 整段写回可能改了 model/provider/permissions 等需要重建 runtime 的字段：这里仍
+          // dispose（下次发消息重建）。但不掐 MCP/LSP 常驻服务——它们各自 reload 热生效：
+          // 已 attach 的活 runtime 会被 live 更新工具集；reload 发生在 dispose 之后时，
+          // 新 runtime 下次 start 重新 attach 即拿到最新状态，二者皆正确。
           this.disposeRuntime();
           // 无法从原文判断是否动了 mcp 段：reloadFromConfig 内部 diff，未变即无操作，
           // 变了就热增删 server 而不影响其他连接。服务尚未建时无需处理（下次 start 读新配置）。
           await this.mcpService?.reloadFromConfig();
+          // v1.1.1 LSP：整段写回可能动了 lsp.servers / features.lsp。reload 重建 manager
+          // （按新配置建路由表、关闭旧 server 进程），并经 attach 机制 live 更新工具/prompt
+          // （若 runtime 已被 dispose，则下次 start 重新 attach 拿到新状态）。
+          if (this.lspService) await this.lspService.reloadFromConfig();
         } catch (err) {
           const e = err as { message?: string; hint?: string };
           await this.view?.webview.postMessage({
@@ -379,6 +571,13 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
           // 但不碰 mcpService——已连的 MCP 连接跨重建保留，runtime 重新 attach 即可拿回工具。
           if (msg.path[0] === "mcp") {
             if (this.mcpService) await this.mcpService.reloadFromConfig();
+          } else if (msg.path[0] === "lsp" || (msg.path[0] === "features" && msg.path[1] === "lsp")) {
+            // v1.1.1 LSP：改 lsp.servers 或 features.lsp 总开关时，只重建常驻 manager
+            // （关闭旧 server 进程、按新配置建路由表）。reloadFromConfig 内部经 attach 机制
+            // live 地对活 runtime register/unregister `lsp` 工具、并经 onEnabledChanged
+            // 触发静态 prompt 重建——无需 disposeRuntime，开关即时生效。per-server 开关只换
+            // manager 实例，工具仍在，下一次惰性调用自然走到新配置。
+            if (this.lspService) await this.lspService.reloadFromConfig();
           } else {
             this.disposeRuntime();
           }
@@ -424,6 +623,17 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
       }
       case "show_terminal": {
         this.bashTerminal?.show(true);
+        return;
+      }
+      case "show_lsp_status": {
+        // 面板底部 LSP 指示器点击：确保常驻服务就绪后弹原生 quick pick。
+        if (!this.lspService) await this.ensureLspService();
+        await this.showLspQuickPick();
+        return;
+      }
+      case "copy_text": {
+        // 安装命令复制按钮：host 写剪贴板，比 webview 的 navigator.clipboard 更可靠。
+        await vscode.env.clipboard.writeText(msg.text);
         return;
       }
       case "set_model": {
@@ -592,6 +802,15 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
         if (this.host) await this.host.send(msg);
         return;
       }
+      case "lsp_list": {
+        // v1.1 LSP：从常驻服务取真实快照（无 runtime 也可）。服务尚未建好时兜底建一个。
+        const service = this.lspService ?? (await this.ensureLspService());
+        await this.view?.webview.postMessage({
+          type: "lsp_servers",
+          servers: service.list(),
+        } satisfies HostToWebviewMessage);
+        return;
+      }
       case "send_message":
       case "permission_response":
       case "cancel":
@@ -758,15 +977,43 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
     this.bashPty = undefined;
   }
 
-  dispose(): void {
+  /**
+   * 扩展停用时清理。返回 Promise，deactivate 把它回传给 VSCode，VSCode 会在拆卸宿主前
+   * await（有内部超时）。这里必须 await lsp/mcp 的 stop()——否则它们是 detached 进程组，
+   * 父宿主被杀后 language server 会 reparent 给 launchd 变成孤儿，占内存/持有文件句柄。
+   * 用 Promise.race 加一个硬上限兜底，保证即便 stop 卡住也不永久阻塞 deactivate。
+   */
+  async dispose(): Promise<void> {
     this.host?.dispose();
     this.host = undefined;
-    // MCP 常驻服务随扩展生命周期结束：断开所有连接。webview 隐藏/重建不触发这里
-    // （deactivate 才会），故切会话/重载窗口不会掐断 MCP 连接。
+    this.lspUnsubscribe?.();
+    this.lspUnsubscribe = undefined;
+    this.lspLogUnsubscribe?.();
+    this.lspLogUnsubscribe = undefined;
     this.mcpUnsubscribe?.();
     this.mcpUnsubscribe = undefined;
-    void this.mcpService?.stop();
+
+    const stop = Promise.allSettled([
+      this.lspService?.stop(),
+      this.mcpService?.stop(),
+    ]);
+    // 硬上限 3s：client.shutdown 自带 1.5s 超时且 manager 并行关闭，正常远快于此；
+    // 到点没停完也放行，进程是独立进程组，最坏情况下由 OS 在扩展宿主退出后回收
+    // （POSIX detached 子进程虽会 reparent，但 shutdown 超时分支已对进程树发 SIGKILL）。
+    // unref 让定时器在 stop 已快速完成时不拖住进程退出。
+    await Promise.race([
+      stop,
+      new Promise((r) => {
+        const t = setTimeout(r, 3000);
+        t.unref?.();
+      }),
+    ]);
+
+    this.lspService = undefined;
     this.mcpService = undefined;
+    this.lspStatusBar?.dispose();
+    this.lspStatusBar = undefined;
+    // lspOutput 在 context.subscriptions 里，随扩展自动 dispose，这里不重复释放。
   }
 
   private getHtml(webview: vscode.Webview): string {
@@ -895,22 +1142,72 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
     .perm-field { display: flex; align-items: center; gap: 4px; font-size: 11px; opacity: 0.85; white-space: nowrap; }
     .perm-field select { background: var(--input-bg); color: var(--input-fg); border: 1px solid var(--input-border); padding: 2px 4px; border-radius: 3px; font-size: 11px; }
     .input-row { display: flex; gap: 6px; align-items: flex-end; }
-    .composer-status { font-size: 11px; opacity: 0.6; }
+    .composer-status { font-size: 11px; opacity: 0.6; display: flex; align-items: center; gap: 10px; }
+    /* v1.1 LSP 面板内紧凑指示器（与原生状态栏同口径） */
+    .lsp-chip { background: transparent; border: 1px solid var(--border); color: inherit; border-radius: 10px; padding: 1px 8px; font-size: 11px; cursor: pointer; font-family: var(--mono, monospace); opacity: 0.85; }
+    .lsp-chip:hover { background: var(--tool-bg); opacity: 1; }
+    .lsp-chip.has-error { border-color: var(--vscode-errorForeground, #f48771); color: var(--vscode-errorForeground, #f48771); }
     /* 欢迎消息 */
     .welcome { padding: 8px 4px; }
-    /* 设置页 */
+    /* 设置页（v1.1.1：左导航 + 右内容，取代原顶部 settings-tabs） */
     .settings-page { display: flex; flex-direction: column; height: 100vh; }
     .settings-header { display: flex; align-items: center; justify-content: space-between; padding: 6px 12px; border-bottom: 1px solid var(--border); }
-    .settings-tabs { display: flex; gap: 0; border-bottom: 1px solid var(--border); }
-    .settings-tabs .tab { border-radius: 0; background: transparent; color: var(--fg); padding: 6px 14px; font-size: 12px; }
-    .settings-tabs .tab.active { border-bottom: 2px solid var(--btn-bg); background: transparent; }
-    .settings-body { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 16px; }
+    .settings-title { font-size: 13px; font-weight: 600; }
+    .settings-body-wrap { flex: 1; display: flex; min-height: 0; }
+    .settings-nav { display: flex; flex-direction: column; gap: 2px; padding: 8px 6px; border-right: 1px solid var(--border); min-width: 150px; overflow-y: auto; flex-shrink: 0; }
+    .settings-nav-item { display: flex; align-items: center; gap: 8px; background: transparent; color: var(--fg); border: none; border-left: 2px solid transparent; padding: 6px 10px; font-size: 12px; text-align: left; cursor: pointer; border-radius: 0 4px 4px 0; }
+    .settings-nav-item:hover { background: var(--vscode-list-hoverBackground, rgba(255,255,255,0.05)); }
+    .settings-nav-item.active { background: var(--vscode-list-activeSelectionBackground, rgba(255,255,255,0.08)); border-left-color: var(--vscode-list-activeSelectionBackground, var(--btn-bg)); font-weight: 600; }
+    .settings-nav-icon { font-size: 13px; width: 16px; text-align: center; flex-shrink: 0; }
+    .settings-nav-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .settings-content { flex: 1; min-width: 0; overflow-y: auto; }
+    .settings-body { flex: 1; overflow-y: auto; padding: 12px 16px; display: flex; flex-direction: column; gap: 16px; max-width: 820px; }
+    /* tab 内顶部工具条（如 MCP 的 Refresh/Add） */
+    .tab-toolbar { display: flex; gap: 6px; justify-content: flex-end; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border); margin-bottom: 8px; }
+    .settings-card { padding: 12px; border: 1px solid var(--border); border-radius: 4px; display: flex; flex-direction: column; gap: 8px; background: var(--tool-bg); }
+    .settings-card h3 { margin: 0 0 4px; font-size: 12px; }
+    .save-notes { min-height: 18px; }
     /* v0.21 设置页：provider 行、凭证状态、JSONC 编辑器 */
     .current-model { display: flex; align-items: center; gap: 6px; font-size: 12px; }
     .badge { font-size: 10px; padding: 1px 6px; border-radius: 8px; text-transform: uppercase; letter-spacing: 0.03em; }
-    .badge.ok { background: var(--vscode-charts-green, #4ec9b033); color: var(--vscode-charts-green, #4ec9b0); }
-    .badge.warn { background: var(--vscode-inputValidation-warningBorder, orange); color: var(--fg); }
+    .badge.ok { background: color-mix(in srgb, var(--vscode-charts-green, #4ec9b0) 25%, transparent); color: var(--vscode-charts-green, #4ec9b0); }
+    .badge.warn { background: color-mix(in srgb, var(--vscode-charts-red, #f48771) 25%, transparent); color: var(--vscode-charts-red, #f48771); }
     .badge.subtle { opacity: 0.6; background: var(--tool-bg); }
+    /* v1.1.1：来源徽标——user(全局 jsonc) 用蓝、project(项目 jsonc) 用青，区分合并视图中的定义层 */
+    .badge.scope-user { background: color-mix(in srgb, var(--vscode-charts-blue, #3794ff) 25%, transparent); color: var(--vscode-charts-blue, #3794ff); text-transform: none; letter-spacing: 0; }
+    .badge.scope-project { background: color-mix(in srgb, var(--vscode-charts-green, #4ec9b0) 25%, transparent); color: var(--vscode-charts-green, #4ec9b0); text-transform: none; letter-spacing: 0; }
+    /* provider/model 写入层选择器（Project/User radio + 默认模型 scope 下拉） */
+    .scope-selector { display: flex; gap: 12px; margin: 6px 0; }
+    .scope-option { display: flex; flex-direction: column; gap: 1px; cursor: pointer; font-size: 11px; }
+    .scope-option-label { display: flex; align-items: center; gap: 4px; }
+    .scope-option-hint { opacity: 0.6; font-size: 10px; padding-left: 20px; }
+    .scope-select { width: auto !important; min-width: 110px; flex-shrink: 0; }
+    .merge-legend { margin-top: 12px; padding: 8px 10px; background: var(--tool-bg); border-radius: 3px; font-size: 10px; opacity: 0.75; }
+    .merge-legend-paths { font-family: var(--vscode-editor-font-family); margin-top: 2px; word-break: break-all; }
+    /* 通用 tab 外观设置 */
+    .general-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; }
+    .general-label { font-size: 12px; display: flex; flex-direction: column; gap: 2px; }
+    .general-hint { font-size: 11px; opacity: 0.6; margin: 0; }
+    .general-number { width: 64px !important; text-align: right; flex-shrink: 0; }
+    .general-row-checkbox { flex-direction: row !important; justify-content: space-between; align-items: center; cursor: pointer; }
+    .general-row-checkbox input { width: auto !important; margin: 0; }
+    /* 功能 tab */
+    .feature-row { display: flex; align-items: flex-start; gap: 8px; padding: 4px 0; cursor: pointer; }
+    .feature-row input { width: auto !important; margin: 2px 0 0; }
+    .feature-text { display: flex; flex-direction: column; gap: 1px; }
+    .feature-label { font-size: 12px; }
+    .feature-hint { font-size: 11px; opacity: 0.6; line-height: 1.4; }
+    .feature-websearch-note { margin-top: 6px; }
+    .mode-radio-group { display: flex; flex-direction: column; gap: 6px; }
+    .mode-radio { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; padding: 4px 0; }
+    .mode-radio input { width: auto !important; margin: 2px 0 0; }
+    .mode-radio-text { display: flex; flex-direction: column; gap: 1px; }
+    .mode-radio-label { font-size: 12px; }
+    .mode-radio-hint { font-size: 11px; opacity: 0.6; line-height: 1.4; }
+    /* 配置文件 tab */
+    .config-file-tab .setting-note { word-break: normal; }
+    .jsonc-editor-large { min-height: 360px; }
+    .config-file-actions { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
     .provider-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--border); }
     .provider-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
     .provider-name { font-size: 12px; }
@@ -1055,6 +1352,50 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
     .mcp-elicitation-actions { display: flex; gap: 6px; margin-top: 8px; }
     /* untrusted trust 卡片 */
     .mcp-trust-card { margin: 8px 12px; border-color: var(--vscode-inputValidation-warningBorder, orange); }
+
+    /* lsp 工具卡片标题副标题（op + file:line:col） */
+    .tool-subtitle { opacity: 0.6; font-weight: normal; font-family: var(--mono, monospace); font-size: 11px; margin-left: 6px; }
+
+    /* 诊断块（edit_file/write_file 结果里的 <diagnostics> 寄生块，spec §6.4/§11.2） */
+    .diag-block { margin-top: 6px; border: 1px solid var(--vscode-errorForeground, #f48771); border-radius: 4px; overflow: hidden; font-size: 12px; }
+    .diag-head { display: flex; align-items: center; gap: 6px; padding: 4px 8px; background: rgba(244,135,113,0.12); cursor: pointer; user-select: none; }
+    .diag-icon { color: var(--vscode-errorForeground, #f48771); font-weight: 700; }
+    .diag-summary { font-weight: 600; color: var(--vscode-errorForeground, #f48771); }
+    .diag-file { font-family: var(--mono, monospace); opacity: 0.7; font-size: 11px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .diag-toggle { opacity: 0.6; }
+    .diag-list { list-style: none; margin: 0; padding: 0; max-height: 240px; overflow-y: auto; }
+    .diag-item { display: flex; gap: 6px; padding: 3px 8px; align-items: baseline; cursor: pointer; }
+    .diag-item:hover { background: var(--tool-bg); }
+    .diag-loc { font-family: var(--mono, monospace); color: var(--vscode-charts-blue, #3794ff); font-size: 11px; white-space: nowrap; }
+    .diag-source { opacity: 0.55; font-size: 10px; }
+    .diag-msg { opacity: 0.9; }
+    .diag-more { padding: 3px 8px; opacity: 0.6; font-style: italic; cursor: default; }
+
+    /* 设置页 LSP 段（spec §11.3） */
+    .lsp-section { margin-top: 18px; }
+    .lsp-master-toggle { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; margin-bottom: 4px; }
+    .lsp-server-list { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
+    .lsp-server-list.disabled { opacity: 0.5; pointer-events: none; }
+    .lsp-server-row { display: flex; flex-direction: column; gap: 2px; padding: 4px 0; border-bottom: 1px solid var(--border); }
+    .lsp-server-label { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+    .lsp-server-name { font-weight: 600; }
+    .lsp-server-meta { display: flex; align-items: center; gap: 8px; padding-left: 24px; font-size: 11px; opacity: 0.7; }
+    .lsp-exts { font-family: var(--mono, monospace); }
+    .lsp-install-hint { display: inline-flex; align-items: center; gap: 6px; max-width: 420px; min-width: 0; }
+    .lsp-install-hint-text { color: var(--vscode-charts-orange, #d7ba7d); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+    .lsp-install-hint .copy-btn { font-size: 10px; padding: 0 6px; height: 18px; line-height: 18px; border-radius: 3px; background: transparent; border: 1px solid var(--vscode-button-border, rgba(255,255,255,0.15)); color: var(--vscode-foreground); cursor: pointer; flex-shrink: 0; }
+    .lsp-install-hint .copy-btn:hover { background: var(--vscode-button-hoverBackground, rgba(255,255,255,0.1)); }
+    /* 启动失败的完整错误（含 stderr 尾部）：等宽预格式，红色左边框，可换行。 */
+    .lsp-server-error {
+      margin: 4px 0 4px 24px; padding: 6px 10px;
+      font-family: var(--mono, monospace); font-size: 11px; line-height: 1.5;
+      white-space: pre-wrap; word-break: break-word;
+      color: var(--vscode-errorForeground, #f48771);
+      background: var(--tool-bg, rgba(128,128,128,0.08));
+      border-left: 2px solid var(--vscode-errorForeground, #f48771);
+      border-radius: 3px; max-height: 160px; overflow: auto;
+    }
+    .jsonc-editor.small { min-height: 60px; font-size: 11px; }
   </style>
 </head>
 <body>

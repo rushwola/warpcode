@@ -19,6 +19,12 @@ const DEFAULT_RULES: ResolvedPermissionRule[] = [
   /** v0.6.1 网络检索工具：默认需要确认，避免无授权联网和信息外泄。 */
   { tool: "web_search", behavior: "confirm", source: "default" },
   { tool: "web_fetch", behavior: "confirm", source: "default" },
+  /**
+   * v1.1 LSP 语义查询：虽然是只读的，但首次调用会 spawn language server 并扫描整个
+   * 项目（属项目级读取），因此单独确认，不走只读工具的默认 allow。用户在卡片里确认后，
+   * 配置规则可改为 allow。
+   */
+  { tool: "lsp", behavior: "confirm", source: "default" },
 ];
 
 export const DEFAULT_PERMISSION_POLICY: PermissionPolicy = {

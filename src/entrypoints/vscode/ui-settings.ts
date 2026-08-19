@@ -1,7 +1,7 @@
 /**
  * VSCode 扩展的 UI 设置（外观偏好）。
  *
- * 存在 VSCode 的 globalState 里，和模型配置（.env）分开。
+ * 存在 VSCode 的 globalState 里，和模型配置（warpcode.jsonc / auth.json）分开。
  * 这些是纯 UI 偏好，不影响 runtime 行为。
  */
 

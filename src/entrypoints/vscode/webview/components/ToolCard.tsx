@@ -8,6 +8,7 @@
 import { h, Fragment } from "preact";
 import { useState } from "preact/hooks";
 import type { ToolItem } from "./types.js";
+import { DiagnosticsBlock, useDiagnostics } from "./DiagnosticsPanel.js";
 
 import { vscode as getApi } from "../lib/vscode.js";
 const api = getApi();
@@ -20,6 +21,27 @@ const FILE_TOOLS = new Set([
   "glob",
   "grep",
 ]);
+
+/** 编辑/写入工具：结果里可能寄生 <diagnostics> 块，需要在 diff 摘要之后单独渲染。 */
+const DIAGNOSTIC_TOOLS = new Set(["edit_file", "write_file"]);
+
+/** 从 lsp 工具的 input 拼出卡片副标题：`references src/x.ts:12:4`。 */
+function lspSubtitle(tool: ToolItem): string | null {
+  if (tool.name !== "lsp") return null;
+  const input = (tool.input ?? {}) as Record<string, unknown>;
+  const op = typeof input.operation === "string" ? input.operation : null;
+  if (!op) return null;
+  const file = typeof input.filePath === "string" ? input.filePath : null;
+  if (op === "workspaceSymbol") {
+    const q = typeof input.query === "string" ? input.query : "";
+    return `workspaceSymbol "${q}"`;
+  }
+  if (op === "documentSymbol" && file) return `documentSymbol ${file}`;
+  if (file && typeof input.line === "number" && typeof input.character === "number") {
+    return `${op} ${file}:${input.line}:${input.character}`;
+  }
+  return file ? `${op} ${file}` : op;
+}
 
 function getFilePath(tool: ToolItem): string | null {
   if (!tool.input || typeof tool.input !== "object") return null;
@@ -42,6 +64,10 @@ export function ToolCard({ tool }: { tool: ToolItem }) {
   const filePath = getFilePath(tool);
   const isFileTool = FILE_TOOLS.has(tool.name);
   const isBash = tool.name === "bash";
+  const subtitle = lspSubtitle(tool);
+  // 始终调用（遵守 hooks 规则）；仅编辑/写入工具会解析到 <diagnostics> 块。
+  const diag = useDiagnostics(tool.output);
+  const hasDiagnostics = DIAGNOSTIC_TOOLS.has(tool.name) && diag.blocks.length > 0;
 
   const showTerminal = (e: Event) => {
     e.stopPropagation();
@@ -68,6 +94,14 @@ export function ToolCard({ tool }: { tool: ToolItem }) {
     }, [
       h("span", { key: "name", class: "tool-name", style: `color:${statusColor};flex:1;display:flex;align-items:center;gap:6px;flex-wrap:wrap;` }, [
         h("span", null, `${tool.status === "running" ? "● " : "✓ "}${tool.name}${duration}`),
+        // v1.1 LSP：lsp 工具名后追加 operation + 位置副标题（折叠态也能看到查了什么）。
+        subtitle
+          ? h("span", {
+              key: "subtitle",
+              class: "tool-subtitle",
+              title: subtitle,
+            }, subtitle)
+          : null,
         // v1.0 MCP：MCP 工具在工具名旁打 server badge；destructive 工具由卡片红框强调。
         tool.mcp
           ? h("span", {
@@ -100,12 +134,26 @@ export function ToolCard({ tool }: { tool: ToolItem }) {
       ? h("div", { key: "body", style: "margin-top:6px" }, [
           h("div", { key: "in-l", style: "font-size:11px;opacity:0.8;margin-bottom:4px" }, "Input:"),
           h("pre", { key: "pre-in" }, safeJson(tool.input)),
-          tool.output
-            ? h(Fragment, { key: "out-wrap" }, [
-                h("div", { key: "l", style: "font-size:11px;opacity:0.8;margin:4px 0" }, "Output:"),
-                h("pre", { key: "pre-out" }, truncate(tool.output, 4000)),
+          // 编辑/写入且有诊断块：先渲染剥离了 <diagnostics> 的输出（diff 摘要等），
+          // 再把诊断块渲染成可点击面板。lsp 工具等无块的走常规 pre 输出。
+          hasDiagnostics
+            ? h(Fragment, { key: "diag-out" }, [
+                diag!.text
+                  ? h(Fragment, { key: "ow" }, [
+                      h("div", { key: "l", style: "font-size:11px;opacity:0.8;margin:4px 0" }, "Output:"),
+                      h("pre", { key: "pre-out" }, truncate(diag!.text, 4000)),
+                    ])
+                  : null,
+                ...diag!.blocks.map((b, i) =>
+                  h(DiagnosticsBlock, { key: `diag-${i}`, block: b }),
+                ),
               ])
-            : null,
+            : tool.output
+              ? h(Fragment, { key: "out-wrap" }, [
+                  h("div", { key: "l", style: "font-size:11px;opacity:0.8;margin:4px 0" }, "Output:"),
+                  h("pre", { key: "pre-out" }, truncate(tool.output, 4000)),
+                ])
+              : null,
         ])
       : null,
   ]);
