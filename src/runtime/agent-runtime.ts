@@ -33,6 +33,8 @@ import type {
   HookExecutionMode,
 } from "../hooks/types.js";
 import { buildStaticSystemPrompt } from "../prompt/system-prompt.js";
+import { getShellProvider } from "../shell/shell-provider-factory.js";
+import type { ProjectOverview } from "../project-index/overview/types.js";
 import { TypedEventEmitter } from "./typed-emitter.js";
 import type { RuntimeEvents, RuntimeModelInfo, SessionPreparationResult, McpElicitationRequest } from "./types.js";
 import { normalizeElicitationAnswer } from "../mcp/elicitation.js";
@@ -88,11 +90,19 @@ export class AgentRuntime {
   /** v1.1：detach LSP service 状态监听的句柄（close 时调用）。 */
   private detachLspListeners: (() => void) | null = null;
   /**
-   * v1.1.1：turn 运行中发生 LSP 总开关跳变时，把"重建静态 system prompt"延迟到 turn
-   * 回到 idle。service 侧已 live 地 register/unregister 了 `lsp` 工具，runtime 只需让
-   * priority=55 教育段跟上；在 API round 中途换静态 prompt 会破坏请求一致性，故延后。
+   * v1.1.1/v1.2：turn 运行中发生"静态 system prompt 输入变化"时，把重建延迟到 turn 回到
+   * idle。触发源：LSP 总开关跳变（service 侧已 live 地 register/unregister `lsp` 工具，
+   * runtime 只需让 priority=55 教育段跟上）、项目导航开关跳变（onToolsChanged）、项目全貌
+   * 指纹变化。在 API round 中途换静态 prompt 会破坏请求一致性，故一律延后到 idle/error。
    */
-  private pendingLspToggleRebuild = false;
+  private pendingStaticRebuild = false;
+  /**
+   * v1.2：当前项目全貌（priority=60 静态段输入）。
+   *
+   * 初值来自 bootstrap 的 deps.projectOverview；每条 user turn 间隙用指纹检查刷新本副本
+   * （不修改 deps——组合根快照保持不可变，与 staticSystemMessage 同一种处理范式）。
+   */
+  private projectOverview: ProjectOverview | null = null;
 
   // ─── v0.19 Turn 生命周期状态机 ─────────────────────────────
   /**
@@ -137,6 +147,8 @@ export class AgentRuntime {
     this.hasAutoNamed = this.history.length > 0;
     // resume 时恢复上次的模型选择；无记录或已失效则沿用 config.model。
     this.currentModel = sessionResult.restoredModel ?? deps.mainModel;
+    // v1.2：全貌初始值来自 bootstrap（启动时算过一次 compact 版本）。
+    this.projectOverview = deps.projectOverview ?? null;
 
     // v0.16.1：resume 时把 PermissionGate 恢复到上次记录的模式。
     // 这里不发射 modeChanged（此时 UI 尚未订阅）；入口层在初始化时通过
@@ -218,7 +230,23 @@ export class AgentRuntime {
           if (this.turnStatus === "idle" || this.turnStatus === "error") {
             this.rebuildStaticSystemMessage();
           } else {
-            this.pendingLspToggleRebuild = true;
+            this.pendingStaticRebuild = true;
+          }
+        },
+      });
+    }
+
+    // v1.2：项目导航开关跳变（find_file / project_overview / lsp_diagnostics 注册或注销、
+    // 全貌段需要重建）时让静态 system prompt 跟上。工具注册/注销由 ProjectNavigationService
+    // 的 attach 机制 live 完成（工具列表每轮重新导出天然热切换），这里只需重建静态段
+    // （priority=60 全貌段按 projectOverview 是否存在开关）。同样延迟到 idle。
+    if (this.deps.projectNavigation) {
+      this.deps.projectNavigation.attachment.setListeners({
+        onToolsChanged: () => {
+          if (this.turnStatus === "idle" || this.turnStatus === "error") {
+            this.rebuildStaticSystemMessage();
+          } else {
+            this.pendingStaticRebuild = true;
           }
         },
       });
@@ -257,10 +285,11 @@ export class AgentRuntime {
     }
     this.turnStatus = next;
     this.events.emit("statusChanged", next);
-    // turn 收敛到 idle/error 后，补做运行中被延迟的 LSP 静态 prompt 重建。
-    // 放在广播之后：UI 先收到 idle，再感知 prompt 已更新（不影响当前已结束的 turn）。
-    if ((next === "idle" || next === "error") && this.pendingLspToggleRebuild) {
-      this.pendingLspToggleRebuild = false;
+    // turn 收敛到 idle/error 后，补做运行中被延迟的静态 prompt 重建（LSP 开关跳变 /
+    // 项目导航开关跳变 / 全貌指纹变化）。放在广播之后：UI 先收到 idle，再感知 prompt
+    // 已更新（不影响当前已结束的 turn）。
+    if ((next === "idle" || next === "error") && this.pendingStaticRebuild) {
+      this.pendingStaticRebuild = false;
       this.rebuildStaticSystemMessage();
     }
   }
@@ -608,6 +637,23 @@ export class AgentRuntime {
         );
       },
       afterToolCall: async ({ toolCall, result }) => {
+        // v1.2：frecency 回写（find_file 曝光 / 文件访问）。这是工具执行后的统一观察点，
+        // 工具本身保持纯查询语义。find_file 的结果路径在 metadata.paths（工具层已填），
+        // read/edit/write 的路径在 input.path（workspace 相对，service 内部会归一化）。
+        const navService = this.deps.projectNavigation?.service;
+        if (navService && !result.isError) {
+          if (toolCall.name === "find_file") {
+            const paths = (result.metadata as Record<string, unknown> | undefined)?.["paths"];
+            if (Array.isArray(paths)) {
+              navService.recordSearch(paths.filter((p): p is string => typeof p === "string"));
+            }
+          } else if (
+            (toolCall.name === "read_file" || toolCall.name === "edit_file" || toolCall.name === "write_file")
+            && typeof (toolCall.input as Record<string, unknown> | undefined)?.["path"] === "string"
+          ) {
+            navService.recordAccess((toolCall.input as Record<string, unknown>)["path"] as string);
+          }
+        }
 
         await this.executeHooks(
           "afterToolCall",
@@ -710,6 +756,25 @@ export class AgentRuntime {
       },
     };
 
+    // v1.2：workspace 诊断动态段来源。runAgent 每轮 assembleModelInput 前调用一次：
+    // 注入器内部有 30s 节流（编辑经 invalidate 跳过节流）+ 500ms 竞速预算 + LRU 已投递
+    // 去重，因此高频轮询成本极低；LSP 无可用 manager 或 flag 关闭时返回 undefined（不注入）。
+    const workspaceDiagnosticsGetter = (() => {
+      if (!this.deps.projectNavigation) return undefined;
+      const injector = this.deps.projectNavigation.service.getDiagnosticsInjector();
+      const manager = this.deps.lsp?.service.getManager() ?? null;
+      if (!injector || !manager) return undefined;
+      return () => injector
+        .build(
+          // manager 的收集是同步快照（遍历已连接 client 的诊断缓存），signal 用于注入器
+          // 内部的 500ms 竞速超时；manager 方法本身不需要 signal。
+          { collectWorkspaceDiagnostics: () => manager.collectWorkspaceDiagnostics() },
+          Date.now(),
+          turn.signal,
+        )
+        .catch(() => null);
+    })();
+
     // 5. 调用 runAgent，callbacks 直接转发为 runtime 事件
     // v0.21：每轮 turn 开始时从 this.currentModel 取当前模型，而不是用启动时固定的
     // deps.mainModel——这样用户在 chat 头部切换模型后，下一条消息立即生效，无需重建 runtime。
@@ -726,6 +791,7 @@ export class AgentRuntime {
         maxOutputTokens: activeModel.maxOutputTokens,
         contextDebug: this.config.runtime.contextDebug,
         getStaticSystemPrompt: () => this.staticSystemMessage,
+        getWorkspaceDiagnostics: workspaceDiagnosticsGetter,
         tools: this.deps.tools,
         toolExecutor: this.deps.toolExecutor,
         // v1.0 MCP：附件的 promptSource 是延迟注入源（自适应阈值读本 runtime 工具数 +
@@ -837,6 +903,10 @@ export class AgentRuntime {
       providerError: result.providerError,
     });
 
+    // v1.2：user turn 间隙刷新项目全貌静态段（best-effort、不阻塞返回；500ms 预算内
+    // 对比指纹，变化则重建静态 prompt，下一条消息即生效）。
+    void this.maybeRefreshProjectOverview();
+
     return outcome;
   }
 
@@ -917,7 +987,7 @@ export class AgentRuntime {
     return batch;
   }
 
-  /** 仅替换 Skills 相关段，复用 bootstrap 已确定的其他静态来源。 */
+  /** 重建静态 system prompt（复用 bootstrap 已确定的其他静态来源）。 */
   private rebuildStaticSystemMessage(): void {
     this.staticSystemMessage = buildStaticSystemPrompt({
       tools: this.deps.tools,
@@ -926,7 +996,30 @@ export class AgentRuntime {
       memory: this.deps.memory,
       skills: this.deps.skillRegistry.list(),
       activeSkill: this.deps.skillRegistry.getActive(),
+      // 修复既有漏传：bootstrap 构建时传了 shellType，重建路径此前遗漏，导致切换 shell
+      // 后重建出的静态段丢失 shell 说明。getShellProvider 无参调用取已初始化的单例。
+      shellType: getShellProvider().type,
+      // v1.2：当前项目全貌（runtime 持副本，每条 user turn 间隙刷新）。
+      projectOverview: this.projectOverview,
     });
+  }
+
+  /**
+   * v1.2：user turn 间隙刷新项目全貌静态段。
+   *
+   * best-effort、不阻塞返回：500ms 预算内对比指纹，变化时替换本副本并重建静态 prompt。
+   * 重建只影响下一条消息的输入（runAgent 每轮开头经 getter 取最新静态 prompt），因此
+   * 即使与下一条 user turn 并发，也不会破坏 API round 的请求一致性。
+   */
+  private async maybeRefreshProjectOverview(): Promise<void> {
+    if (!this.deps.projectNavigation) return;
+    const overviewService = this.deps.projectNavigation.service.getOverview();
+    if (!overviewService) return;
+    const fresh = await overviewService.getOverviewIfChanged().catch(() => null);
+    if (fresh) {
+      this.projectOverview = fresh;
+      this.rebuildStaticSystemMessage();
+    }
   }
 
   /**
@@ -1130,6 +1223,15 @@ export class AgentRuntime {
       this.deps.lsp.attachment.detach();
       if (this.deps.lsp.ownsService) {
         await this.deps.lsp.service.stop();
+      }
+    }
+    // v1.2 项目导航：先 detach 工具附件（从本 runtime ToolRegistry 注销 find_file /
+    // project_overview / lsp_diagnostics）；仅当 service 由本 runtime 自建（CLI 路径
+    // ownsService=true）才 stop 释放轮询定时器。VSCode 下服务由宿主拥有、跨 runtime 复用。
+    if (this.deps.projectNavigation) {
+      this.deps.projectNavigation.attachment.detach();
+      if (this.deps.projectNavigation.ownsService) {
+        await this.deps.projectNavigation.service.stop();
       }
     }
   }

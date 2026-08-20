@@ -33,6 +33,9 @@ import { loadHooksConfig } from "../hooks/config.js";
 import { McpRegistry, type McpAttachment } from "../mcp/registry.js";
 import type { OAuthHostServices } from "../mcp/oauth/host-services.js";
 import { createLspService, type LspService, type LspAttachment } from "./lsp.js";
+import { createProjectNavigationService, type ProjectNavigationService } from "./project-navigation.js";
+import type { ProjectOverview } from "../project-index/overview/types.js";
+import type { LspController } from "../lsp/controller.js";
 import type { FileWrittenHandler } from "../tools/types.js";
 
 /**
@@ -126,6 +129,11 @@ export type AppDependencies = {
     workspace: ReturnType<typeof createWorkspace>;
     /** 读取追踪器，用于 edit_file 等写入工具做脏读检查 */
     readTracker: ReadTracker;
+    /**
+     * v1.2：项目文件索引的窄查询接口（find_file 工具用）。
+     * projectIndex 功能关闭时为 undefined（工具也不注册）。
+     */
+    projectIndex?: import("../tools/types.js").ProjectIndexSearcher;
   };
 
   /**
@@ -202,6 +210,30 @@ export type AppDependencies = {
   } | null;
 
   /**
+   * v1.2 项目导航：常驻服务 + 本 runtime 对它的附件 + 所有权标记。
+   *
+   * 形态对齐 mcp/lsp：长生命周期 ProjectNavigationService（VSCode 宿主创建并经 createRuntime
+   * 注入，ownsService=false，close 只 detach 不销毁；CLI 路径自建自销，ownsService=true）。
+   * 服务承载三个能力——find_file 文件索引、project_overview 全貌、workspace 诊断动态段——
+   * 按 features.projectIndex / projectOverview / lspDiagnostics 三个开关启停。设置页写回
+   * jsonc 后宿主调 service.reloadFromConfig()，附件 live 地 register/unregister 对应工具
+   * 并经 onToolsChanged 通知 runtime 重建静态 system prompt（与 LSP 同一套 attach 模型）。
+   */
+  projectNavigation: {
+    service: ProjectNavigationService;
+    attachment: import("./project-navigation.js").ProjectNavigationAttachment;
+    ownsService: boolean;
+  } | null;
+
+  /**
+   * v1.2：启动时构建静态 prompt 用的紧凑项目全貌（priority=60 段输入）。
+   *
+   * 只提供初始值；运行期全貌随文件变化，AgentRuntime 在每条 user turn 间隙用
+   * fingerprint 检查刷新自己持有的副本（不修改本对象——组合根快照保持不可变）。
+   */
+  projectOverview: ProjectOverview | null;
+
+  /**
    * v0.11：预构建的静态 System Prompt。
    *
    * 由 buildStaticSystemPrompt() 在 bootstrap 阶段一次性构建，包含身份、
@@ -258,6 +290,12 @@ export async function createAppDependencies(
    * 不 stop；不传（CLI 路径）则自建一个、本 runtime 拥有、close 时 stop。
    */
   sharedLspService?: import("./lsp.js").LspService,
+  /**
+   * v1.2 常驻项目导航：宿主（VSCode）已创建的 ProjectNavigationService（find_file 索引 +
+   * project_overview + workspace 诊断注入器，跨 runtime 复用、按 flag 热切换）。传入时
+   * 复用，close 只 detach；不传（CLI 路径）则在任一相关 flag 开启时自建、本 runtime 拥有。
+   */
+  sharedProjectNavigationService?: ProjectNavigationService,
 ): Promise<AppDependencies> {
   // ─── 第一步：加载配置 ─────────────────────────────────────────────
   // v0.21：loadConfig 合并 catalog→全局 jsonc→项目 jsonc→env 覆盖，产出冻结的
@@ -347,6 +385,10 @@ export async function createAppDependencies(
   // reloadFromConfig 切换 manager 或总开关时，attach 机制 live 地 register/unregister
   // `lsp` 工具，无需重建 runtime。attach 必须在静态 system prompt 构建前完成
   // （priority=55 的 LSP 教育段按 lsp 工具是否存在开关）。
+  // v1.2：文件写入后同步失效 workspace 诊断注入器的已投递缓存。声明在前是因为 onFileWritten
+  // 闭包（LSP 分支内）需要引用它，而导航服务在本块之后才创建。
+  let navServiceForWrites: ProjectNavigationService | null = null;
+
   let lsp: AppDependencies["lsp"] = null;
   if (sharedLspService || config.features.lsp) {
     let service: LspService;
@@ -375,6 +417,9 @@ export async function createAppDependencies(
     // <diagnostics> 块追加到工具结果。总开关关闭时 getManager() 返回 null → 无诊断，
     // 与"无 LSP"行为一致。回调内部吞错，绝不拖垮编辑。
     const onFileWritten: FileWrittenHandler = async (file, ctx) => {
+      // v1.2：让 workspace 诊断注入器跳过节流、下轮重新评估该文件（修复后错误消失/重现
+      // 都会反映到下一轮 <workspace_diagnostics> 段）。路径归一化为 POSIX 相对形式。
+      navServiceForWrites?.invalidateDiagnostics(file.path.replace(/\\/gu, "/"));
       const manager = service.getManager();
       if (!manager) return undefined;
       // workspace.writeFile 返回 workspace 相对路径；LSP manager 需要绝对路径
@@ -395,6 +440,50 @@ export async function createAppDependencies(
     // LSP 关闭且无宿主服务：edit/write 走无回调工厂（不注入诊断）。
     tools.register(createEditFileTool());
     tools.register(createWriteFileTool());
+  }
+
+  // ─── v1.2：项目导航常驻服务（attach 模型）────────────────────────────
+  // 三个能力（find_file 索引 / project_overview / workspace 诊断段）由 ProjectNavigationService
+  // 统一管理：按 features.projectIndex / projectOverview / lspDiagnostics 开关启停子服务并
+  // 投影工具。形态对齐 mcp/lsp——宿主注入时复用、close 只 detach；CLI 路径自建自销。
+  // 必须在静态 system prompt 构建前 attach 并算好 compact 全貌（priority=60 段输入）。
+  let projectNavigation: AppDependencies["projectNavigation"] = null;
+  let projectOverview: ProjectOverview | null = null;
+  if (
+    sharedProjectNavigationService ||
+    config.features.projectIndex ||
+    config.features.projectOverview ||
+    config.features.lspDiagnostics
+  ) {
+    let service: ProjectNavigationService;
+    let ownsService: boolean;
+    if (sharedProjectNavigationService) {
+      // 宿主（VSCode）已创建常驻服务：直接复用，close 只 detach。
+      service = sharedProjectNavigationService;
+      ownsService = false;
+    } else {
+      // CLI 交互路径：按 resolved 配置自建、本 runtime 拥有、close 时 stop。
+      service = createProjectNavigationService(cwd);
+      ownsService = true;
+    }
+    try {
+      // start 内部 await 索引首批可查询（不 await done，渐进构建在后台继续）。
+      await service.start();
+    } catch (err) {
+      console.warn(`[project-navigation] service start failed: ${(err as Error).message}`);
+    }
+    // lsp_diagnostics 工具需要 LspController；LSP 总开关关闭或无宿主服务时传一个恒空
+    // controller（工具可注册但报"已禁用"，与 lsp 工具行为一致）。
+    const lspController: LspController = lsp ? lsp.service : { getManager: () => null };
+    const attachment = service.attach(tools, lspController);
+    projectNavigation = { service, attachment, ownsService };
+    navServiceForWrites = service;
+
+    // 启动时构建一次紧凑全貌，作为静态 prompt 的 priority=60 段输入（500ms 内完成）。
+    const overview = service.getOverview();
+    if (overview) {
+      projectOverview = await overview.getOverview({ compact: true, timeoutMs: 2000 }).catch(() => null);
+    }
   }
 
   // v0.12 Auto-Memory：只有未禁用时才把 write_memory 暴露给模型。
@@ -562,6 +651,8 @@ export async function createAppDependencies(
     skills: skillRegistry.list(),
     activeSkill: null,
     shellType: shellProvider.type,
+    // v1.2：项目全貌紧凑段（priority=60）。null 时 buildProjectOverviewSection 不注入。
+    projectOverview,
   });
 
   // ─── 第十二步：加载并校验项目 Hook ────────────────────────────────────
@@ -585,6 +676,8 @@ export async function createAppDependencies(
     toolBusinessContext: {
       workspace,
       readTracker,
+      // v1.2：find_file 的窄查询接口；projectIndex 关闭时 undefined（工具也不注册）。
+      projectIndex: projectNavigation?.service.getIndexSearcher(),
     },
     capabilities: {
       ghCli: ghCaps,
@@ -596,6 +689,8 @@ export async function createAppDependencies(
     hookExecutor,
     mcp,
     lsp,
+    projectNavigation,
+    projectOverview,
     staticSystemMessage,
   };
 }

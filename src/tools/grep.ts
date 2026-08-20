@@ -1,3 +1,5 @@
+import { createReadStream } from "node:fs";
+import { createInterface } from "node:readline";
 import { WarpcodeError } from "../utils/errors.js";
 import { compileGlobPattern } from "./glob.js";
 import { MAX_GREP_MATCHES } from "./limits.js";
@@ -98,50 +100,55 @@ export const grepTool: ToolDefinition<GrepInput> = {
       }
 
       try {
-        /**
-         * 文件读取仍然通过 Workspace 完成。
-         *
-         * readFileWithMeta 会应用 read_file 同一套大小边界；grep 对被截断的文件选择跳过，
-         * 避免在不完整内容上返回容易误导模型的匹配结果。
-         */
         const readResult = await context.workspace.readFileWithMeta(file.path);
 
-        /**
-         * 这里刻意跳过被截断的大文件，而不是在截断内容上继续 grep。
-         *
-         * readFileWithMeta 对大文件只返回前 MAX_FILE_BYTES 范围内的内容。如果继续搜索这段
-         * 前缀，会产生“看起来完成了全文搜索，实际上只搜索了文件开头”的误导：搜到的结果
-         * 可能不完整，没搜到时也可能是假阴性。因此 v0.3 采用更保守的语义：跳过截断文件，
-         * 并通过 filesSkipped 记录这个事实。后续可以把 grep 升级为流式逐行扫描大文件。
-         *
-         * 疑似二进制文件同样跳过，避免把不可读字节流当作普通文本行返回给模型。
-         */
-        if (readResult.truncated || isLikelyBinary(readResult.content)) {
+        // 疑似二进制文件直接跳过，避免把不可读字节流当作普通文本行返回给模型。
+        // readFileWithMeta 对大文件返回前 MAX_FILE_BYTES（200KB）前缀，远大于二进制探测
+        // 所需的前几 KB，因此前缀就足以判定二进制。
+        if (isLikelyBinary(readResult.content)) {
           filesSkipped += 1;
           continue;
         }
 
-        filesScanned += 1;
-        const lines = readResult.content.split(/\r?\n/u);
-
-        for (let index = 0; index < lines.length; index++) {
-          /**
-           * 每行匹配前重置 lastIndex，避免未来给正则增加 g/y flag 后出现跨行状态污染。
-           */
-          pattern.lastIndex = 0;
-
-          if (!pattern.test(lines[index])) {
-            continue;
-          }
-
-          /**
-           * grep 输出采用 `path:line:text` 的传统紧凑格式，既省 token，也方便模型引用位置。
-           */
-          matches.push(`${file.path}:${index + 1}:${lines[index]}`);
-
-          if (matches.length >= MAX_GREP_MATCHES) {
+        /**
+         * 大文件（超过 MAX_FILE_BYTES）走流式逐行扫描，而不是只扫前缀或整文件读入内存。
+         *
+         * v1.2.0 之前这里直接跳过截断文件，会产生假阴性：匹配项若在 200KB 之后，grep
+         * 会报告 “No matches”。修复方式是用 fs.createReadStream + readline 从头到尾
+         * 流式扫描整个文件（文件系统边界已由 walkFiles/resolvePath 保证，file.absolutePath
+         * 在 root 内）。小文件仍走同步 split 路径，避免为常见文件付出流的开销。
+         */
+        if (readResult.truncated) {
+          filesScanned += 1;
+          const reachedLimit = await streamScanLargeFile({
+            absolutePath: file.absolutePath,
+            displayPath: file.path,
+            pattern,
+            matches,
+            signal: context.signal,
+          });
+          if (reachedLimit) {
             truncated = true;
-            break;
+          }
+        } else {
+          filesScanned += 1;
+          const lines = readResult.content.split(/\r?\n/u);
+
+          for (let index = 0; index < lines.length; index++) {
+            // 每行匹配前重置 lastIndex，避免未来给正则增加 g/y flag 后出现跨行状态污染。
+            pattern.lastIndex = 0;
+
+            if (!pattern.test(lines[index])) {
+              continue;
+            }
+
+            // grep 输出采用 `path:line:text` 的传统紧凑格式，既省 token，也方便模型引用位置。
+            matches.push(`${file.path}:${index + 1}:${clipMatchLine(lines[index], pattern)}`);
+
+            if (matches.length >= MAX_GREP_MATCHES) {
+              truncated = true;
+              break;
+            }
           }
         }
       } catch {
@@ -170,7 +177,7 @@ export const grepTool: ToolDefinition<GrepInput> = {
      * “No matches found.” 误解为整个搜索范围都被完整覆盖。
      */
     const skippedSummary = filesSkipped > 0
-      ? `Skipped ${filesSkipped} files because they were too large, binary, or unreadable.`
+      ? `Skipped ${filesSkipped} files because they were binary or unreadable.`
       : undefined;
     const contentLines = matches.length > 0 ? [...matches] : ["No matches found."];
 
@@ -228,6 +235,33 @@ function parseGrepInput(input: GrepInput): Required<Pick<GrepInput, "pattern" | 
   };
 }
 
+/** 匹配行窗口截断后的最大长度（字符）。 */
+const MAX_MATCH_LINE_CHARS = 240;
+/** 匹配位置前保留的上下文宽度（字符）。 */
+const MATCH_CONTEXT_CHARS = 100;
+
+/**
+ * 匹配行的窗口截断。
+ *
+ * 流式扫描修复后，超长单行文件（压缩/生成文件、单行 JSON 等）的整行会被塞进结果——
+ * 300KB 单行的匹配会让工具结果膨胀几十万字符。这里把匹配行截到 240 字符以内，并
+ * **围绕第一个匹配位置**截取（而非行首）：只留行首的话，匹配在文件深处的行会完全
+ * 丢失上下文，模型拿到一行没有标记的文本等于白截。
+ *
+ * 注意：exec 与调用方的 test 共用 lastIndex（正则可能带 g/y flag），本函数在 exec 前
+ * 重置 lastIndex=0，调用方在下一次 test 前也会重置，无跨行状态污染。
+ */
+function clipMatchLine(line: string, pattern: RegExp): string {
+  if (line.length <= MAX_MATCH_LINE_CHARS) return line;
+  pattern.lastIndex = 0;
+  const m = pattern.exec(line);
+  const start = m && m.index > MATCH_CONTEXT_CHARS ? m.index - MATCH_CONTEXT_CHARS : 0;
+  const clip = line.slice(start, start + MAX_MATCH_LINE_CHARS);
+  const head = start > 0 ? "…" : "";
+  const tail = line.length > start + MAX_MATCH_LINE_CHARS ? "…" : "";
+  return `${head}${clip}${tail}`;
+}
+
 function compileSearchPattern(pattern: string): RegExp {
   try {
     return new RegExp(pattern, "u");
@@ -239,4 +273,71 @@ function compileSearchPattern(pattern: string): RegExp {
 
 function isLikelyBinary(content: string): boolean {
   return content.includes("\0");
+}
+
+/**
+ * 流式逐行扫描一个大文件（超过 readFileWithMeta 的 MAX_FILE_BYTES 上限）。
+ *
+ * 为什么需要它：readFileWithMeta 对大文件只返回前 200KB 前缀，grep 若只扫前缀会漏掉
+ * 文件后半部分的匹配（假阴性）。这里用 createReadStream + readline 从头到尾按行读取，
+ * 全程只保留一行在内存里。路径安全已由 Workspace.walkFiles 保证（absolutePath 在 root 内）。
+ *
+ * 行为约定：
+ * - 命中达 MAX_GREP_MATCHES 立即销毁流并返回 true（告知调用方 truncated）。
+ * - signal abort 时销毁流并停止；已收集的命中保留。
+ * - 不重复做二进制探测：调用方已用 200KB 前缀确认非二进制，这里直接当文本处理。
+ *
+ * @returns 是否因为命中上限提前停止。
+ */
+async function streamScanLargeFile(params: {
+  absolutePath: string;
+  displayPath: string;
+  pattern: RegExp;
+  matches: string[];
+  signal?: AbortSignal;
+}): Promise<boolean> {
+  const { absolutePath, displayPath, pattern, matches, signal } = params;
+
+  const stream = createReadStream(absolutePath, { encoding: "utf8", highWaterMark: 64 * 1024 });
+  const rl = createInterface({ input: stream, crlfDelay: Infinity });
+
+  let lineNumber = 0;
+  let reachedLimit = false;
+  let aborted = false;
+
+  const onAbort = () => {
+    aborted = true;
+    rl.close();
+    stream.destroy();
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
+
+  try {
+    for await (const line of rl) {
+      if (aborted) break;
+      lineNumber += 1;
+
+      // 每行匹配前重置 lastIndex，避免正则带 g/y flag 时跨行状态污染。
+      pattern.lastIndex = 0;
+      if (!pattern.test(line)) {
+        continue;
+      }
+
+      matches.push(`${displayPath}:${lineNumber}:${clipMatchLine(line, pattern)}`);
+
+      if (matches.length >= MAX_GREP_MATCHES) {
+        reachedLimit = true;
+        break;
+      }
+    }
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
+    // 无论正常结束、命中上限还是 abort，都确保底层文件句柄被释放。
+    if (!stream.destroyed) {
+      rl.close();
+      stream.destroy();
+    }
+  }
+
+  return reachedLimit;
 }

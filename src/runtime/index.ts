@@ -71,7 +71,16 @@ export async function createRuntime(
   // VSCode 传入常驻 LSP 服务：直接把稳定 service 句柄交给 bootstrap（attach 模型，
   // service 实现 LspController；reloadFromConfig 切换内部 manager 但 service 不变）。
   const sharedLspService = options.lspService;
-  const deps = await createAppDependencies(cwd, options.hostServices, sharedMcp, sharedLspService);
+  // VSCode 传入常驻项目导航服务（v1.2）：find_file 索引 / overview / 诊断注入器跨 runtime
+  // 复用，reloadFromConfig 按三个 feature 开关热切换，bootstrap 只 attach 不销毁。
+  const sharedProjectNavigationService = options.projectNavigationService;
+  const deps = await createAppDependencies(
+    cwd,
+    options.hostServices,
+    sharedMcp,
+    sharedLspService,
+    sharedProjectNavigationService,
+  );
   const sessionResult = options.resumeSessionId
     ? await prepareResumeSession(options.resumeSessionId, deps, cwd)
     : await prepareNewSession(options.sessionName, deps, cwd);
@@ -174,3 +183,11 @@ export type { McpService, McpServersSnapshot } from "./mcp-service.js";
 export { createLspService } from "./lsp.js";
 export type { LspService } from "./lsp.js";
 export type { LspServerView, LspServerStatus } from "../lsp/types.js";
+
+// v1.2 项目导航常驻服务（VSCode 激活即建 find_file 索引 + project_overview + 诊断注入器，
+// 跨 runtime 复用；设置页写回后宿主调 reloadFromConfig 热切换三个 feature 开关）。
+export { createProjectNavigationService } from "./project-navigation.js";
+export type {
+  ProjectNavigationService,
+  ProjectNavigationAttachment,
+} from "./project-navigation.js";

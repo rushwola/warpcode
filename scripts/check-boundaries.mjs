@@ -47,6 +47,7 @@ const FORBIDDEN_CORE = [
   "hooks",
   "mcp",
   "lsp",
+  "project-index",
 ];
 
 // 允许直接 import 的 runtime 子文件（barrel）

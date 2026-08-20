@@ -371,6 +371,9 @@ function applyEnvOverrides(merged: MergedConfig): void {
   if (env.WARPCODE_DISABLE_HOOKS === "1") merged.features.hooks = false;
   if (env.WARPCODE_DISABLE_PROJECT_INSTRUCTIONS === "1") merged.features.projectInstructions = false;
   if (env.WARPCODE_DISABLE_LSP === "1") merged.features.lsp = false;
+  if (env.WARPCODE_DISABLE_PROJECT_INDEX === "1") merged.features.projectIndex = false;
+  if (env.WARPCODE_DISABLE_PROJECT_OVERVIEW === "1") merged.features.projectOverview = false;
+  if (env.WARPCODE_DISABLE_LSP_DIAGNOSTICS === "1") merged.features.lspDiagnostics = false;
 
   if (env.WARPCODE_CONTEXT_WINDOW?.trim()) {
     const n = parseInt(env.WARPCODE_CONTEXT_WINDOW, 10);

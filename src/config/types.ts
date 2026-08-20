@@ -76,6 +76,12 @@ export type FeaturesConfig = {
   webSearch: boolean;
   /** v1.1 LSP 语义工具 + 编辑后诊断注入。本地、不联网，默认开启。 */
   lsp: boolean;
+  /** v1.2 项目文件索引 + find_file 模糊查找。本地、不联网，默认开启。 */
+  projectIndex: boolean;
+  /** v1.2 项目全貌静态段 + project_overview 工具。本地、不联网，默认开启。 */
+  projectOverview: boolean;
+  /** v1.2 lsp_diagnostics 主动查询工具 + workspace 诊断动态段。本地、不联网，默认开启。 */
+  lspDiagnostics: boolean;
 };
 
 /** 运行时调优参数。 */
@@ -474,6 +480,9 @@ export const DEFAULT_FEATURES: FeaturesConfig = {
   projectInstructions: true,
   webSearch: false,
   lsp: true,
+  projectIndex: true,
+  projectOverview: true,
+  lspDiagnostics: true,
 };
 
 /** 内置 runtime 默认值。 */

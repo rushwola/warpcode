@@ -9,11 +9,14 @@
  */
 import type { LspController } from "../lsp/controller.js";
 import type { LspManager } from "../lsp/manager.js";
+import type { LspDocumentSymbol, LspWorkspaceSymbol } from "../lsp/types.js";
 import {
   formatCallItems,
   formatDocumentSymbol,
   formatHover,
   formatLocations,
+  formatWorkspaceSymbols,
+  parseKindFilter,
 } from "../lsp/formatter.js";
 import type { JsonSchema, ToolDefinition, ToolResult } from "./types.js";
 
@@ -38,6 +41,12 @@ const lspInputSchema: JsonSchema = {
     {
       description: "Go to definition of the symbol at a position.",
       properties: { operation: { const: "definition" }, ...POSITION_PROPERTIES },
+      required: ["operation", ...POSITION_REQUIRED],
+      additionalProperties: false,
+    },
+    {
+      description: "Go to the type definition of the symbol at a position (the declaration of its inferred type).",
+      properties: { operation: { const: "typeDefinition" }, ...POSITION_PROPERTIES },
       required: ["operation", ...POSITION_REQUIRED],
       additionalProperties: false,
     },
@@ -78,16 +87,36 @@ const lspInputSchema: JsonSchema = {
       description: "Search the whole workspace for a symbol by name.",
       properties: {
         operation: { const: "workspaceSymbol" },
-        query: { type: "string", description: "Case-insensitive symbol name to search for." },
+        query: {
+          type: "string",
+          description:
+            "Case-insensitive symbol name to search for. Omit (empty string) to list all symbols, " +
+            "useful together with kind to enumerate e.g. all classes.",
+        },
+        kind: {
+          type: "string",
+          description: "Filter by LSP SymbolKind category: class, interface, function, method, variable, enum, struct, type.",
+          enum: ["class", "interface", "function", "method", "variable", "enum", "struct", "type"],
+        },
+        filePath: {
+          type: "string",
+          description: "Only return symbols whose file path contains this substring (workspace-relative).",
+        },
+        limit: {
+          type: "integer",
+          minimum: 1,
+          maximum: 200,
+          description: "Maximum number of symbols to return (default 50, hard cap 200).",
+        },
       },
-      required: ["operation", "query"],
+      required: ["operation"],
       additionalProperties: false,
     },
   ],
 };
 
 export type LspOperation =
-  | "hover" | "definition" | "references" | "implementation"
+  | "hover" | "definition" | "references" | "implementation" | "typeDefinition"
   | "incomingCalls" | "outgoingCalls"
   | "documentSymbol" | "workspaceSymbol";
 
@@ -97,6 +126,8 @@ export type LspToolInput = {
   line?: number;
   character?: number;
   query?: string;
+  kind?: string;
+  limit?: number;
 };
 
 export function createLspTool(controller: LspController): ToolDefinition<LspToolInput> {
@@ -165,6 +196,10 @@ export function createLspTool(controller: LspController): ToolDefinition<LspTool
             const locs = await manager.definition(absPath, toZero(input.line), toZero(input.character), signal);
             return title(`definition ${input.filePath}:${input.line}:${input.character}`, formatLocations(locs, root));
           }
+          case "typeDefinition": {
+            const locs = await manager.typeDefinition(absPath, toZero(input.line), toZero(input.character), signal);
+            return title(`typeDefinition ${input.filePath}:${input.line}:${input.character}`, formatLocations(locs, root));
+          }
           case "references": {
             const locs = await manager.references(absPath, toZero(input.line), toZero(input.character), signal);
             return title(`references ${input.filePath}:${input.line}:${input.character}`, formatLocations(locs, root));
@@ -190,18 +225,32 @@ export function createLspTool(controller: LspController): ToolDefinition<LspTool
         }
       }
 
-      // workspaceSymbol
-      if (!input.query) {
-        return { content: "operation 'workspaceSymbol' requires a query.", isError: true };
+      // workspaceSymbol（query 可空：空串列全量，配合 kind/filePath 过滤）。
+      const query = input.query ?? "";
+      const limit = Math.min(200, Math.max(1, input.limit ?? 50));
+      const kindCodes = input.kind ? parseKindFilter(input.kind) : undefined;
+      if (input.kind && (!kindCodes || kindCodes.size === 0)) {
+        return { content: `Unknown kind filter: ${input.kind}`, isError: true };
       }
-      let locs = await manager.workspaceSymbol(input.query, context.signal);
+      let locs = await manager.workspaceSymbol(query, context.signal, limit + 20);
 
-      // 空结果预热：LSP workspace/symbol 默认只在已打开的文件里搜（tsserver 等）。
-      // 如果一个文件都没打开过，直接搜必然为空——此时自动打开一批同语言文件喂给 server，
-      // 再查一次。这弥补了"grep 能搜全工作区、LSP 只能搜已打开文件"的体验差距。
-      if (locs.length === 0) {
-        manager.log(`[workspaceSymbol] first query for "${input.query}" returned 0 results, starting warmup...`);
-        const warmupInfo = await warmupWorkspaceForSymbol(manager, context.workspace, input.query, context.signal);
+      // 空 query：列全量符号。部分 server（tsserver 等）对 workspace/symbol 的空 query
+      // **直接返回空数组**（预热 + 轮询也无效，E2E 实测确认）——所以空 query 退化为
+      // "预热打开一批文件 → 逐个 documentSymbol 聚合"（documentSymbol 是已验证可靠的通路）。
+      // kind/filePath 过滤与 limit 截断统一在下方"结果后处理"执行（聚合会覆盖 locs，
+      // 过滤必须在其后，否则会像 v1.2 早期版本那样被绕过去）。
+      if (query.trim() === "") {
+        const warmupInfo = await warmupWorkspaceForSymbol(manager, context.workspace, query, context.signal);
+        if (warmupInfo.didWarmup && warmupInfo.allFiles.length > 0) {
+          manager.log(`[workspaceSymbol] empty query: aggregating documentSymbol over ${warmupInfo.allFiles.length} opened files`);
+          locs = await aggregateDocumentSymbols(manager, warmupInfo.allFiles, root, context.signal);
+        }
+      } else if (locs.length === 0) {
+        // 非空 query 空结果预热：LSP workspace/symbol 默认只在已打开的文件里搜（tsserver 等）。
+        // 如果一个文件都没打开过，直接搜必然为空——此时自动打开一批同语言文件喂给 server，
+        // 再查一次。这弥补了"grep 能搜全工作区、LSP 只能搜已打开文件"的体验差距。
+        manager.log(`[workspaceSymbol] first query for "${query}" returned 0 results, starting warmup...`);
+        const warmupInfo = await warmupWorkspaceForSymbol(manager, context.workspace, query, context.signal);
         if (warmupInfo.didWarmup) {
           manager.log(
             `[workspaceSymbol] warmup done: ${warmupInfo.filesOpened} files opened, ` +
@@ -255,7 +304,16 @@ export function createLspTool(controller: LspController): ToolDefinition<LspTool
           while (locs.length === 0 && Date.now() - start < MAX_WAIT_MS && !context.signal?.aborted) {
             await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
             attempts++;
-            locs = await manager.workspaceSymbol(input.query, context.signal);
+            let polled = await manager.workspaceSymbol(query, context.signal, limit + 20);
+            if (kindCodes || input.filePath) {
+              const needle = input.filePath?.toLowerCase();
+              polled = polled.filter((s) => {
+                if (kindCodes && !kindCodes.has(s.kind)) return false;
+                if (needle && !s.path.toLowerCase().includes(needle)) return false;
+                return true;
+              });
+            }
+            locs = polled;
             manager.log(`[workspaceSymbol] poll #${attempts} (${Date.now() - start}ms): ${locs.length} results`);
           }
           if (locs.length > 0) {
@@ -275,9 +333,62 @@ export function createLspTool(controller: LspController): ToolDefinition<LspTool
         }
       }
 
-      return title(`workspaceSymbol "${input.query}"`, formatLocations(locs, root));
+      // 结果后处理：kind/filePath 统一过滤 + limit 截断。
+      // 必须在所有 locs 赋值路径（workspaceSymbol 直接返回 / 空 query 聚合 / 预热轮询）
+      // 之后执行——早期版本把它放在空 query 聚合之前，聚合结果直接绕过过滤。
+      if (kindCodes || input.filePath) {
+        const needle = input.filePath?.toLowerCase();
+        locs = locs.filter((s) => {
+          if (kindCodes && !kindCodes.has(s.kind)) return false;
+          if (needle && !s.path.toLowerCase().includes(needle)) return false;
+          return true;
+        });
+      }
+      if (locs.length > limit) locs = locs.slice(0, limit);
+
+      const heading = query ? `workspaceSymbol "${query}"` : "workspaceSymbol (all)";
+      return title(heading, formatWorkspaceSymbols(locs, root));
     },
   };
+}
+
+/**
+ * 空 query 列全量的实现：对已打开（预热）的文件逐个 documentSymbol 并递归展平。
+ *
+ * 为什么不用 workspace/symbol：tsserver 等 server 对空 query 直接返回空数组（E2E 实测），
+ * 预热/轮询都无效；而 documentSymbol 是单文件可靠通路。聚合结果与 workspace/symbol 的
+ * LspWorkspaceSymbol 形状一致（path/line/character/name/kind），可直接走统一的
+ * kind/filePath 过滤与 limit 截断。
+ */
+async function aggregateDocumentSymbols(
+  manager: LspManager,
+  relFiles: string[],
+  root: string,
+  signal?: AbortSignal,
+): Promise<LspWorkspaceSymbol[]> {
+  const out: LspWorkspaceSymbol[] = [];
+  for (const rel of relFiles) {
+    const abs = rel.startsWith("/") ? rel : `${root}/${rel}`;
+    const tree = await manager.documentSymbol(abs, signal).catch(() => undefined);
+    if (!tree) continue;
+    flattenSymbols(tree, abs, out);
+  }
+  return out;
+}
+
+/** 递归展平 documentSymbol 树（children 是嵌套的 class 方法等），补上绝对路径与位置。 */
+function flattenSymbols(nodes: LspDocumentSymbol[], absPath: string, out: LspWorkspaceSymbol[]): void {
+  for (const node of nodes) {
+    out.push({
+      name: node.name,
+      kind: node.kind,
+      path: absPath,
+      line: node.selectionRange.startLine,
+      character: node.selectionRange.startCharacter,
+      ...(node.detail ? { containerName: node.detail } : {}),
+    });
+    flattenSymbols(node.children, absPath, out);
+  }
 }
 
 /** 给工具结果加一行简短标题（UI 用作卡片头，模型也能看到操作摘要）。 */

@@ -156,8 +156,16 @@ export interface LspClient {
   outgoingCalls(path: string, line: number, character: number, signal?: AbortSignal): Promise<LspCallItem[] | undefined>;
   /** textDocument/documentSymbol，归一化为树；失败/超时返回 undefined。 */
   documentSymbol(path: string, signal?: AbortSignal): Promise<LspDocumentSymbol[] | undefined>;
-  /** workspace/symbol：跨整个工作区按 query 搜索。 */
-  workspaceSymbol(query: string, signal?: AbortSignal): Promise<LspLocation[] | undefined>;
+  /** workspace/symbol：跨整个工作区按 query 搜索（含 name/kind，便于上层过滤）。 */
+  workspaceSymbol(query: string, signal?: AbortSignal): Promise<LspWorkspaceSymbol[] | undefined>;
+  /** v1.2：textDocument/typeDefinition，跳到光标处表达式的类型声明。 */
+  typeDefinition(path: string, line: number, character: number, signal?: AbortSignal): Promise<LspLocation[] | undefined>;
+  /**
+   * v1.2：导出当前 client 已缓存的全部诊断快照（push + pull 合并、去重），
+   * 路径转成相对 workspace root 的 POSIX 形式。供 workspace 级诊断聚合使用，
+   * 不会主动触发新的分析。
+   */
+  snapshotDiagnostics(): Array<{ relativePath: string; diagnostics: Diagnostic[] }>;
   /** server 是否声明支持某个 capability（点号路径，如 "referencesProvider"）。 */
   supports(path: string): boolean;
   /** 读取某文件合并去重后的诊断（push + pull 缓存）。 */
@@ -213,6 +221,19 @@ export type LspDocumentSymbol = {
   range: { startLine: number; startCharacter: number; endLine: number; endCharacter: number };
   selectionRange: { startLine: number; startCharacter: number };
   children: LspDocumentSymbol[];
+};
+
+/**
+ * workspace/symbol 的归一化结果。
+ *
+ * 比 LspLocation 多带 name/kind/containerName：workspace symbol 的标准返回形状是
+ * SymbolInformation（含符号名与 LSP SymbolKind 数值），v1.2 的 kind 过滤和展示都需要这两个字段。
+ */
+export type LspWorkspaceSymbol = LspLocation & {
+  name: string;
+  /** LSP SymbolKind 数值（1=File … 26=TypeParameter）。 */
+  kind: number;
+  containerName?: string;
 };
 
 /** initialize 超时（毫秒）。gopls/rust-analyzer 首次索引可能很慢。 */

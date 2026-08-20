@@ -30,6 +30,8 @@ import {
   type McpService,
   createLspService,
   type LspService,
+  createProjectNavigationService,
+  type ProjectNavigationService,
   type ResolvedConfig,
 } from "../../../runtime/index.js";
 import { readDefaultPermissionMode } from "../default-mode.js";
@@ -90,6 +92,13 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
   private lspLogUnsubscribe: (() => void) | undefined;
   /** 最近一次 LSP server 快照，状态栏 quick pick 点击时据此渲染。 */
   private lspSnapshot: import("../../../runtime/index.js").LspServerView[] = [];
+  /**
+   * v1.2 项目导航常驻服务：find_file 索引 / project_overview / workspace 诊断注入器的
+   * 长生命周期所有者（生命周期与扩展一致，跨 runtime/会话重建复用；**不依赖 model**）。
+   * createRuntime 时透传给 runtime 去注册三个工具；设置页切 features.projectIndex /
+   * projectOverview / lspDiagnostics 后调 reloadFromConfig 热切换，不重建 runtime。
+   */
+  private projectNavigationService: ProjectNavigationService | undefined;
   /**
    * runtime 尚未启动时，用户在选择器里预选的模型/权限模式。
    *
@@ -158,6 +167,24 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
     });
     await service.start();
     this.lspService = service;
+    return service;
+  }
+
+  /**
+   * 懒创建并 start 项目导航常驻服务（幂等、并发安全）。
+   *
+   * 与 MCP/LSP 同形态：只调 loadConfig（无需 model），按 features.projectIndex /
+   * projectOverview / lspDiagnostics 三个开关启动子服务（find_file 索引首轮扫描 + 轮询、
+   * overview 服务、诊断注入器）。无需 UI 订阅——工具投影发生在 runtime attach 时，
+   * 设置页切开关走 reloadFromConfig 热生效。
+   */
+  private async ensureProjectNavigationService(): Promise<ProjectNavigationService> {
+    if (this.projectNavigationService) return this.projectNavigationService;
+    const cwd = this.getCwd();
+    await this.ensureGlobalStorage();
+    const service = createProjectNavigationService(cwd);
+    await service.start();
+    this.projectNavigationService = service;
     return service;
   }
 
@@ -440,6 +467,10 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
         mcpService: this.mcpService ?? (await this.ensureMcpService()),
         // v1.1 LSP：复用扩展级常驻服务——runtime 用同一 manager 注册 lsp 工具与诊断回调。
         lspService: this.lspService ?? (await this.ensureLspService()),
+        // v1.2 项目导航：复用扩展级常驻服务——runtime attach 三个 v1.2 工具并共享
+        // find_file 索引 / overview / 诊断注入器；设置页切开关走 reloadFromConfig 热生效。
+        projectNavigationService:
+          this.projectNavigationService ?? (await this.ensureProjectNavigationService()),
       },
     );
     // 已交给 host，宿主创建后清掉 provider 侧的副本。
@@ -492,6 +523,7 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
           models: listSelectableModels(cwd),
           features: config?.features ?? {
             memory: true, todo: true, hooks: true, projectInstructions: true, webSearch: false, lsp: true,
+            projectIndex: true, projectOverview: true, lspDiagnostics: true,
           },
           // 配置里声明的默认权限模式（内核已把 undefined 解析成 "default"）。
           permissionMode: config?.permissions.mode ?? "default",
@@ -551,6 +583,9 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
           // （按新配置建路由表、关闭旧 server 进程），并经 attach 机制 live 更新工具/prompt
           // （若 runtime 已被 dispose，则下次 start 重新 attach 拿到新状态）。
           if (this.lspService) await this.lspService.reloadFromConfig();
+          // v1.2 项目导航：整段写回可能动了 features.projectIndex / projectOverview /
+          // lspDiagnostics。reload 按新开关启停子服务并 live 更新工具/静态段（同样幂等）。
+          if (this.projectNavigationService) await this.projectNavigationService.reloadFromConfig();
         } catch (err) {
           const e = err as { message?: string; hint?: string };
           await this.view?.webview.postMessage({
@@ -578,6 +613,15 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
             // 触发静态 prompt 重建——无需 disposeRuntime，开关即时生效。per-server 开关只换
             // manager 实例，工具仍在，下一次惰性调用自然走到新配置。
             if (this.lspService) await this.lspService.reloadFromConfig();
+          } else if (
+            msg.path[0] === "features" &&
+            (msg.path[1] === "projectIndex" || msg.path[1] === "projectOverview" || msg.path[1] === "lspDiagnostics")
+          ) {
+            // v1.2 项目导航：三个 feature 开关热切换（无需 disposeRuntime）。reloadFromConfig
+            // 按新开关启停子服务（索引轮询 / overview）、对活 runtime 的附件 live 地
+            // register/unregister find_file / project_overview / lsp_diagnostics，并经
+            // onToolsChanged 触发静态 prompt 重建（priority=60 全貌段 / 教育段跟上）。
+            if (this.projectNavigationService) await this.projectNavigationService.reloadFromConfig();
           } else {
             this.disposeRuntime();
           }
@@ -996,6 +1040,8 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
     const stop = Promise.allSettled([
       this.lspService?.stop(),
       this.mcpService?.stop(),
+      // v1.2 项目导航：释放 find_file 索引轮询定时器与 mtime 扫描（无外部进程，同步快）。
+      this.projectNavigationService?.stop(),
     ]);
     // 硬上限 3s：client.shutdown 自带 1.5s 超时且 manager 并行关闭，正常远快于此；
     // 到点没停完也放行，进程是独立进程组，最坏情况下由 OS 在扩展宿主退出后回收

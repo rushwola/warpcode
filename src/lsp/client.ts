@@ -13,6 +13,7 @@
  * workspace/permission/event 模型冲突。我们只用 vscode-jsonrpc 的消息层。
  */
 import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   CancellationTokenSource,
@@ -32,6 +33,7 @@ import {
   normalizeDiagnostics,
 } from "./diagnostic.js";
 import { languageIdForPath } from "./language.js";
+import { withContentModifiedRetry } from "../project-index/diagnostics/lsp-retry.js";
 import { spawnLspServer } from "./process.js";
 import {
   INITIALIZE_TIMEOUT_MS,
@@ -47,6 +49,7 @@ import {
   type LspServerStatus,
   type LspServerView,
   type LspSpawnSpec,
+  type LspWorkspaceSymbol,
   type OpenDocument,
 } from "./types.js";
 
@@ -694,6 +697,45 @@ export class LspClient implements ILspClient {
     return toLocations(raw);
   }
 
+  /**
+   * v1.2：跳转类型定义（textDocument/typeDefinition）。
+   *
+   * 与 definition 的区别：definition 跳到值/函数的声明处，typeDefinition 跳到光标处
+   * 表达式"类型"的声明处（例如推断为某个 interface 时跳到该 interface）。server 不支持时
+   * 返回 undefined/空，由上层扇出按"该 server 无结果"处理。
+   */
+  async typeDefinition(path: string, line: number, character: number, signal?: AbortSignal): Promise<LspLocation[] | undefined> {
+    const raw = await this.sendRequest<unknown>("textDocument/typeDefinition", {
+      textDocument: { uri: pathToFileURL(path).href },
+      position: { line, character },
+    }, signal);
+    return toLocations(raw);
+  }
+
+  /**
+   * v1.2：导出当前 client 已缓存的全部诊断快照（供 workspace 级 lsp_diagnostics 聚合）。
+   *
+   * 只返回 server 已经分析过的文件（push 通道 publishDiagnostics 过的，或 pull 通道拉到的），
+   * 不会主动触发全项目分析——那是 lsp_diagnostics 工具 file 路径的职责。路径统一转成相对
+   * workspace root 的 POSIX 形式，两个通道的诊断用既有 mergeDiagnostics 合并去重。
+   */
+  snapshotDiagnostics(): Array<{ relativePath: string; diagnostics: Diagnostic[] }> {
+    const out: Array<{ relativePath: string; diagnostics: Diagnostic[] }> = [];
+    const keys = new Set<string>([...this.pushDiagnostics.keys(), ...this.pullDiagnostics.keys()]);
+    for (const hostPath of keys) {
+      const merged = mergeDiagnostics(this.pushDiagnostics.get(hostPath), this.pullDiagnostics.get(hostPath));
+      if (merged.length === 0) continue;
+      out.push({ relativePath: this.toRelativePath(hostPath), diagnostics: merged });
+    }
+    return out;
+  }
+
+  /** 把 server 返回的宿主绝对路径转成相对 root 的 POSIX 路径（/ 分隔）。 */
+  private toRelativePath(hostPath: string): string {
+    const rel = path.relative(this.root, hostPath);
+    return rel.split(path.sep).join("/");
+  }
+
   async references(path: string, line: number, character: number, signal?: AbortSignal): Promise<LspLocation[] | undefined> {
     const raw = await this.sendRequest<unknown>("textDocument/references", {
       textDocument: { uri: pathToFileURL(path).href },
@@ -719,10 +761,10 @@ export class LspClient implements ILspClient {
     return raw.map(normalizeSymbol);
   }
 
-  async workspaceSymbol(query: string, signal?: AbortSignal): Promise<LspLocation[] | undefined> {
+  async workspaceSymbol(query: string, signal?: AbortSignal): Promise<LspWorkspaceSymbol[] | undefined> {
     const raw = await this.sendRequest<unknown>("workspace/symbol", { query }, signal);
     if (!Array.isArray(raw)) return [];
-    return toLocations(raw);
+    return toWorkspaceSymbols(raw);
   }
 
   /**
@@ -807,7 +849,12 @@ export class LspClient implements ILspClient {
     timeout.unref?.();
 
     try {
-      return await connection.sendRequest<T>(method, params, cts.token);
+      // ContentModified(-32801) 退避重试放在最内层：只有这里能在错误被吞成 undefined 之前
+      // 看到 error.code。外层（manager/tool）拿到的永远是 resolved 值，无法据此重试。
+      return await withContentModifiedRetry(
+        () => connection.sendRequest<T>(method, params, cts.token),
+        signal,
+      );
     } catch (error) {
       // 请求被取消/超时/进程退出：单个 server 失败不应让多 server 扇出整体失败。
       if (process.env.WARPCODE_DEBUG === "1") {
@@ -928,6 +975,29 @@ function toLocations(raw: unknown): LspLocation[] {
       character: (sel as { start: { line: number; character: number } }).start.character,
       endLine: range?.end?.line,
       endCharacter: range?.end?.character,
+    });
+  }
+  return out;
+}
+
+/**
+ * 把 workspace/symbol 的 SymbolInformation[]（或兼容形态）归一化成 LspWorkspaceSymbol[]。
+ *
+ * 复用 toLocations 的 uri/range 解析，再额外保留 name/kind/containerName——这三个字段是
+ * kind 过滤和结果展示必需的，普通 LspLocation 不携带。
+ */
+function toWorkspaceSymbols(raw: unknown[]): LspWorkspaceSymbol[] {
+  const out: LspWorkspaceSymbol[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const sym = item as { name?: unknown; kind?: unknown; containerName?: unknown };
+    const loc = toLocations([item])[0];
+    if (!loc) continue;
+    out.push({
+      ...loc,
+      name: typeof sym.name === "string" ? sym.name : "",
+      kind: typeof sym.kind === "number" ? sym.kind : 0,
+      ...(typeof sym.containerName === "string" ? { containerName: sym.containerName } : {}),
     });
   }
   return out;

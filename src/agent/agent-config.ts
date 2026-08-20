@@ -66,6 +66,15 @@ export type AgentConfig = {
    * 与之前完全一致（不注入 MCP 段、所有 deferred 工具不导出）。
    */
   mcpSource?: McpPromptSource;
+  /**
+   * v1.2（可选）：每轮模型调用前取 workspace 诊断动态段文本。
+   *
+   * 由 AgentRuntime 提供（WorkspaceDiagnosticsInjector + LSP manager），runAgent 在每次
+   * assembleModelInput 之前 await 它，把结果透传给 assembler 注入 <workspace_diagnostics>
+   * 尾消息。用 getter 而非静态值的原因：错误集合在工具执行（编辑/修复）后逐轮变化，
+   * 静态值只能覆盖第一轮。返回 null/undefined 表示本轮不注入。
+   */
+  getWorkspaceDiagnostics?: () => Promise<string | null>;
 };
 
 /**

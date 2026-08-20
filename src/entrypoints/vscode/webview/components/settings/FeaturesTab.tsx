@@ -17,13 +17,18 @@ import { SaveNotes, useConfigState, type FeaturesState } from "./shared.js";
 
 const api = getApi();
 
-/** 五个可在 UI 切换的 feature（不含 lsp）。 */
+/** 可在 UI 切换的 feature（不含 lsp——它在 LSP tab 与逐 server 列表在一起）。 */
 const FEATURES: Array<{ key: keyof FeaturesState; label: string; hint: string }> = [
   { key: "memory", label: "Auto-memory", hint: "AI 提议、用户确认的项目本地长期记忆" },
   { key: "todo", label: "Todo 任务清单", hint: "模型用 update_todo 跟踪多步任务进度" },
   { key: "hooks", label: "Hooks 生命周期扩展", hint: "执行 .warpcode/hooks.json（需信任）" },
   { key: "projectInstructions", label: "项目指令 (AGENTS.md)", hint: "自动加载仓库/父目录/全局指令" },
   { key: "webSearch", label: "网络检索", hint: "注册 web_search/web_fetch（需另配检索服务 key）" },
+  // v1.2 项目导航三开关。与前五个不同：这三个热生效（host 调 ProjectNavigationService
+  // 的 reloadFromConfig，不 dispose runtime），其余仍走"下一条消息生效"。
+  { key: "projectIndex", label: "文件索引 (find_file)", hint: "模糊文件名查找 + frecency/mtime 排序（热生效）" },
+  { key: "projectOverview", label: "项目全貌 (project_overview)", hint: "首轮静态段 + 主动查询项目类型/规模/git（热生效）" },
+  { key: "lspDiagnostics", label: "LSP 诊断查询", hint: "lsp_diagnostics 工具 + 每轮 workspace 错误段（热生效）" },
 ];
 
 /** 权限模式五种取值；plan 是只读模式，bypassPermissions 跳过除高危外所有确认。 */
@@ -54,7 +59,7 @@ export function FeaturesTab() {
     h("section", { class: "settings-card" }, [
       h("h3", null, "功能开关"),
       h("p", { class: "setting-note" },
-        "这些设置写入项目 warpcode.jsonc，下一条消息生效。"),
+        "这些设置写入项目 warpcode.jsonc。前五个下一条消息生效；v1.2 项目导航三个开关即时生效（不重建会话）。"),
       ...FEATURES.map((f) =>
         h("label", { key: f.key, class: "feature-row" }, [
           h("input", {

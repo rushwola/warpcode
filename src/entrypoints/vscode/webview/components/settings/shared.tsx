@@ -37,6 +37,10 @@ export type FeaturesState = {
   projectInstructions: boolean;
   webSearch: boolean;
   lsp: boolean;
+  /** v1.2 项目导航三开关。 */
+  projectIndex: boolean;
+  projectOverview: boolean;
+  lspDiagnostics: boolean;
 };
 
 export type ConfigState = {
@@ -55,7 +59,10 @@ export const EMPTY_STATE: ConfigState = {
   model: "",
   configured: false,
   providers: [],
-  features: { memory: true, todo: true, hooks: true, projectInstructions: true, webSearch: false, lsp: true },
+  features: {
+    memory: true, todo: true, hooks: true, projectInstructions: true, webSearch: false, lsp: true,
+    projectIndex: true, projectOverview: true, lspDiagnostics: true,
+  },
   permissionMode: "default",
   projectConfigPath: "",
   globalConfigPath: "",

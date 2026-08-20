@@ -47,7 +47,17 @@ const PROVIDER_FIELDS = ["name", "api", "baseURL", "env", "request", "models"] a
 const MODEL_FIELDS = ["id", "name", "limit"] as const;
 const LIMIT_FIELDS = ["context", "input", "output"] as const;
 const REQUEST_FIELDS = ["headers", "body"] as const;
-const FEATURES_FIELDS = ["memory", "todo", "hooks", "projectInstructions", "webSearch", "lsp"] as const;
+const FEATURES_FIELDS = [
+  "memory",
+  "todo",
+  "hooks",
+  "projectInstructions",
+  "webSearch",
+  "lsp",
+  "projectIndex",
+  "projectOverview",
+  "lspDiagnostics",
+] as const;
 const RUNTIME_FIELDS = ["contextWindow", "shell", "contextDebug"] as const;
 const AGENT_FIELDS = ["model"] as const;
 const WEB_SEARCH_FIELDS = ["provider", "baseURL", "credentialRef"] as const;

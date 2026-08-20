@@ -264,17 +264,68 @@ function buildLspEducationSection(
       "Only fall back to grep if lsp returns no results (e.g. no language server for the file type, or the symbol is not in server index). Do NOT skip lsp and jump straight to grep for semantic questions.",
       "",
       "## Operations",
-      "- `workspaceSymbol` — search a symbol (function, class, variable, etc.) by name across the whole workspace. Use this when you have a symbol name but don't know which file it's in.",
+      "- `workspaceSymbol` — search a symbol (function, class, variable, etc.) by name across the whole workspace. Use this when you have a symbol name but don't know which file it's in. An empty query lists symbols broadly (use `kind` to filter).",
       "- `documentSymbol` — list all symbols (functions, classes, interfaces) in a file (an outline).",
       "- `hover` — the type, docs, and signature under the cursor.",
       "- `definition` — where the symbol at the cursor is defined.",
+      "- `typeDefinition` — where the *type* of the symbol at the cursor is defined (e.g. the interface behind an inferred type).",
       "- `references` — every call/use site of the symbol at the cursor.",
       "- `implementation` — where an interface/abstract class is implemented.",
       "- `incomingCalls` / `outgoingCalls` — callers / callees of a function.",
       "",
       "Coordinates (line, character) are 1-based, matching what you see in the editor.",
       "After you edit a file, any language-server diagnostics are automatically appended to the edit result as a <diagnostics> block. You do NOT need to call any lsp operation to fetch them — fix the reported errors based on that block.",
+      tools.get("lsp_diagnostics")
+        ? "Use the separate `lsp_diagnostics` tool to proactively check errors across the whole workspace (scope:\"workspace\") or in one file before you finish a task. Current workspace-wide errors may also be summarized in a <workspace_diagnostics> section above."
+        : "",
       "If the lsp tool reports no language server for a file, tell the user the suggested install command once and do not retry the same operation. A missing server is not an error in your code.",
+    ].join("\n"),
+  };
+}
+
+/**
+ * v1.2 项目全貌 compact 段（priority=60）。
+ *
+ * 输入是 ProjectOverviewService 启动时算出的 compact 版本（~300B）。用 XML 风格标签包裹，
+ * 让模型清楚这是环境事实而非指令。null 时不注入（功能关闭或探测失败）。
+ *
+ * 注意：不要在这里放每轮变化的内容（如诊断），否则会破坏 prompt caching。诊断走动态段。
+ */
+function buildProjectOverviewSection(
+  overview: SystemPromptSources["projectOverview"],
+): PromptSection | null {
+  if (!overview) return null;
+
+  const lines: string[] = [];
+  const head: string[] = [overview.type];
+  if (overview.languages.length) head.push(overview.languages.slice(0, 3).join("/"));
+  if (overview.frameworks.length) head.push(overview.frameworks.slice(0, 3).join(", "));
+  lines.push(`kind: ${head.join(" · ")}`);
+  if (overview.entrypoints.length) lines.push(`entrypoints: ${overview.entrypoints.slice(0, 3).join(", ")}`);
+  if (overview.topLevel.length) {
+    lines.push(`top-level: ${overview.topLevel.slice(0, 10).map((t) => t.name).join(", ")}`);
+  }
+  if (overview.git) {
+    const gitBits: string[] = [];
+    if (overview.git.branch) gitBits.push(overview.git.branch);
+    if (overview.git.uncommittedCount) gitBits.push(`${overview.git.uncommittedCount} uncommitted`);
+    if (gitBits.length) lines.push(`git: ${gitBits.join(", ")}`);
+  }
+  if (overview.readme?.excerpt) {
+    // README 只取首段/首行，控制段体大小。
+    const firstLine = overview.readme.excerpt.split(/\r?\n/u)[0]?.slice(0, 160);
+    if (firstLine) lines.push(`readme: ${firstLine}`);
+  }
+  lines.push(`scale: ~${overview.scale.fileCount} files / ~${overview.scale.directoryCount} dirs`);
+
+  return {
+    heading: "# Project Overview",
+    priority: 60,
+    body: [
+      "<project_overview>",
+      "A compact, startup snapshot of the current workspace. Use it to orient yourself before exploring; call the `project_overview` tool for full details (README, recent commits).",
+      ...lines.map((l) => `- ${l}`),
+      "</project_overview>",
     ].join("\n"),
   };
 }
@@ -463,6 +514,12 @@ export function buildStaticSystemPrompt(
   // v1.1：LSP 语义工具教育（priority=55），仅在 lsp 工具注册时注入。
   const lspEducationSection = buildLspEducationSection(sources.tools);
   if (lspEducationSection) sections.push(lspEducationSection);
+
+  // v1.2：项目全貌 compact 段（priority=60）。整段会话静态，享受 prompt caching；
+  // runtime 检测到指纹变化（切分支、大改动）时重建。priority 放在教育段之后、项目指令之前，
+  // 让它靠近模型高频参考的项目信息，又不盖过 priority=100 的用户显式指令。
+  const projectOverviewSection = buildProjectOverviewSection(sources.projectOverview);
+  if (projectOverviewSection) sections.push(projectOverviewSection);
 
   const availableSkillsSection = buildAvailableSkillsSection(sources.skills ?? []);
   if (availableSkillsSection) sections.push(availableSkillsSection);

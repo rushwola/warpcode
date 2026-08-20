@@ -59,6 +59,37 @@ export type ToolBusinessContext = {
    * - 已提交副作用的工具（edit/write/write_memory）：abort 前已落盘的不回滚，如实记录真实结果。
    */
   signal?: AbortSignal;
+
+  /**
+   * v1.2：项目文件索引的窄查询接口（find_file 工具用）。
+   *
+   * 刻意定义为最小结构，而不是直接引用 ProjectIndexService 类，避免 tools/ 层反向依赖
+   * project-index/ 模块。未启用 projectIndex 功能时该字段为 undefined，find_file 工具
+   * 也不会被注册，因此工具内可假定它存在。
+   */
+  projectIndex?: ProjectIndexSearcher;
+};
+
+/**
+ * find_file 工具所需的最小索引能力（由 ProjectIndexService 实现）。
+ *
+ * 结果只暴露路径与分数，不暴露内部位图/数组；positions 供 UI 高亮命中字符。
+ */
+export type ProjectIndexSearcher = {
+  search(
+    query: string,
+    options?: {
+      limit?: number;
+      extension?: string;
+      directory?: string;
+      includeDirectories?: boolean;
+    },
+  ): {
+    results: Array<{ path: string; score: number; positions: number[] }>;
+    partial: boolean;
+    readyCount: number;
+    totalCount: number;
+  };
 };
 
 export type ToolExecutionContext = {

@@ -322,6 +322,13 @@ export type CreateRuntimeOptions = {
    * 本 runtime 拥有、close 时销毁。
    */
   lspService?: import("./lsp.js").LspService;
+  /**
+   * v1.2 项目导航常驻服务（VSCode 宿主在激活时创建）。传入后 createRuntime 复用其
+   * find_file 索引 / project_overview / workspace 诊断注入器（不随 close 销毁）；
+   * 不传（CLI 交互路径）则在任一相关 feature 开启时自建一个、本 runtime 拥有、
+   * close 时销毁。
+   */
+  projectNavigationService?: import("./project-navigation.js").ProjectNavigationService;
 };
 
 /**

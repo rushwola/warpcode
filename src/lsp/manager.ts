@@ -28,6 +28,7 @@ import type {
   LspServer,
   LspServerView,
   LspSpawnSpec,
+  LspWorkspaceSymbol,
 } from "./types.js";
 
 export type LspManagerOptions = {
@@ -406,6 +407,31 @@ export class LspManager {
     return formatDiagnosticsReport(displayPath, merged);
   }
 
+  /**
+   * v1.2：查询单个文件的诊断（lsp_diagnostics scope=file 用）。
+   *
+   * 与 reportAfterWrite 同源逻辑，但语义是"主动查询"而非"编辑后回调"：syncDocument 最新内容
+   * → race-to-unblock 等该版本诊断 → 跨 server 合并去重。不格式化，返回原始 Diagnostic[]，
+   * 由工具层按 severity 过滤并展示。无匹配 server 时返回空数组。
+   */
+  async getFileDiagnostics(absPath: string, text: string, signal?: AbortSignal): Promise<Diagnostic[]> {
+    const clients = await this.getClients(absPath);
+    if (clients.length === 0) return [];
+    const all: Diagnostic[] = [];
+    await Promise.all(
+      clients.map(async (client) => {
+        try {
+          const version = await client.syncDocument(absPath, text);
+          const diagnostics = await client.waitForDiagnostics(absPath, version, signal);
+          all.push(...diagnostics);
+        } catch {
+          /* 单个 server 失败不影响结果 */
+        }
+      }),
+    );
+    return dedupeDiagnostics(all);
+  }
+
   // ───────────────────────── 5 个 operation（PR-2） ─────────────────────────
 
   async hover(filePath: string, line: number, character: number, signal?: AbortSignal): Promise<LspHover[]> {
@@ -414,6 +440,11 @@ export class LspManager {
 
   async definition(filePath: string, line: number, character: number, signal?: AbortSignal): Promise<LspLocation[]> {
     return this.run(filePath, (c) => c.definition(filePath, line, character, signal));
+  }
+
+  /** v1.2：textDocument/typeDefinition（扇出到所有能处理该文件的 server）。 */
+  async typeDefinition(filePath: string, line: number, character: number, signal?: AbortSignal): Promise<LspLocation[]> {
+    return this.run(filePath, (c) => c.typeDefinition(filePath, line, character, signal));
   }
 
   async references(filePath: string, line: number, character: number, signal?: AbortSignal): Promise<LspLocation[]> {
@@ -456,10 +487,31 @@ export class LspManager {
     return [];
   }
 
-  async workspaceSymbol(query: string, signal?: AbortSignal): Promise<LspLocation[]> {
-    // 每 server 前 10 条，按 kind 过滤由调用方/formatter 做；这里只扇出扁平化。
+  async workspaceSymbol(query: string, signal?: AbortSignal, limit = 50): Promise<LspWorkspaceSymbol[]> {
+    // 按 kind/filePath 过滤由调用方做；这里只扇出扁平化并截断总数。
+    // 空 query 是合法的（协议允许，多数 server 返回全量符号），默认上限比有 query 时大。
     const all = await this.runAll((c) => c.workspaceSymbol(query, signal));
-    return all.slice(0, 50);
+    return all.slice(0, limit);
+  }
+
+  /**
+   * v1.2：聚合所有已连接 server 的诊断快照（workspace 级 lsp_diagnostics 用）。
+   *
+   * 只覆盖 server 已经分析过的文件（push 推送过或 pull 拉取过的），不触发新的全项目分析——
+   * 那是 lsp_diagnostics file 路径（touchFile + waitForDiagnostics）的职责。按相对路径
+   * 合并跨 server 的同一文件诊断并去重。
+   */
+  async collectWorkspaceDiagnostics(): Promise<Array<{ relativePath: string; diagnostics: Diagnostic[] }>> {
+    const all = await this.runAll((c) => Promise.resolve(c.snapshotDiagnostics()));
+    const byPath = new Map<string, Diagnostic[]>();
+    for (const entry of all) {
+      const existing = byPath.get(entry.relativePath);
+      byPath.set(
+        entry.relativePath,
+        existing ? dedupeDiagnostics([...existing, ...entry.diagnostics]) : entry.diagnostics,
+      );
+    }
+    return [...byPath.entries()].map(([relativePath, diagnostics]) => ({ relativePath, diagnostics }));
   }
 
   /** 按 serverId 查找任意一个 root 下的失败记录（单工作区通常只有一个 root）。 */

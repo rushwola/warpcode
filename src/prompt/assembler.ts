@@ -27,6 +27,7 @@ import { injectPlanModeNotice } from "../working-memory/plan-mode/inject.js";
 import { injectTodoState } from "../working-memory/todo/inject.js";
 import type { TodoItem } from "../working-memory/todo/types.js";
 import { injectMcpState, type McpPromptSource } from "./mcp-section.js";
+import { injectWorkspaceDiagnostics } from "../project-index/diagnostics/workspace-diagnostics.js";
 import type { ModelInput } from "./types.js";
 
 /**
@@ -74,6 +75,12 @@ export interface AssembleModelInputOptions {
    * 为 "plan" 时在 messages 末尾追加 Plan Mode 只读约束提示。
    */
   mode: PermissionMode;
+  /**
+   * v1.2 workspace 诊断动态段文本（可选）：已由 runtime 经 WorkspaceDiagnosticsInjector
+   * 异步构建好的 <workspace_diagnostics> 段；非空时在裁剪后、工具导出前注入为尾消息。
+   * 与静态段不同：错误集合每轮变化，不能进缓存前缀，故走动态注入。
+   */
+  workspaceDiagnosticsText?: string | null;
   /**
    * v0.21：是否打印上下文裁剪 debug 日志。
    *
@@ -140,6 +147,14 @@ export function assembleModelInput(
   if (options.mode === "plan") {
     messages = injectPlanModeNotice(messages);
     injectedDynamicSections.push("plan-mode");
+  }
+
+  // 3.55 v1.2：workspace 诊断动态段（已由 runtime 异步构建）。放在 plan-mode 之后、MCP 之前，
+  // 使其成为模型回答前靠近末尾的 system 提示；非空时记段。
+  if (options.workspaceDiagnosticsText) {
+    const before = messages;
+    messages = injectWorkspaceDiagnostics(messages, options.workspaceDiagnosticsText);
+    if (messages !== before) injectedDynamicSections.push("workspace-diagnostics");
   }
 
   // 3.6 v1.0 MCP：计算本轮 MCP 注入。

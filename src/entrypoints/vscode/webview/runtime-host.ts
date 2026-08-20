@@ -9,7 +9,13 @@
 
 import { createRuntime, readSessionMetadata } from "../../../runtime/index.js";
 import { log, error } from "../logger.js";
-import type { AgentRuntime, OAuthHostServices, McpService, LspService } from "../../../runtime/index.js";
+import type {
+  AgentRuntime,
+  OAuthHostServices,
+  McpService,
+  LspService,
+  ProjectNavigationService,
+} from "../../../runtime/index.js";
 import type {
   PermissionPrompt,
   PermissionMode,
@@ -91,7 +97,7 @@ export type HostToWebviewMessage =
        * 运行时实际选中模型以 model_changed 消息为准，这里只提供下拉选项。
        */
       models: Array<{ ref: string; providerId: string; modelId: string; upstreamModelId: string; providerName: string; modelName?: string; hasCredential: boolean }>;
-      features: { memory: boolean; todo: boolean; hooks: boolean; projectInstructions: boolean; webSearch: boolean; lsp: boolean };
+      features: { memory: boolean; todo: boolean; hooks: boolean; projectInstructions: boolean; webSearch: boolean; lsp: boolean; projectIndex: boolean; projectOverview: boolean; lspDiagnostics: boolean };
       /** v1.1.1：配置里声明的默认权限模式（permissions.defaultMode，未设置时内核回落 default）。 */
       permissionMode: PermissionMode;
       projectConfigPath: string;
@@ -262,6 +268,12 @@ export class VscodeRuntimeHost {
    */
   private readonly lspService: LspService | undefined;
   /**
+   * v1.2 项目导航：扩展级常驻服务。createRuntime 时透传，runtime attach find_file /
+   * project_overview / lsp_diagnostics 三个工具并共享索引/overview/诊断注入器
+   * （不随 close 销毁）。由 provider 持有，跨本 host 实例复用。
+   */
+  private readonly projectNavigationService: ProjectNavigationService | undefined;
+  /**
    * v1.0 MCP：待应答的 elicitation 表单，keyed by requestId。respond 回调由 runtime 持有，
    * 不能跨 postMessage 序列化；webview 提交时 host 按 requestId 找回并调用。
    */
@@ -281,6 +293,7 @@ export class VscodeRuntimeHost {
       hostServices?: OAuthHostServices;
       mcpService?: McpService;
       lspService?: LspService;
+      projectNavigationService?: ProjectNavigationService;
     },
   ) {
     this.resumeSessionId = options?.resumeSessionId;
@@ -288,6 +301,7 @@ export class VscodeRuntimeHost {
     this.hostServices = options?.hostServices;
     this.mcpService = options?.mcpService;
     this.lspService = options?.lspService;
+    this.projectNavigationService = options?.projectNavigationService;
     // resume 以历史记录为准，忽略预选值。
     if (!options?.resumeSessionId) {
       this.initialModelRef = options?.initialModelRef;
@@ -317,6 +331,8 @@ export class VscodeRuntimeHost {
           mcpService: this.mcpService,
           // 复用扩展级常驻 LSP 服务：runtime 用同一 manager 注册 lsp 工具与诊断回调。
           lspService: this.lspService,
+          // v1.2：复用扩展级常驻项目导航服务（find_file 索引 / overview / 诊断注入器）。
+          projectNavigationService: this.projectNavigationService,
         });
         // 应用启动前的预选模型/权限模式。必须在 attachEventListeners 之前：此时切换不会
         // 被转发成事件，随后的 seed 消息直接读回切换后的值，UI 不会先闪默认再被覆盖。

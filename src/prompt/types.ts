@@ -16,6 +16,7 @@ import type { LlmMessage, LlmToolDefinition } from "../llm/provider.js";
 import type { LoadedProjectInstructions } from "../memory/instructions/types.js";
 import type { LoadedMemory } from "../memory/episodic/types.js";
 import type { ActiveSkill, SkillListEntry } from "../memory/skills/types.js";
+import type { ProjectOverview } from "../project-index/overview/types.js";
 
 /**
  * 一段可注入到**静态** system prompt 的内容。
@@ -97,6 +98,14 @@ export interface SystemPromptSources {
    * 属于静态信息（会话期间 shell 不会变），不破坏 prompt caching。
    */
   shellType?: string;
+  /**
+   * v1.2：项目全貌的 compact 版本（启动时计算，~300B）。
+   *
+   * 作为 priority=60 静态段注入，整段会话不变、享受 prompt caching；当 runtime 检测到
+   * 指纹变化（git 切换分支、大量文件变动）时重建静态 system message。null 表示未启用
+   * projectOverview 功能或探测失败（降级为不注入）。
+   */
+  projectOverview?: ProjectOverview | null;
   // 未来扩展，加字段即可，不碰核心组装逻辑：
   // mode: AgentMode;                               // v0.15.1
 }

@@ -7,7 +7,7 @@
  */
 import path from "node:path";
 
-import type { LspCallItem, LspDocumentSymbol, LspHover, LspLocation } from "./types.js";
+import type { LspCallItem, LspDocumentSymbol, LspHover, LspLocation, LspWorkspaceSymbol } from "./types.js";
 
 /** SymbolKind 数值 → 可读标签（LSP 规范枚举）。 */
 const SYMBOL_KIND_LABELS = [
@@ -16,6 +16,29 @@ const SYMBOL_KIND_LABELS = [
   "number", "boolean", "array", "object", "key", "null", "enum member", "struct",
   "event", "operator", "type parameter",
 ];
+
+/**
+ * lsp 工具 kind 过滤词 → 一个或多个 LSP SymbolKind 数值。
+ *
+ * 用户友好的类别名映射到协议数值（注意数值是 1-based）。"type" 是宽类别，覆盖
+ * 所有类型形态（class/interface/struct/enum/typeParameter）；其余是精确单值。
+ */
+const KIND_FILTER_VALUES: Record<string, number[]> = {
+  class: [5],
+  interface: [11],
+  function: [12],
+  method: [6],
+  variable: [13],
+  enum: [10],
+  struct: [23],
+  type: [5, 11, 23, 10, 26], // class/interface/struct/enum/type parameter
+};
+
+/** 解析 kind 过滤词为 SymbolKind 数值集合；未知词返回 null（调用方据此报错）。 */
+export function parseKindFilter(kind: string): Set<number> | null {
+  const values = KIND_FILTER_VALUES[kind.toLowerCase()];
+  return values ? new Set(values) : null;
+}
 
 /** 把一组 Location 格式化成多行 `path:line:col` 列表。 */
 export function formatLocations(locations: LspLocation[], workspaceRoot: string): string {
@@ -44,6 +67,19 @@ export function formatCallItems(items: LspCallItem[], workspaceRoot: string): st
 export function formatHover(hovers: LspHover[]): string {
   if (hovers.length === 0) return "No hover information available.";
   return hovers.map((h) => h.text).filter(Boolean).join("\n\n---\n\n");
+}
+
+/** workspace/symbol 结果：`name (kind) [container] — path:line:col`，比 formatLocations 多带符号名与类型。 */
+export function formatWorkspaceSymbols(symbols: LspWorkspaceSymbol[], workspaceRoot: string): string {
+  if (symbols.length === 0) return "No results.";
+  return symbols
+    .map((s) => {
+      const rel = toRelative(s.path, workspaceRoot);
+      const kind = SYMBOL_KIND_LABELS[s.kind - 1] ?? "symbol";
+      const container = s.containerName ? ` [in ${s.containerName}]` : "";
+      return `- ${s.name} (${kind})${container} — ${rel}:${s.line + 1}:${s.character + 1}`;
+    })
+    .join("\n");
 }
 
 /** documentSymbol 树：缩进展示名字 + kind + 行号。 */

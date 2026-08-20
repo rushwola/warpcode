@@ -388,6 +388,11 @@ async function runOneModelTurn(input: {
   const loadedMcpTools = runInput.runningSession
     ? new Set(runInput.runningSession.getLoadedMcpTools())
     : undefined;
+  // v1.2：workspace 诊断动态段（每轮取一次，编辑/修复后错误集合会变）。getter 由 runtime
+  // 提供，内部有 30s 节流 + 500ms 竞速预算 + LRU 已投递去重，失败时返回 null 不拖慢主循环。
+  const workspaceDiagnosticsText = config.getWorkspaceDiagnostics
+    ? await config.getWorkspaceDiagnostics()
+    : undefined;
   // 优先用配置层已解析好的 contextWindow（含 model.limit.context/全局覆盖），避免用上游
   // model id 反查按别名建键的 provider 映射时查不到、错误回退到 128K（别名 ≠ 上游 id 时）。
   const contextWindowSize =
@@ -407,6 +412,8 @@ async function runOneModelTurn(input: {
     // v1.0 MCP：MCP 注入来源 + 会话级已加载集合（未配置 MCP 时均为 undefined）。
     mcpSource: config.mcpSource,
     loadedMcpTools,
+    // v1.2：workspace 诊断动态段（由 runtime getter 每轮计算）。
+    workspaceDiagnosticsText,
   });
 
   // 触发裁剪回调，让 CLI/UI 层决定是否给用户展示提示。
