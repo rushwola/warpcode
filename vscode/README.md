@@ -10,6 +10,7 @@ Warpcode uses the **OpenAI-compatible API**, so it works with any compatible mod
 - 🛠️ **Real tools** — read/write/edit files, list files, grep, glob, and run bash commands
 - 🔒 **Permission prompts** — approve or deny each file edit and command before it runs
 - 📜 **Session history** — browse, resume, rename, and delete past conversations
+- 🧭 **Project navigation (v1.2)** — `find_file` fuzzy filename search (frecency/mtime ranked), a `project_overview` summary injected into the first turn, and proactive `lsp_diagnostics` queries plus a per-turn workspace error section; all three toggles hot-switch from the settings page without restarting the extension
 - ⚙️ **Unified settings page** — a single ⚙️ entrypoint with a left-nav layout: appearance, Providers, Credentials, MCP, LSP, feature toggles & permission mode, and a raw JSONC editor. Merged views show where each setting comes from (`builtin`/`user`/`project`) with live validation
 - 🧵 **Chronological timeline** — text and tool calls display in the order they actually happen
 - 🎨 **Follows your VS Code theme**

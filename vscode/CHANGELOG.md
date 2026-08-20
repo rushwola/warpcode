@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0
+
+- **`find_file` — fuzzy filename search**: fzf-style matching (character bitmap prefilter, boundary/camelCase/consecutive/first-char bonuses, smart case, test-path penalty) over a pure in-memory file index, ranked by **frecency** (3-day half-life decay — reading or picking a file boosts it) and modification time. Built from `git ls-files` (tracked + untracked) with a `walkFiles` fallback for non-git workspaces; the index rebuilds incrementally (progressive chunks) and only when a sampled signature changes, so it stays fresh without file watchers.
+- **`project_overview` — the map before the code**: a compact snapshot of the workspace (project type, languages, frameworks, entrypoints, top-level layout, git branch / recent commits / dirty count, scale) is injected into the **first turn's system prompt** (`<project_overview>` section) so the agent starts oriented instead of poking around. A `project_overview` tool returns the full detail on demand; the section refreshes when the fingerprint changes.
+- **Proactive diagnostics**: a new `lsp_diagnostics` tool queries errors across the workspace (files the server has already analyzed) or forces analysis of one file, with severity filtering; a per-turn `<workspace_diagnostics>` section surfaces current workspace errors automatically (LRU-deduplicated, throttled, and invalidated on edit so fixes disappear immediately).
+- **LSP upgrades**: `lsp typeDefinition` jumps to a type's declaration; `workspaceSymbol` now supports an empty query (lists everything — falls back to aggregating `documentSymbol` over opened files, since tsserver returns nothing for an empty workspace query), `kind` filtering (class/interface/function/…), `filePath` filtering and a `limit` (default 50, cap 200); `ContentModified` (-32801) requests auto-retry with backoff instead of silently returning nothing.
+- **Fix: grep no longer misses large files**: files beyond the read cap are now scanned with a streaming reader (no false "No matches found" past ~200KB); oversized single-line matches are clipped around the hit with an ellipsis instead of flooding the result.
+- **Feature toggles hot-reload**: the three new capabilities (file index, project overview, workspace diagnostics) are individually toggleable from Settings → Features and apply immediately without reloading the extension or rebuilding the LSP server; disabling any of them leaves the core agent loop untouched.
+
 ## 1.1.0
 
 - **Language Server Protocol (LSP) integration**: a single `lsp` tool gives the agent semantic code understanding — hover (types/docs), go-to-definition, find references, implementations, incoming/outgoing call hierarchy, document symbols, and workspace-wide symbol search. Multiple language servers run concurrently; their results are merged. This is the biggest capability addition since 1.0: the agent no longer has to rely on `grep` alone to understand code structure.

@@ -168,6 +168,11 @@ warpcode config show
 | `projectInstructions` | `true` | 不加载 AGENTS.md |
 | `webSearch` | `false` | 不注册 `web_search` / `web_fetch` |
 | `lsp` | `true` | 不启动任何 language server，不注册 `lsp` 工具、不注入诊断 |
+| `projectIndex`（v1.2） | `true` | 不构建文件索引，不注册 `find_file`（热生效） |
+| `projectOverview`（v1.2） | `true` | 不注入项目全貌静态段，不注册 `project_overview`（热生效） |
+| `lspDiagnostics`（v1.2） | `true` | 不注册 `lsp_diagnostics` 工具、不注入每轮 `<workspace_diagnostics>` 段；**不影响** v1.1 编辑后诊断（由 `lsp` 开关控制）（热生效） |
+
+> v1.2 三个开关（`projectIndex` / `projectOverview` / `lspDiagnostics`）在 VSCode 设置页或配置文件修改后**即时热生效**：host 调 `ProjectNavigationService.reloadFromConfig()` 按新开关启停索引轮询 / 注册注销工具 / 重建静态段，无需重建 runtime、无需重启扩展。另外三个仍按 v1.1.1 惯例"下一条消息生效"。
 
 ### 运行时 runtime
 
@@ -338,6 +343,9 @@ Ollama 等本地无 key provider 不需要任何凭证。
 | `WARPCODE_DISABLE_TODO=1` | `features.todo=false` | |
 | `WARPCODE_DISABLE_HOOKS=1` | `features.hooks=false` | |
 | `WARPCODE_DISABLE_PROJECT_INSTRUCTIONS=1` | `features.projectInstructions=false` | |
+| `WARPCODE_DISABLE_PROJECT_INDEX=1` | `features.projectIndex=false` | |
+| `WARPCODE_DISABLE_PROJECT_OVERVIEW=1` | `features.projectOverview=false` | |
+| `WARPCODE_DISABLE_LSP_DIAGNOSTICS=1` | `features.lspDiagnostics=false` | |
 | `WARPCODE_CONTEXT_WINDOW=n` | `runtime.contextWindow=n` | |
 | `WARPCODE_SHELL=x` | `runtime.shell=x` | |
 | `WARPCODE_CONTEXT_DEBUG=1` | `runtime.contextDebug=true` | |
