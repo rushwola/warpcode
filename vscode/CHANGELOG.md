@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.1
+
+- **grep is now ripgrep-fast, with ranked results**: grep runs on ripgrep (system `rg` first, then a cross-platform `rg` binary bundled inside the extension via `@vscode/ripgrep`, falling back to the previous pure-JS streaming scanner if neither is available). Results are ranked by a weighted blend of **modification time, match density, file type and frecency** — recently edited/visited `.ts` files surface to the top instead of hundreds of unordered lines, and truncated results say so explicitly.
+- **Agent knows what you're looking at**: your active editor and recently opened files are now injected into every turn (`<workspace_activity>`), so the agent can start from where you are instead of asking. A compact **📄 indicator above the input** shows the current file (toggleable from Settings → General); it's a VSCode-only capability — CLI/TUI degrade gracefully without it.
+- **Frecency learns from everything**: `read_file` / `edit_file` / `write_file` / `grep` hits all boost a file's frecency (grep boosts are scaled and capped), so "recently touched" files rank higher across `find_file` and grep results.
+- **`@`-mention file completion**: type `@` in the chat input to fuzzy-search the project file index inline — navigate with ↑/↓, confirm with Enter/Tab or a click. IME composition and mid-word `@` (emails) never trigger it.
+- **Richer project overview**: `project_overview` now returns structured recent commits (hash/subject/date) and language ratios with percentages, while the compact system-prompt section stays small and cache-friendly.
+
 ## 1.2.0
 
 - **`find_file` — fuzzy filename search**: fzf-style matching (character bitmap prefilter, boundary/camelCase/consecutive/first-char bonuses, smart case, test-path penalty) over a pure in-memory file index, ranked by **frecency** (3-day half-life decay — reading or picking a file boosts it) and modification time. Built from `git ls-files` (tracked + untracked) with a `walkFiles` fallback for non-git workspaces; the index rebuilds incrementally (progressive chunks) and only when a sampled signature changes, so it stays fresh without file watchers.
