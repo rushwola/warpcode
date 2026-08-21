@@ -4,7 +4,9 @@
 
 import { h, Fragment } from "preact";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
-import type { PermissionPrompt, PermissionMode, TodoItem, McpElicitationRequest, McpServerView } from "../../../../runtime/types.js";
+
+import { MentionPanel, detectMention, applyMentionSelection, type MentionState } from "../lib/mention.js";
+import type { PermissionPrompt, PermissionMode, TodoItem, McpElicitationRequest, McpServerView, WorkspaceActivity } from "../../../../runtime/types.js";
 // components/ → webview/ → vscode/ → entrypoints/ → src/ → runtime/types
 import type { TimelineItem, ToolItem } from "./types.js";
 import { ToolCard } from "./ToolCard.js";
@@ -53,6 +55,10 @@ type Props = {
   untrustedServers: McpServerView[];
   /** v1.1 LSP：server 状态快照，用于面板底部状态行的紧凑指示器。 */
   lspServers: LspServerView[];
+  /** v1.2.1：当前活动编辑器 + 最近打开文件（用于输入框上方指示器）。null = 用户没打开文件。 */
+  workspaceActivity: WorkspaceActivity | null;
+  /** v1.2.1：UI 设置开关——是否显示活动编辑器指示器。false 时完全不渲染。 */
+  showActiveEditorIndicator: boolean;
 };
 
 export function Chat(props: Props) {
@@ -61,15 +67,34 @@ export function Chat(props: Props) {
     currentModel, selectableModels, onSend, onCancel, onRespondPermission, onChangeMode,
     onSelectModel, onSetDefaultModel, onClear, onOpenSettings, onOpenHistory,
     onNewSession, elicitation, onDismissElicitation, untrustedServers, lspServers,
+    workspaceActivity, showActiveEditorIndicator,
   } = props;
   const [input, setInput] = useState("");
   const listRef = useRef<HTMLDivElement>(null);
+  // v1.2.1 PR 7：@ 提及补全状态。null = 面板未打开。
+  const [mentionState, setMentionState] = useState<MentionState | null>(null);
+  const mentionReqIdRef = useRef(0);
 
   // Auto-scroll to bottom on new messages
   useEffect(() => {
     const el = listRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [items]);
+
+  // v1.2.1 PR 7：监听 host 返回的 find_file_results，更新 mention panel 内容。
+  useEffect(() => {
+    const handler = (e: MessageEvent) => {
+      const msg = e.data;
+      if (msg?.type === "find_file_results" && typeof msg.requestId === "string") {
+        // 简化：只接受最新一次请求的结果（reqId 匹配）
+        if (msg.requestId === String(mentionReqIdRef.current)) {
+          setMentionState((prev) => prev ? { ...prev, results: msg.results } : prev);
+        }
+      }
+    };
+    window.addEventListener("message", handler);
+    return () => window.removeEventListener("message", handler);
+  }, []);
 
   const submit = useCallback(() => {
     // v0.19 阶段 3：不再因 permission 阻止发送——运行中/审批中发消息 = 中断重发。
@@ -82,6 +107,48 @@ export function Chat(props: Props) {
 
   const onKeyDown = useCallback(
     (e: KeyboardEvent) => {
+      // v1.2.1 PR 7：@ 提及面板打开时键盘导航优先于普通 send。
+      if (mentionState && !e.isComposing) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          setMentionState(null);
+          return;
+        }
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          setMentionState((prev) => prev ? {
+            ...prev,
+            selectedIndex: prev.results.length === 0
+              ? 0
+              : (prev.selectedIndex + 1) % prev.results.length,
+          } : prev);
+          return;
+        }
+        if (e.key === "ArrowUp") {
+          e.preventDefault();
+          setMentionState((prev) => prev ? {
+            ...prev,
+            selectedIndex: prev.results.length === 0
+              ? 0
+              : (prev.selectedIndex - 1 + prev.results.length) % prev.results.length,
+          } : prev);
+          return;
+        }
+        if ((e.key === "Enter" || e.key === "Tab") && mentionState.results.length > 0) {
+          e.preventDefault();
+          const picked = mentionState.results[mentionState.selectedIndex];
+          if (picked) {
+            const { value, caretOffset } = applyMentionSelection(input, mentionState, picked.path);
+            setInput(value);
+            setMentionState(null);
+            // cursor 移回 textarea，next 没动 input selection——但 Preact 会在 value 变化后
+            // 重新设置 caretOffset 需要 ref.get() + setSelectionRange；简化：让用户继续输入自然定位
+            void caretOffset;
+          }
+          return;
+        }
+      }
+
       // Slash commands: /clear, /mode <name>, /help
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
         e.preventDefault();
@@ -111,7 +178,7 @@ export function Chat(props: Props) {
         submit();
       }
     },
-    [submit, onClear, onChangeMode],
+    [submit, onClear, onChangeMode, input, mentionState],
   );
 
   return h(Fragment, null, [
@@ -218,12 +285,59 @@ export function Chat(props: Props) {
             ])
           : null,
       ]),
+      /**
+       * v1.2.1：活动编辑器指示器（输入框上方）。
+       * 仅在 (a) 用户设置开关开启、(b) 活动编辑器非空时**整体渲染**——
+       * 否则不输出 div（不要占位），让上面 composer-bar 视觉位置不动。
+       * recent_files 列表折叠到 hover 弹窗（popover-like），避免占空间。
+       */
+      (showActiveEditorIndicator && workspaceActivity?.activeEditor)
+        ? h("div", {
+          key: "active-editor-indicator",
+          class: "active-editor-indicator",
+          title: showRecentFiles(workspaceActivity) ?? undefined,
+        },
+            h("span", { class: "active-editor-icon" }, "📄"),
+            h("span", { class: "active-editor-path" },
+              `${workspaceActivity.activeEditor.path}:${workspaceActivity.activeEditor.line}`,
+            ),
+            h("span", { class: "active-editor-lang" }, workspaceActivity.activeEditor.languageId),
+          )
+        : null,
       h("div", { key: "input-row", class: "input-row" }, [
         h("textarea", {
           key: "ta",
           value: input,
           placeholder: inputPlaceholder(status),
-          onInput: (e: Event) => setInput((e.target as HTMLTextAreaElement).value),
+          onInput: (e: Event) => {
+            const ta = e.target as HTMLTextAreaElement;
+            const newValue = ta.value;
+            setInput(newValue);
+            // v1.2.1 PR 7：@ 触发检测。IME composition 中不触发（避免拼音字母误触）。
+            const inputEvent = e as InputEvent;
+            if (inputEvent.isComposing) return;
+            const trigger = detectMention(newValue, ta.selectionStart ?? newValue.length);
+            if (trigger && trigger.query !== mentionState?.query) {
+              // query 变化 → 重新查询
+              const reqId = ++mentionReqIdRef.current;
+              // v1.2.1 PR 7：发 find_file_search 到 host（getApi() 是 lib/vscode.js 的 singleton）。
+              // 之前误用 window.vscode.postMessage 是错的——vscode API 不挂在 window 上。
+              getApi().postMessage({
+                type: "find_file_search",
+                requestId: String(reqId),
+                query: trigger.query,
+                limit: 10,
+              });
+              setMentionState({
+                anchorOffset: trigger.anchorOffset,
+                query: trigger.query,
+                results: [],  // 初始空，等异步返回
+                selectedIndex: 0,
+              });
+            } else if (!trigger && mentionState) {
+              setMentionState(null);
+            }
+          },
           onKeyDown,
           disabled: isInputDisabled(status),
           rows: 3,
@@ -256,6 +370,17 @@ export function Chat(props: Props) {
                 style: "height:fit-content;padding:6px 10px",
               }, "▲")),
       ]),
+      // v1.2.1 PR 7：@ 提及补全面板（紧跟输入行下方，textarea 失去焦点也不隐藏——鼠标点击捕获 mousedown）。
+      h(MentionPanel, {
+        key: "mention-panel",
+        state: mentionState,
+        onSelect: (path: string) => {
+          if (!mentionState) return;
+          const { value } = applyMentionSelection(input, mentionState, path);
+          setInput(value);
+          setMentionState(null);
+        },
+      }),
       // 状态行：运行时状态文案 + v1.1 LSP 指示器（点击弹原生 quick pick）。
       h("div", { key: "status", class: "composer-status" }, [
         h("span", { key: "label" }, statusLabel(status)),
@@ -323,6 +448,16 @@ function statusLabel(status: string): string {
  */
 function isInputDisabled(status: string): boolean {
   return status === "aborting";
+}
+
+/**
+ * v1.2.1：把 recentFiles 列表格式化成 tooltip 字符串（hover indicator 可见）。
+ * 返回 undefined 时不设置 title（hover 无提示）。
+ */
+function showRecentFiles(activity: WorkspaceActivity | null): string | undefined {
+  if (!activity || activity.recentFiles.length === 0) return undefined;
+  const lines = activity.recentFiles.slice(0, 8).map((r) => `  ${r.path}`);
+  return `Recently opened:\n${lines.join("\n")}`;
 }
 
 /** placeholder 随状态变化，让用户清楚当前能否输入、按 Enter 会发生什么。 */

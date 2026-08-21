@@ -17,6 +17,7 @@ function makeSearcher(paths: string[]): ProjectIndexSearcher {
         .map((path) => ({ path, score: 1, positions: [] }));
       return { results, partial: false, readyCount: paths.length, totalCount: paths.length };
     },
+    getFrecency: () => 0,  // v1.2.1 新增：测试 fixture 不验证 frecency，全部返 0
   };
 }
 
@@ -81,6 +82,7 @@ describe("find_file tool", () => {
   it("reports partial index status in content and metadata", async () => {
     const searcher: ProjectIndexSearcher = {
       search: () => ({ results: [{ path: "a.ts", score: 1, positions: [] }], partial: true, readyCount: 10, totalCount: 100 }),
+      getFrecency: () => 0,
     };
     const res = await findFileTool.run!({ query: "a" }, ctx(searcher));
     expect(res.content).toContain("still building");

@@ -2,9 +2,10 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { grepTool } from "../src/tools/grep.js";
+import { grepTool, setEngineForTests } from "../src/tools/grep.js";
+import { StreamEngine } from "../src/tools/grep-engine.js";
 import { MAX_FILE_BYTES, MAX_GREP_MATCHES } from "../src/tools/limits.js";
 import { ReadTracker } from "../src/tools/read-tracker.js";
 import { createWorkspace } from "../src/workspace/workspace.js";
@@ -19,6 +20,13 @@ async function createTempDir(): Promise<string> {
 
 afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
+// 本文件是 v1.2.0 大文件流式 hotfix 的行为测试——测试对象是 StreamEngine 路径
+// （二进制跳过计数等语义 rg 引擎无法复刻）。强制固定 js-stream 引擎，不依赖
+// 机器上是否装了 rg / @vscode/ripgrep。
+beforeEach(() => {
+  setEngineForTests(new StreamEngine());
 });
 
 function makeContext(root: string, signal?: AbortSignal) {

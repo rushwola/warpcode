@@ -191,3 +191,18 @@ export type {
   ProjectNavigationService,
   ProjectNavigationAttachment,
 } from "./project-navigation.js";
+
+// v1.2.1 grep 引擎抽象（ripgrep 系统 / @vscode/ripgrep / 纯 JS 流式 fallback）。
+// 入口层不应直接 require 内核——本 re-export 是 grep 工具对外的窄接口。
+export { pickGrepEngine } from "../tools/grep-engine.js";
+export type {
+  GrepEngine,
+  GrepEngineName,
+  GrepRunParams,
+  GrepRunResult,
+  RawMatch,
+} from "../tools/grep-engine.js";
+
+// v1.2.1：编辑器活动上下文（VSCode 入口专属）。CLI/TUI 入口不构造 runtime 字段，
+// 自然降级为不注入 <workspace_activity> 段。
+export type { WorkspaceActivity, WorkspaceActivityEntry } from "./types.js";

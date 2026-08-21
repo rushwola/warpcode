@@ -1,6 +1,6 @@
 {
   "name": "warpcode",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "A from-scratch local coding agent harness.",
   "type": "module",
   "license": "MIT",
@@ -52,6 +52,15 @@
     "preact": "^10.29.8",
     "react": "^18.3.1",
     "vscode-jsonrpc": "^9.0.1",
-    "vscode-languageserver-types": "^3.18.0"
+    "vscode-languageserver-types": "^3.18.0",
+    "@vscode/ripgrep": "^1.15.0"
+  },
+  "optionalDependencies": {
+    "@vscode/ripgrep-darwin-arm64": "*",
+    "@vscode/ripgrep-darwin-x64": "*",
+    "@vscode/ripgrep-linux-arm64": "*",
+    "@vscode/ripgrep-linux-x64": "*",
+    "@vscode/ripgrep-win32-arm64": "*",
+    "@vscode/ripgrep-win32-x64": "*"
   }
 }

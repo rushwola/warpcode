@@ -38,6 +38,7 @@ import { readDefaultPermissionMode } from "../default-mode.js";
 import { readUiSettings, writeUiSettings } from "../ui-settings.js";
 import { BashPseudoTerminal } from "../bash-pty.js";
 import { VscodeUriCallbackReceiver, VscodeBrowserOpener } from "../oauth-uri-handler.js";
+import { WorkspaceActivityTracker } from "../workspace-activity.js";
 import { log, error } from "../logger.js";
 import {
   VscodeRuntimeHost,
@@ -99,6 +100,12 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
    * projectOverview / lspDiagnostics 后调 reloadFromConfig 热切换，不重建 runtime。
    */
   private projectNavigationService: ProjectNavigationService | undefined;
+  /**
+   * v1.2.1 PR 5：编辑器活动上下文追踪器（订阅 vscode 编辑器事件）。
+   * 与 mcpService / lspService / projectNavigationService 不同——本对象不跨 runtime
+   * 共享（每次会话都新建），但生命周期与 WarpcodeViewProvider 一致（dispose 时 dispose）。
+   */
+  private activityTracker: WorkspaceActivityTracker | undefined;
   /**
    * runtime 尚未启动时，用户在选择器里预选的模型/权限模式。
    *
@@ -341,11 +348,15 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
     // 已预选过权限模式（pending），重载后仍以预选值为准，保持视觉一致。
     const cwd = this.getCwd();
     const mode = this.pendingPermissionMode ?? readDefaultPermissionMode(cwd);
+    // v1.2.1：同步快照当前活动编辑器状态，让 webview 首次渲染就有指示器。
+    // activityTracker 可能在 runtime 启动前已建好（PR 5 提前订阅），取 current() 即可。
+    const workspaceActivity = this.activityTracker?.current() ?? null;
     void this.view?.webview.postMessage({
       type: "initial_state",
       version,
       uiSettings,
       mode,
+      workspaceActivity,
     } satisfies HostToWebviewMessage);
   }
 
@@ -445,6 +456,21 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
       name: "Warpcode",
       pty: this.bashPty,
     });
+
+    // v1.2.1 PR 5：构造 workspaceActivity 追踪器（订阅 vscode 编辑器事件）。
+    // 不直接调 host.setWorkspaceActivity——而是注册一个 onChange 回调，
+    // 订阅侧只推当前状态给 runtime；事件（onDidChangeActiveTextEditor 等）解析在
+    // tracker 内部完成。每次状态变化都同步推给 host（host 内部确保 runtime 已是 ready）。
+    if (!this.activityTracker) {
+      this.activityTracker = new WorkspaceActivityTracker((activity) => {
+        this.host?.setWorkspaceActivity(activity).catch((err) => {
+          log("setWorkspaceActivity failed (will retry on next event)", err);
+        });
+      });
+      // 把跟踪器的 disposable 推到 context.subscriptions，扩展 deactivate 时自动清理。
+      // 与 mcpService / lspService 同生命周期管理方式（命令都注册到 context.subscriptions）。
+      this.context.subscriptions.push(this.activityTracker.attach(this.context));
+    }
 
     this.host = new VscodeRuntimeHost(
       cwd,
@@ -846,6 +872,13 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
         if (this.host) await this.host.send(msg);
         return;
       }
+      case "find_file_search": {
+        // v1.2.1 PR 7：@ 提及补全由 webview 发起；走 host.send() 转发到
+        // VscodeRuntimeHost.send() 的 case 处理（依赖 projectNavigationService）。
+        // 无 host 时跳过（用户尚未发送过消息，runtime 懒加载未触发）。
+        if (this.host) await this.host.send(msg);
+        return;
+      }
       case "lsp_list": {
         // v1.1 LSP：从常驻服务取真实快照（无 runtime 也可）。服务尚未建好时兜底建一个。
         const service = this.lspService ?? (await this.ensureLspService());
@@ -1189,6 +1222,17 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
     .perm-field select { background: var(--input-bg); color: var(--input-fg); border: 1px solid var(--input-border); padding: 2px 4px; border-radius: 3px; font-size: 11px; }
     .input-row { display: flex; gap: 6px; align-items: flex-end; }
     .composer-status { font-size: 11px; opacity: 0.6; display: flex; align-items: center; gap: 10px; }
+    /* v1.2.1：活动编辑器指示器（输入框上方）。紧凑一行，hover 显示最近 8 个文件。 */
+    .active-editor-indicator { display: flex; align-items: center; gap: 6px; font-size: 11px; opacity: 0.7; padding: 2px 8px; margin-bottom: 2px; min-height: 18px; }
+    .active-editor-indicator .active-editor-icon { font-size: 12px; }
+    .active-editor-indicator .active-editor-path { font-family: var(--mono, monospace); color: var(--link-fg, #3794ff); }
+    .active-editor-indicator .active-editor-lang { font-size: 10px; opacity: 0.7; padding: 0 4px; border: 1px solid var(--border); border-radius: 3px; }
+    /* v1.2.1 PR 7：@ 提及补全面板。紧贴输入行下方，选中项用主题色高亮。 */
+    .mention-panel { max-height: 240px; overflow-y: auto; background: var(--vscode-editorWidget-background, var(--bg, #1e1e1e)); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,0.3); margin: 2px 0 0 0; padding: 4px 0; }
+    .mention-item { padding: 4px 10px; font-size: 12px; font-family: var(--mono, monospace); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .mention-item:hover { background: var(--tool-bg); }
+    .mention-item-selected { background: var(--vscode-list-activeSelectionBackground, rgba(55,148,255,0.25)); color: var(--vscode-list-activeSelectionForeground, inherit); }
+    .mention-empty { padding: 6px 10px; font-size: 11px; opacity: 0.6; }
     /* v1.1 LSP 面板内紧凑指示器（与原生状态栏同口径） */
     .lsp-chip { background: transparent; border: 1px solid var(--border); color: inherit; border-radius: 10px; padding: 1px 8px; font-size: 11px; cursor: pointer; font-family: var(--mono, monospace); opacity: 0.85; }
     .lsp-chip:hover { background: var(--tool-bg); opacity: 1; }

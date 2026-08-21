@@ -155,6 +155,15 @@ export class ProjectIndexService {
     this.frecency.touch(normalizePath(path), weight, Date.now());
   }
 
+  /**
+   * v1.2.1：取某路径当前归一化 frecency 权重（0..1）。
+   * grep 排序层用此字段把"用户最近看过/写过"的文件排前面。
+   * 路径必须先经 normalizePath 归一化（与 recordAccess 保持一致）。
+   */
+  getFrecency(path: string, now: number = Date.now()): number {
+    return this.frecency.weight(normalizePath(path), now);
+  }
+
   /** 记录一次 find_file 搜索：对返回的前若干个结果施加一个较弱的"曝光"信号。 */
   recordSearch(paths: string[]): void {
     // 注意：这里不是"选中"，所以权重很弱，只用于让刚搜到的文件在短时间内更容易再次出现。

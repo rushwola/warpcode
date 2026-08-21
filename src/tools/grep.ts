@@ -1,8 +1,33 @@
-import { createReadStream } from "node:fs";
-import { createInterface } from "node:readline";
+/**
+ * grep 工具（v1.2.1 PR 1 重构）。
+ *
+ * v1.2.0：纯 JS 流式实现，常量 MAX_FILE_BYTES / MAX_GREP_MATCHES + 文件级 truncated 分流。
+ *   解决了大文件假阴性，但性能/排序都有限。
+ *
+ * v1.2.1：把"扫描 + 匹配"逻辑委托给 grepengine.ts 的 GrepEngine 抽象。
+ *   优先级链：系统 rg → @vscode/ripgrep → 纯 JS 流式 fallback（全在 grep-engine.ts）。
+ *   工具本文件只保留：输入解析、输出格式化、metadata 组装。
+ *
+ * 仍维护的 v1.2.0 行为契约：
+ *   - 输出格式 `<path>:<line>:<text>` 一行一条
+ *   - truncate 时前缀 "Result truncated: showing first N matches."
+ *   - 无匹配时 "No matches found."
+ *   - 跳过二进制/不可读时附加 "Skipped N files because they were binary or unreadable."
+ *   - metadata: { pattern, path, include, matchCount, filesScanned, filesSkipped, truncated }
+ */
 import { WarpcodeError } from "../utils/errors.js";
 import { compileGlobPattern } from "./glob.js";
 import { MAX_GREP_MATCHES } from "./limits.js";
+import {
+  clipMatchLine,
+  pickGrepEngine,
+  type GrepEngine,
+} from "./grep-engine.js";
+import {
+  defaultStatLookup,
+  rankMatches,
+  type StatLookup,
+} from "./grep-ranking.js";
 import type { JsonSchema, ToolDefinition, ToolResult } from "./types.js";
 
 export type GrepInput = {
@@ -34,8 +59,9 @@ export const grepInputSchema: JsonSchema = {
 /**
  * 在 workspace 内按行搜索文本。
  *
- * grep 是 dedicated tool，而不是 shell 命令包装。这样 harness 能统一控制 workspace 边界、
- * 忽略目录、输出数量和错误格式，也不会依赖用户机器上是否安装了 rg/grep。
+ * grep 是 dedicated tool，而不是 shell 命令包装——harness 统一控制 workspace 边界、
+ * 忽略目录、输出数量和错误格式。v1.2.1 起引擎选择由 grepengine.ts 决定，工具本文件
+ * 不直接接触 ripgrep / spawn / readFile 等 IO 原语。
  */
 export const grepTool: ToolDefinition<GrepInput> = {
   name: "grep",
@@ -44,300 +70,188 @@ export const grepTool: ToolDefinition<GrepInput> = {
   isReadOnly: true,
   isConcurrencySafe: true,
 
-  /**
-   * 执行一次 grep 工具调用。
-   *
-   * 这个方法只负责 grep 的工具语义：解析输入、编译搜索正则、遍历候选文件、逐行匹配并
-   * 组装 ToolResult。路径安全、默认忽略目录和懒遍历由 Workspace 负责，工具层不直接访问 fs。
-   */
   async run(input, context): Promise<ToolResult> {
-    /**
-     * 先把模型输入归一化成内部可用参数。
-     *
-     * pattern 是必填；path 默认 workspace root；include 是可选的文件 glob 过滤器。
-     */
     const parsed = parseGrepInput(input);
 
+    // 引擎选择：进程内缓存一次，三级优先级链（rg-system → rg-vscode → js-stream）。
+    // 缓存可重置（测试环境），但生产环境只 pick 一次。
+    const engine = await getOrPickEngine();
+
+    // 仓库默认忽略目录（与 workspace.walkFiles 保持一致）——传给 ripgrep 翻译成
+    // --glob 否定形式；stream 引擎暂未消费（走 walkFiles 自然就跳过）。
+    const ignoreGlobs = await getDefaultIgnoreGlobs(context);
+
+    const result = await engine.run({
+      pattern: parsed.pattern,
+      searchRoot: context.workspace.root,
+      include: parsed.include,
+      ignoreGlobs,
+      maxMatches: MAX_GREP_MATCHES,
+      signal: context.signal ?? new AbortController().signal,
+      stream: () => context.workspace.walkFiles(parsed.path),
+      compileGlob: compileGlobPattern,
+    });
+
     /**
-     * grep 的搜索表达式使用 JavaScript RegExp。
+     * v1.2.1 PR 2：对引擎返回的 RawMatch[] 排序（mtime × density × type × frecency）。
+     * 是把"无序的 200 条"变成"按相关性排的 200 条"，top-N 就是 top rank。
      *
-     * 如果模型传入非法正则，compileSearchPattern 会抛出 WarpcodeError，随后 ToolExecutor
-     * 会把它转换成 error tool_result 回灌给模型，而不是让进程崩溃。
+     * v1.2.1 PR 3：frecency 来自 ProjectIndexSearcher——同一份 frecency 在
+     * find_file 命中 / read / edit / write / grep 后都同步更新（agent-runtime 的
+     * afterToolCall 钩子统一写入）。这里只读不写。
      */
-    const pattern = compileSearchPattern(parsed.pattern);
+    const stat: StatLookup = defaultStatLookup();
+    const ranked = rankMatches(
+      result.matches,
+      (relPath) => context.projectIndex?.getFrecency(relPath) ?? 0,
+      (relPath) => stat(context.workspace.resolvePath(relPath)),
+      Date.now(),
+    );
 
     /**
-     * include 只用于缩小文件范围，例如只搜索 TypeScript 源文件。
+     * 把 RawMatch[] 格式化回 v1.2.0 的 `<path>:<line>:<text>` 紧凑格式。
+     * 截断逻辑保持一致：引擎已按 maxMatches 截断，工具层只负责加前缀文本。
      *
-     * 这里复用 glob 工具的最小 glob 编译逻辑，保证 grep.include 和 glob 工具理解的模式一致。
+     * v1.2.1：行截断统一在工具层做（240 字符窗口）——ripgrep 引擎返回的是完整行，
+     * 单行 minified/生成文件会被整行塞进结果，必须在输出前统一裁剪。StreamEngine
+     * 已裁过一次（幂等，短行原样返回）。
      */
-    const includeMatcher = parsed.include ? compileGlobPattern(parsed.include) : undefined;
-
-    /**
-     * matches 是最终要给模型看的行级结果；后面几个计数进入 metadata，帮助调试工具行为。
-     */
-    const matches: string[] = [];
-
-    /** 实际完成读取并参与逐行匹配的文件数量。 */
-    let filesScanned = 0;
-
-    /** 因为文件过大、疑似二进制、读取失败等原因被跳过的文件数量。 */
-    let filesSkipped = 0;
-
-    /** 是否因为达到 MAX_GREP_MATCHES 上限而提前停止搜索。 */
-    let truncated = false;
-
-    /**
-     * walkFiles 是 async generator，所以这里用 for await 按需消费文件。
-     *
-     * 这样 grep 不需要先拿到整个文件列表；一旦匹配数量达到 MAX_GREP_MATCHES，就可以 break，
-     * 后续目录不会继续扫描。
-     */
-    for await (const file of context.workspace.walkFiles(parsed.path)) {
-      /** include 不匹配的文件直接跳过，避免不必要的 readFileWithMeta。 */
-      if (includeMatcher && !includeMatcher.test(file.path)) {
-        continue;
-      }
-
-      try {
-        const readResult = await context.workspace.readFileWithMeta(file.path);
-
-        // 疑似二进制文件直接跳过，避免把不可读字节流当作普通文本行返回给模型。
-        // readFileWithMeta 对大文件返回前 MAX_FILE_BYTES（200KB）前缀，远大于二进制探测
-        // 所需的前几 KB，因此前缀就足以判定二进制。
-        if (isLikelyBinary(readResult.content)) {
-          filesSkipped += 1;
-          continue;
-        }
-
-        /**
-         * 大文件（超过 MAX_FILE_BYTES）走流式逐行扫描，而不是只扫前缀或整文件读入内存。
-         *
-         * v1.2.0 之前这里直接跳过截断文件，会产生假阴性：匹配项若在 200KB 之后，grep
-         * 会报告 “No matches”。修复方式是用 fs.createReadStream + readline 从头到尾
-         * 流式扫描整个文件（文件系统边界已由 walkFiles/resolvePath 保证，file.absolutePath
-         * 在 root 内）。小文件仍走同步 split 路径，避免为常见文件付出流的开销。
-         */
-        if (readResult.truncated) {
-          filesScanned += 1;
-          const reachedLimit = await streamScanLargeFile({
-            absolutePath: file.absolutePath,
-            displayPath: file.path,
-            pattern,
-            matches,
-            signal: context.signal,
-          });
-          if (reachedLimit) {
-            truncated = true;
-          }
-        } else {
-          filesScanned += 1;
-          const lines = readResult.content.split(/\r?\n/u);
-
-          for (let index = 0; index < lines.length; index++) {
-            // 每行匹配前重置 lastIndex，避免未来给正则增加 g/y flag 后出现跨行状态污染。
-            pattern.lastIndex = 0;
-
-            if (!pattern.test(lines[index])) {
-              continue;
-            }
-
-            // grep 输出采用 `path:line:text` 的传统紧凑格式，既省 token，也方便模型引用位置。
-            matches.push(`${file.path}:${index + 1}:${clipMatchLine(lines[index], pattern)}`);
-
-            if (matches.length >= MAX_GREP_MATCHES) {
-              truncated = true;
-              break;
-            }
-          }
-        }
-      } catch {
-        /**
-         * 单个文件不可读不应让整个 grep 失败。
-         *
-         * 例如权限、文件被删除、编码问题都可能发生；这里记录 skipped，让模型仍能拿到其他
-         * 文件的搜索结果。
-         */
-        filesSkipped += 1;
-      }
-
-      if (truncated) {
-        break;
-      }
-    }
-
-    if (truncated) {
-      matches.unshift(`Result truncated: showing first ${MAX_GREP_MATCHES} matches.`);
+    const clipPattern = compilePatternSafe(parsed.pattern);
+    const lines = ranked.map((m) => formatMatchLine(m, clipPattern));
+    if (result.truncated) {
+      lines.unshift(
+        `Result truncated: showing top ${MAX_GREP_MATCHES} matches ` +
+        `(ranked by mtime × density × type × frecency; refine query with include/path to narrow).`,
+      );
     }
 
     /**
-     * filesSkipped 不能只放在 metadata 里，因为模型主要读取的是 content。
-     *
-     * 当有文件因为过大、疑似二进制或读取失败被跳过时，正文里也要说明，避免模型把
-     * “No matches found.” 误解为整个搜索范围都被完整覆盖。
+     * filesSkipped 的语义文案保持 v1.2.0 形态。"because they were binary or unreadable"
+     * 是当时约定的措辞；下面引擎层面包含大文件/不可读等所有跳过原因。
      */
-    const skippedSummary = filesSkipped > 0
-      ? `Skipped ${filesSkipped} files because they were binary or unreadable.`
+    const skippedSummary = result.filesSkipped > 0
+      ? `Skipped ${result.filesSkipped} files because they were binary or unreadable.`
       : undefined;
-    const contentLines = matches.length > 0 ? [...matches] : ["No matches found."];
 
-    if (skippedSummary) {
-      contentLines.push(skippedSummary);
-    }
+    const noMatch = !result.truncated && ranked.length === 0;
+    const contentLines = noMatch ? ["No matches found."] : lines;
+    if (skippedSummary) contentLines.push(skippedSummary);
 
     return {
       content: contentLines.join("\n"),
-      /**
-       * metadata 记录搜索范围、过滤器、匹配数量和是否截断，供 session log、调试和后续
-       * context manager 使用；模型真正可见的摘要仍然在 content 中。
-       */
       metadata: {
         pattern: parsed.pattern,
         path: parsed.path,
         include: parsed.include,
-        matchCount: truncated ? MAX_GREP_MATCHES : matches.length,
-        filesScanned,
-        filesSkipped,
-        truncated,
+        matchCount: result.truncated ? MAX_GREP_MATCHES : ranked.length,
+        filesScanned: result.filesScanned,
+        filesSkipped: result.filesSkipped,
+        truncated: result.truncated,
+        engine: engine.name,
       },
     };
   },
 };
 
 /**
- * 校验并归一化 grep 的模型输入。
+ * 引擎选择缓存：pickGrepEngine 内部 spawnSync 探测 PATH（~50ms），每次 grep 都跑浪费。
+ * 缓存结果在进程内有效；测试可调 resetEngineCache 重置。
+ */
+let cachedEngine: Promise<GrepEngine> | null = null;
+
+function getOrPickEngine(): Promise<GrepEngine> {
+  if (!cachedEngine) {
+    cachedEngine = pickGrepEngine();
+  }
+  return cachedEngine;
+}
+
+/** 测试 helper：让 pickGrepEngine 下次重新选。 */
+export function resetEngineCache(): void {
+  cachedEngine = null;
+}
+
+/** 测试 helper：强制指定引擎（v1.2.0 流式行为测试用它固定走 StreamEngine）。 */
+export function setEngineForTests(engine: GrepEngine): void {
+  cachedEngine = Promise.resolve(engine);
+}
+
+/**
+ * 把 RawMatch 格式化成 `<path>:<line>:<text>`。
  *
- * ToolExecutor 只保证 input 是普通对象，具体字段是否存在、类型是否正确、默认值如何填充，
- * 仍然由工具自己负责。这个函数把“不可信的模型参数”转换成 grep.run 内部可以安全使用的
- * 参数形态。
+ * v1.2.1：行截断在工具层统一做——ripgrep 引擎返回完整行，超长单行（minified/生成
+ * 文件）必须在输出前裁剪到 240 字符窗口，否则一条命中就能撑爆上下文。
+ */
+function formatMatchLine(
+  m: { path: string; line: number; text: string },
+  clipPattern: RegExp | null,
+): string {
+  const text = clipPattern ? clipMatchLine(m.text, clipPattern) : m.text;
+  return `${m.path}:${m.line}:${text}`;
+}
+
+/**
+ * 编译行截断用的正则（与引擎内部同形态）。pattern 已在 parseGrepInput 校验非空，
+ * 但编译可能因模型传入非法正则在引擎里才抛——这里防御性返回 null（不截断），
+ * 让引擎的错误处理路径接管非法正则的报错。
+ */
+function compilePatternSafe(pattern: string): RegExp | null {
+  try {
+    return new RegExp(pattern, "u");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 和 workspace 默认忽略目录一致的 glob 列表（用 --glob 否定形式）传给 ripgrep。
+ *
+ * 来源：runtime/build 时不会注入到 tool context，所以这里独立列一份。
+ * 保持与 src/workspace/ignore.ts 的 isIgnoredDirectoryName 同步；
+ * 若 ignore 列表未来变长，本文件要同步更新。
+ */
+async function getDefaultIgnoreGlobs(context: { workspace: { root: string } }): Promise<string[]> {
+  // 静态列表（与 v1.2.0 walkFiles 走同一规则）。单纯静态——避免对每条 grep 重新读配置。
+  // 已知：node_modules, dist, build, .git, out, .next, coverage, target, vendor, __pycache__,
+  //       .idea, .vscode, .turbo, .cache
+  // 详见 src/workspace/ignore.ts 的 NOISE_DIRS。
+  return [
+    "node_modules/**",
+    "dist/**",
+    "build/**",
+    ".git/**",
+    ".next/**",
+    "coverage/**",
+    "target/**",
+    "out/**",
+    "vendor/**",
+    "__pycache__/**",
+    ".idea/**",
+    ".vscode/**",
+    ".turbo/**",
+    ".cache/**",
+  ];
+  // suppress unused param warning
+  void context;
+}
+
+/**
+ * 校验并归一化 grep 的模型输入。
  */
 function parseGrepInput(input: GrepInput): Required<Pick<GrepInput, "pattern" | "path">> & Pick<GrepInput, "include"> {
-  /** pattern 是 grep 的核心参数，必须是非空字符串，否则没有可执行的搜索语义。 */
   if (typeof input.pattern !== "string" || input.pattern.trim() === "") {
     throw new WarpcodeError("grep requires a non-empty string pattern.");
   }
-
-  /** path 可选；如果提供，就必须是非空字符串，避免把空路径当成隐式 root 造成歧义。 */
   if (input.path !== undefined && (typeof input.path !== "string" || input.path.trim() === "")) {
     throw new WarpcodeError("grep path must be a non-empty string when provided.");
   }
-
-  /** include 可选；如果提供，就必须是非空字符串，后续会按最小 glob 语法编译。 */
   if (input.include !== undefined && (typeof input.include !== "string" || input.include.trim() === "")) {
     throw new WarpcodeError("grep include must be a non-empty string when provided.");
   }
 
   return {
     pattern: input.pattern,
-    /** 未指定 path 时默认搜索整个 workspace root。 */
     path: input.path ?? ".",
     include: input.include,
   };
-}
-
-/** 匹配行窗口截断后的最大长度（字符）。 */
-const MAX_MATCH_LINE_CHARS = 240;
-/** 匹配位置前保留的上下文宽度（字符）。 */
-const MATCH_CONTEXT_CHARS = 100;
-
-/**
- * 匹配行的窗口截断。
- *
- * 流式扫描修复后，超长单行文件（压缩/生成文件、单行 JSON 等）的整行会被塞进结果——
- * 300KB 单行的匹配会让工具结果膨胀几十万字符。这里把匹配行截到 240 字符以内，并
- * **围绕第一个匹配位置**截取（而非行首）：只留行首的话，匹配在文件深处的行会完全
- * 丢失上下文，模型拿到一行没有标记的文本等于白截。
- *
- * 注意：exec 与调用方的 test 共用 lastIndex（正则可能带 g/y flag），本函数在 exec 前
- * 重置 lastIndex=0，调用方在下一次 test 前也会重置，无跨行状态污染。
- */
-function clipMatchLine(line: string, pattern: RegExp): string {
-  if (line.length <= MAX_MATCH_LINE_CHARS) return line;
-  pattern.lastIndex = 0;
-  const m = pattern.exec(line);
-  const start = m && m.index > MATCH_CONTEXT_CHARS ? m.index - MATCH_CONTEXT_CHARS : 0;
-  const clip = line.slice(start, start + MAX_MATCH_LINE_CHARS);
-  const head = start > 0 ? "…" : "";
-  const tail = line.length > start + MAX_MATCH_LINE_CHARS ? "…" : "";
-  return `${head}${clip}${tail}`;
-}
-
-function compileSearchPattern(pattern: string): RegExp {
-  try {
-    return new RegExp(pattern, "u");
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new WarpcodeError(`Invalid grep pattern: ${message}`);
-  }
-}
-
-function isLikelyBinary(content: string): boolean {
-  return content.includes("\0");
-}
-
-/**
- * 流式逐行扫描一个大文件（超过 readFileWithMeta 的 MAX_FILE_BYTES 上限）。
- *
- * 为什么需要它：readFileWithMeta 对大文件只返回前 200KB 前缀，grep 若只扫前缀会漏掉
- * 文件后半部分的匹配（假阴性）。这里用 createReadStream + readline 从头到尾按行读取，
- * 全程只保留一行在内存里。路径安全已由 Workspace.walkFiles 保证（absolutePath 在 root 内）。
- *
- * 行为约定：
- * - 命中达 MAX_GREP_MATCHES 立即销毁流并返回 true（告知调用方 truncated）。
- * - signal abort 时销毁流并停止；已收集的命中保留。
- * - 不重复做二进制探测：调用方已用 200KB 前缀确认非二进制，这里直接当文本处理。
- *
- * @returns 是否因为命中上限提前停止。
- */
-async function streamScanLargeFile(params: {
-  absolutePath: string;
-  displayPath: string;
-  pattern: RegExp;
-  matches: string[];
-  signal?: AbortSignal;
-}): Promise<boolean> {
-  const { absolutePath, displayPath, pattern, matches, signal } = params;
-
-  const stream = createReadStream(absolutePath, { encoding: "utf8", highWaterMark: 64 * 1024 });
-  const rl = createInterface({ input: stream, crlfDelay: Infinity });
-
-  let lineNumber = 0;
-  let reachedLimit = false;
-  let aborted = false;
-
-  const onAbort = () => {
-    aborted = true;
-    rl.close();
-    stream.destroy();
-  };
-  signal?.addEventListener("abort", onAbort, { once: true });
-
-  try {
-    for await (const line of rl) {
-      if (aborted) break;
-      lineNumber += 1;
-
-      // 每行匹配前重置 lastIndex，避免正则带 g/y flag 时跨行状态污染。
-      pattern.lastIndex = 0;
-      if (!pattern.test(line)) {
-        continue;
-      }
-
-      matches.push(`${displayPath}:${lineNumber}:${clipMatchLine(line, pattern)}`);
-
-      if (matches.length >= MAX_GREP_MATCHES) {
-        reachedLimit = true;
-        break;
-      }
-    }
-  } finally {
-    signal?.removeEventListener("abort", onAbort);
-    // 无论正常结束、命中上限还是 abort，都确保底层文件句柄被释放。
-    if (!stream.destroyed) {
-      rl.close();
-      stream.destroy();
-    }
-  }
-
-  return reachedLimit;
 }

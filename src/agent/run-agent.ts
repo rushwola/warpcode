@@ -393,6 +393,9 @@ async function runOneModelTurn(input: {
   const workspaceDiagnosticsText = config.getWorkspaceDiagnostics
     ? await config.getWorkspaceDiagnostics()
     : undefined;
+  // v1.2.1：编辑活动上下文（VSCode 入口专属）。不走 getter 异步计算——这是状态读取，
+  // 同步即可；CLI/TUI 入口不构造 this 字段，getter 返回 null，assembler 自然跳过。
+  const workspaceActivity = config.getWorkspaceActivity?.() ?? null;
   // 优先用配置层已解析好的 contextWindow（含 model.limit.context/全局覆盖），避免用上游
   // model id 反查按别名建键的 provider 映射时查不到、错误回退到 128K（别名 ≠ 上游 id 时）。
   const contextWindowSize =
@@ -414,6 +417,9 @@ async function runOneModelTurn(input: {
     loadedMcpTools,
     // v1.2：workspace 诊断动态段（由 runtime getter 每轮计算）。
     workspaceDiagnosticsText,
+    // v1.2.1：编辑器活动上下文（VSCode 入口）。CLI/TUI 入口不传，字段为 null。
+    workspaceActivity,
+    workspaceActivityNow: Date.now(),
   });
 
   // 触发裁剪回调，让 CLI/UI 层决定是否给用户展示提示。

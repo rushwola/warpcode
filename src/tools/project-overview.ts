@@ -49,16 +49,31 @@ export function createProjectOverviewTool(service: ProjectOverviewService): Tool
 function formatOverview(o: {
   type: string;
   languages: string[];
+  languageRatios?: Array<{ name: string; ratio: number; fileCount: number }>;
   frameworks: string[];
   entrypoints: string[];
   readme: { path: string; excerpt: string } | null;
   topLevel: Array<{ name: string; type: string }>;
-  git: { branch: string | null; recentCommits: string[]; uncommittedCount: number | null } | null;
+  git: {
+    branch: string | null;
+    recentCommits: Array<{ shortHash: string; subject: string; dateISO: string }>;
+    uncommittedCount: number | null;
+  } | null;
   scale: { fileCount: number; directoryCount: number };
 }): string {
   const lines: string[] = [];
   lines.push(`Project type: ${o.type}`);
   if (o.languages.length) lines.push(`Languages: ${o.languages.join(", ")}`);
+  // v1.2.1：语言占比详情（按 fileCount 降序）。紧跟在 languages 后面，让模型一眼
+  // 看明白"这个项目主要是 X"+"X 占多少"，而不是只有名字。百分比保留 1 位小数。
+  if (o.languageRatios && o.languageRatios.length) {
+    const ratioLines = o.languageRatios.map((r) => {
+      const pct = (r.ratio * 100).toFixed(1);
+      return `  ${r.name.padEnd(12)} ${pct.padStart(5)}%  (${r.fileCount} files)`;
+    });
+    lines.push("Language ratios:");
+    lines.push(...ratioLines);
+  }
   if (o.frameworks.length) lines.push(`Frameworks: ${o.frameworks.join(", ")}`);
   if (o.entrypoints.length) lines.push(`Entrypoints: ${o.entrypoints.join(", ")}`);
   lines.push(`Scale: ~${o.scale.fileCount} files across ~${o.scale.directoryCount} top-level dirs`);
@@ -68,9 +83,14 @@ function formatOverview(o: {
     if (o.git.branch) parts.push(`branch ${o.git.branch}`);
     if (o.git.uncommittedCount !== null) parts.push(`${o.git.uncommittedCount} uncommitted`);
     if (parts.length) lines.push(`Git: ${parts.join(", ")}`);
+    // v1.2.1：commit 改为结构化（shortHash + subject + date），date 取 YYYY-MM-DD 即可。
     if (o.git.recentCommits.length) {
       lines.push("Recent commits:");
-      for (const c of o.git.recentCommits) lines.push(`  - ${c}`);
+      for (const c of o.git.recentCommits) {
+        // 日期只取 YYYY-MM-DD（前 10 字符），避免长 ISO 时间戳占空间。
+        const date = c.dateISO.slice(0, 10);
+        lines.push(`  ${c.shortHash} ${date}  ${c.subject}`);
+      }
     }
   } else {
     lines.push("Git: not a git repository (or git unavailable)");

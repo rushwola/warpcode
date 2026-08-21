@@ -28,6 +28,8 @@ import { injectTodoState } from "../working-memory/todo/inject.js";
 import type { TodoItem } from "../working-memory/todo/types.js";
 import { injectMcpState, type McpPromptSource } from "./mcp-section.js";
 import { injectWorkspaceDiagnostics } from "../project-index/diagnostics/workspace-diagnostics.js";
+import { injectWorkspaceActivity } from "./workspace-activity/inject.js";
+import type { WorkspaceActivity } from "../runtime/types.js";
 import type { ModelInput } from "./types.js";
 
 /**
@@ -81,6 +83,16 @@ export interface AssembleModelInputOptions {
    * 与静态段不同：错误集合每轮变化，不能进缓存前缀，故走动态注入。
    */
   workspaceDiagnosticsText?: string | null;
+  /**
+   * v1.2.1：编辑器活动上下文（VSCode 入口专属）。CLI/TUI 入口不传，injector 自然跳过。
+   * 由 runtime 从 AgentRuntime.getWorkspaceActivity() 取，assembler 不知道来源。
+   */
+  workspaceActivity?: WorkspaceActivity | null;
+  /**
+   * v1.2.1：本轮注入时刻的 epoch ms——用于 render "just now / X min ago"。
+   * 缺省 `Date.now()`，测试可以注入固定值以锁时间渲染。
+   */
+  workspaceActivityNow?: number;
   /**
    * v0.21：是否打印上下文裁剪 debug 日志。
    *
@@ -155,6 +167,19 @@ export function assembleModelInput(
     const before = messages;
     messages = injectWorkspaceDiagnostics(messages, options.workspaceDiagnosticsText);
     if (messages !== before) injectedDynamicSections.push("workspace-diagnostics");
+  }
+
+  // 3.58 v1.2.1：workspace_activity 动态段（VSCode 入口专属）。CLI/TUI 不传 workspaceActivity，
+  // 字段为 null，injector 自动跳过。位置紧跟 workspace-diagnostics 之后、MCP 之前——
+  // activity 是观察信号（不应被模型"为它做事"），与诊断信息同档。
+  if (options.workspaceActivity) {
+    const before = messages;
+    messages = injectWorkspaceActivity(
+      messages,
+      options.workspaceActivity,
+      options.workspaceActivityNow ?? Date.now(),
+    );
+    if (messages !== before) injectedDynamicSections.push("workspace-activity");
   }
 
   // 3.6 v1.0 MCP：计算本轮 MCP 注入。

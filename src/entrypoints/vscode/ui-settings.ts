@@ -18,6 +18,12 @@ export type UiSettings = {
   showTimestamps: boolean;
   /** 紧凑模式（更小的间距） */
   compactMode: boolean;
+  /**
+   * v1.2.1：是否在输入框上方显示"当前活动编辑器"指示器。
+   * 让用户清楚地知道 agent 知道自己在看哪个文件（不只是"魔法"调用）。
+   * 默认开——UX 改进是 v1.2.1 一部分，不是 opt-in 功能。
+   */
+  showActiveEditorIndicator: boolean;
 };
 
 export const DEFAULT_UI_SETTINGS: UiSettings = {
@@ -26,6 +32,7 @@ export const DEFAULT_UI_SETTINGS: UiSettings = {
   messageWidthPercent: 100,
   showTimestamps: false,
   compactMode: false,
+  showActiveEditorIndicator: true,
 };
 
 const STORAGE_KEY = "warpcode.uiSettings";

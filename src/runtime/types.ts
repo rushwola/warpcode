@@ -293,6 +293,35 @@ export interface RuntimeEvents extends Record<string, unknown[]> {
 }
 
 /**
+ * v1.2.1：编辑器活动上下文（VSCode 入口专属）。
+ *
+ * 用途：让 agent 知道用户此刻在看哪个文件、最近打开过哪些。CLI/TUI 入口不构造
+ * 这个对象，runtime 自然降级为不注入。
+ *
+ * 注意：这是一个**接口**而不是 runtime event——agent-runtime 通过 `setWorkspaceActivity`
+ * 私有 setter 接收，assembler 在每轮模型调用前读取。理由：避免每次用户切文件都向
+ * typed-emitter 广播，对内核来说只是个观察信号而非通知事件。
+ */
+export type WorkspaceActivityEntry = {
+  /** workspace 相对路径（与 file_index / grep 输出路径一致）。 */
+  path: string;
+  /** 打开时刻的 epoch ms——assembler 渲染"X 分钟前"等相对时间。 */
+  openedAt: number;
+};
+
+export type WorkspaceActivity = {
+  /** 当前活动编辑器（用户在看的文件）。用户切到非文件 URI 时为 null。 */
+  activeEditor: {
+    path: string;
+    languageId: string;
+    line: number;
+    column: number;
+  } | null;
+  /** 最近打开过的文件（LRU 10 容量，最近在前）。 */
+  recentFiles: WorkspaceActivityEntry[];
+};
+
+/**
  * createRuntime 工厂的配置选项。
  */
 export type CreateRuntimeOptions = {

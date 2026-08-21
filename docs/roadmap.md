@@ -939,13 +939,13 @@ v1.2 scope 较大，拆成三个递进版本发布。**每个版本独立可交�
 
 **验收**：agent 在一个陌生 TS/Python/Go 中型仓库里，首轮就能说清项目结构；能 `find_file` 模糊定位；能主动查全项目错误；关掉任意功能核心 agent loop 照常工作。
 
-#### v1.2.1 — 体验打磨（约 1-2 周）
+#### v1.2.1 — 体验打磨（约 1-2 周）✅ 已完成（见 [v1.2.1-search-personalization.md](stages/v1.2.1-search-personalization.md)）
 
-- 🔧 第 3 层：grep rg-hybrid 化（**`@vscode/ripgrep` 两个发布物都打包**，vsix 和 npm 包都自带跨平台 rg 二进制；系统 `rg` 作为可选优先项，require 失败回退 v1.2.0 纯 JS 流式；大文件正确性 v1.2.0 已修，本版解决**性能与排序**）+ 结果排序（mtime/密度/类型/frecency + 截断提示）
-- 🔧 第 1 层增强：VSCode 活动编辑器 + 最近打开文件上下文（VSCode 入口专属，CLI/TUI 降级）
-- 🔧 frecency 信号扩展：`read_file`/`edit_file`/grep 命中都 boost
-- 🔧 VSCode @-提及补全接入 FileIndex
-- 🔧 `project_overview` 的 git 最近 commits 和语言占比
+- ✅ 第 3 层：grep rg-hybrid 化（**新增 `@vscode/ripgrep` 依赖**——VSCode 扩展（vsix）和 CLI/TUI（npm 包）两种发布物都打包跨平台 rg binary；系统 `rg` 作为可选优先项排在最前，`require` 失败回退 v1.2.0 纯 JS 流式；包名虽然带 `@vscode/` 前缀，但本质就是 ripgrep 的 Node binding，CLI/TUI 同样能用、性能同样收益；大文件正确性 v1.2.0 已修，本版解决**性能与排序**）+ 结果排序（mtime/密度/类型/frecency + 截断提示）
+- ✅ 第 1 层增强：VSCode 活动编辑器 + 最近打开文件上下文（VSCode 入口专属，CLI/TUI 降级）+ 输入框上方"活动编辑器"指示器（设置页可关）
+- ✅ frecency 信号扩展：`read_file`/`edit_file`/grep 命中都 boost
+- ✅ VSCode @-提及补全接入 FileIndex（`@` 触发 + 键盘/鼠标选择 + IME 防误触）
+- ✅ `project_overview` 的 git 最近 commits（结构化 shortHash/subject/dateISO）和语言占比（languageRatios）
 
 **验收**：搜索结果"懂用户"——最近编辑/访问的文件排前面；VSCode 里 agent 知道用户在看哪个文件；grep 不再返回无优先级的几百条。
 

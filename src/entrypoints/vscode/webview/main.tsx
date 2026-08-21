@@ -22,6 +22,7 @@ import type {
 } from "../../../runtime/types.js";
 import type { McpToolDescriptor, LspServerView } from "../../../runtime/index.js";
 import type { TimelineItem } from "./components/types.js";
+import type { WorkspaceActivity } from "../../../runtime/types.js";
 
 type PermissionRequest = {
   requestId: string;
@@ -52,6 +53,7 @@ const DEFAULT_UI_SETTINGS: UiSettingsPayload = {
   messageWidthPercent: 100,
   showTimestamps: false,
   compactMode: false,
+  showActiveEditorIndicator: true,
 };
 
 export function App() {
@@ -70,6 +72,8 @@ export function App() {
   const [uiSettings, setUiSettings] = useState<UiSettingsPayload>(DEFAULT_UI_SETTINGS);
   // 版本号由 host 在 initial_state 中下发
   const [version, setVersion] = useState<string>("");
+  // v1.2.1：当前活动编辑器状态（用于 Chat.tsx 输入框上方的指示器）。
+  const [workspaceActivity, setWorkspaceActivity] = useState<WorkspaceActivity | null>(null);
   // 当前会话名称（null 表示未命名/无名称未启动，标题显示 "New chat"
   const [sessionName, setSessionName] = useState<string | null>(null);
   // 当前任务列表（runtime 全量覆盖推送；空数组 = 无任务，面板自动隐藏）。
@@ -102,6 +106,14 @@ export function App() {
           }
           // 让 mode 选择器在首屏（runtime 还懒加载着）就显示正确的项目默认值。
           setMode(msg.mode);
+          // v1.2.1：初始活动编辑器状态（用于活动指示器首屏渲染）。
+          if (msg.workspaceActivity !== undefined) {
+            setWorkspaceActivity(msg.workspaceActivity);
+          }
+          break;
+        case "workspace_activity":
+          // v1.2.1：活动编辑器状态更新（用户切换文件、关闭文件等）。
+          setWorkspaceActivity(msg.activity);
           break;
         case "runtime_ready":
           setError(null);
@@ -479,6 +491,10 @@ export function App() {
     elicitation,
     onDismissElicitation: dismissElicitation,
     untrustedServers,
+    // v1.2.1：A 方案——输入框上方显示"当前活动编辑器"指示器。
+    // uiSettings 控制是否显示（设置页 D 方案 toggle）。
+    workspaceActivity,
+    showActiveEditorIndicator: uiSettings.showActiveEditorIndicator,
     lspServers,
   });
 }

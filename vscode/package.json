@@ -2,7 +2,7 @@
   "name": "warpcode",
   "displayName": "Warpcode",
   "description": "A from-scratch local coding agent harness — chat with an AI that can read/write files, run commands, and search your code, all from the sidebar.",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "publisher": "rushwola",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -36,6 +36,14 @@
     "onStartupFinished"
   ],
   "main": "./dist/extension.js",
+  "runtimeDependencies": [
+    {
+      "description": "ripgrep binary used by the rg-vscode grep engine (v1.2.1)",
+      "bin": {
+        "rg": "node_modules/@vscode/ripgrep/bin/rg"
+      }
+    }
+  ],
   "contributes": {
     "commands": [
       {

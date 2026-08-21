@@ -72,5 +72,14 @@ export function GeneralTab({ settings }: { settings: UiSettingsPayload }) {
       checkboxRow("紧凑模式（缩小行距与内边距）", "compactMode"),
       checkboxRow("显示消息时间戳", "showTimestamps"),
     ]),
+
+    h("section", { class: "settings-card" }, [
+      h("h3", null, "上下文可见性"),
+      checkboxRow(
+        "在输入框上方显示当前活动编辑器",
+        "showActiveEditorIndicator",
+        "agent 知道你在看哪个文件时，在这个位置显示文件名+行号。关闭后 UI 不再显示，但 agent 仍能感知（注入到 <workspace_activity> 段不受影响）。",
+      ),
+    ]),
   ]);
 }

@@ -8,6 +8,7 @@ import type {
 import type { RunningSession } from "../session/running-session.js";
 import type { ToolExecutor } from "../tools/executor.js";
 import type { ToolRegistry } from "../tools/registry.js";
+import type { WorkspaceActivity } from "../runtime/types.js";
 import type { ToolExecutionContext } from "../tools/types.js";
 import type { PrepareForInferenceResult } from "../working-memory/context.js";
 import type { TodoItem } from "../working-memory/todo/types.js";
@@ -75,6 +76,11 @@ export type AgentConfig = {
    * 静态值只能覆盖第一轮。返回 null/undefined 表示本轮不注入。
    */
   getWorkspaceDiagnostics?: () => Promise<string | null>;
+  /**
+   * v1.2.1：编辑器活动上下文（VSCode 入口专属）。同步读取，不 await——这是状态
+   * 读取而非异步计算。CLI/TUI 入口不实现 getter，assembler 字段为 null，不注入。
+   */
+  getWorkspaceActivity?: () => WorkspaceActivity | null;
 };
 
 /**

@@ -104,6 +104,16 @@ export class AgentRuntime {
    */
   private projectOverview: ProjectOverview | null = null;
 
+  /**
+   * v1.2.1：编辑器活动上下文（VSCode 入口专属）。
+   *
+   * 静态 set：不 emit 事件（用户每次切文件时 push 到 typed-emitter 会污染事件总线）。
+   * 走 `setWorkspaceActivity(activity)` 私有 setter 接收，assembler 在每轮
+   * `runAgent` 调用前读 `getWorkspaceActivity()`。CLI/TUI 入口不构造这个对象，
+   * 字段保持 null，injector 自然跳过。
+   */
+  private workspaceActivity: import("./types.js").WorkspaceActivity | null = null;
+
   // ─── v0.19 Turn 生命周期状态机 ─────────────────────────────
   /**
    * 当前 turn 生命周期状态。runtime 是 status 的唯一真相源：
@@ -640,6 +650,9 @@ export class AgentRuntime {
         // v1.2：frecency 回写（find_file 曝光 / 文件访问）。这是工具执行后的统一观察点，
         // 工具本身保持纯查询语义。find_file 的结果路径在 metadata.paths（工具层已填），
         // read/edit/write 的路径在 input.path（workspace 相对，service 内部会归一化）。
+        //
+        // v1.2.1 PR 3：扩展到 grep（每命中 0.15，封顶 1.0）；read/edit/write 权重从默认 0.6
+        // 调为 1.0——spec 表格里这些都是"强信号"，1.0 weight 仍远在 MAX_ACCESSES=20 容量内。
         const navService = this.deps.projectNavigation?.service;
         if (navService && !result.isError) {
           if (toolCall.name === "find_file") {
@@ -651,7 +664,20 @@ export class AgentRuntime {
             (toolCall.name === "read_file" || toolCall.name === "edit_file" || toolCall.name === "write_file")
             && typeof (toolCall.input as Record<string, unknown> | undefined)?.["path"] === "string"
           ) {
-            navService.recordAccess((toolCall.input as Record<string, unknown>)["path"] as string);
+            navService.recordAccess(
+              (toolCall.input as Record<string, unknown>)["path"] as string,
+              1.0,  // v1.2.1：强信号
+            );
+          } else if (toolCall.name === "grep") {
+            // grep 结果：content 是 `<path>:<line>:<text>\n...` 形式（见 src/tools/grep.ts）。
+            // 解析出命中按路径聚合，每命中 0.15，封顶 1.0（避免 12+ 命中同文件让单文件霸榜）。
+            const content = result.content;
+            if (typeof content === "string") {
+              const counts = aggregateGrepHits(content);
+              for (const [path, count] of counts) {
+                navService.recordAccess(path, Math.min(1.0, count * 0.15));
+              }
+            }
           }
         }
 
@@ -792,6 +818,10 @@ export class AgentRuntime {
         contextDebug: this.config.runtime.contextDebug,
         getStaticSystemPrompt: () => this.staticSystemMessage,
         getWorkspaceDiagnostics: workspaceDiagnosticsGetter,
+        // v1.2.1：VSCode 入口通过 setWorkspaceActivity 注入的状态；CLI/TUI 入口不调 setter，
+        // 字段保持 null，assembler 不注入该段。同 runAgent 字段名 getWorkspaceActivity
+        // 与 setter 名 setWorkspaceActivity 区分——前者是每轮读取的 getter。
+        getWorkspaceActivity: () => this.workspaceActivity,
         tools: this.deps.tools,
         toolExecutor: this.deps.toolExecutor,
         // v1.0 MCP：附件的 promptSource 是延迟注入源（自适应阈值读本 runtime 工具数 +
@@ -1020,6 +1050,22 @@ export class AgentRuntime {
       this.projectOverview = fresh;
       this.rebuildStaticSystemMessage();
     }
+  }
+
+  /**
+   * v1.2.1：VSCode 入口调用，更新当前活动编辑器 + 最近打开文件。
+   *
+   * 静默赋值：与 `setProjectOverview` / `setModel` / `setPermissionMode` 同形态——
+   * 不 emit 事件（这个状态是给 assembler 读的，不通知外部订阅者）。
+   * 转非文件 URI（output:xxx）时由调用方把 activeEditor 置 null；recentFiles 保留。
+   */
+  setWorkspaceActivity(activity: import("./types.js").WorkspaceActivity | null): void {
+    this.workspaceActivity = activity;
+  }
+
+  /** 读 activity（assembler 每轮调用前读）。 */
+  getWorkspaceActivity(): import("./types.js").WorkspaceActivity | null {
+    return this.workspaceActivity;
   }
 
   /**
@@ -1289,6 +1335,28 @@ function readBashMetadata(
 
 function isFileWriteTool(name: string): boolean {
   return name === "edit_file" || name === "write_file";
+}
+
+/**
+ * v1.2.1 PR 3：从 grep 工具结果 content（`<path>:<line>:<text>\n...`）解析出
+ * 命中计数（按 path 聚合）。trim 前缀 "Result truncated: ..." 与尾部 "Skipped N
+ * files ..." 文本不影响匹配——它们不包含 `<path>:<line>` 形式。
+ *
+ * 单文件最大命中 200 行（受 MAX_GREP_MATCHES 限制），所以 size 始终很小。
+ *
+ * @returns `Map<path, count>` 按命中数累加。
+ */
+function aggregateGrepHits(content: string): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const line of content.split("\n")) {
+    // 锚定 `<path>:<line>:<text>` 形式。path 不含换行/空字符；line 是正整数。
+    // 跳过截断/跳过提示行（不含 :line: 形态）。
+    const m = /^([^:\n]+):(\d+):/.exec(line);
+    if (!m) continue;
+    const path = m[1]!;
+    counts.set(path, (counts.get(path) ?? 0) + 1);
+  }
+  return counts;
 }
 
 /**

@@ -90,6 +90,12 @@ export type ProjectIndexSearcher = {
     readyCount: number;
     totalCount: number;
   };
+  /**
+   * v1.2.1：取某路径的归一化 frecency 权重（0..1）。
+   * grep 排序层用此字段把"用户最近看过/写过"的文件排前面。
+   * 不存在或未启动返回 0。
+   */
+  getFrecency(path: string, now?: number): number;
 };
 
 export type ToolExecutionContext = {

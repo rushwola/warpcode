@@ -113,8 +113,10 @@ export type HostToWebviewMessage =
   /** 对 validate_config 的响应：实时校验错误列表。 */
   | { type: "config_validation"; errors: Array<{ path: string; message: string }> }
   /** Webview 加载时由 host 下发一次，携带版本号、UI 设置、初始 mode 等元信息。
-   *  mode 在 runtime 懒加载启动前就需要显示，因此由 host 同步从配置读出发送。 */
-  | { type: "initial_state"; version: string; uiSettings: UiSettingsPayload; mode: PermissionMode }
+   *  mode 在 runtime 懒加载启动前就需要显示，因此由 host 同步从配置读出发送。
+   *  workspaceActivity 是初始活动编辑器状态（用于活动指示器），runtime 启动后
+   *  由 host 通过 workspace_activity 消息持续推送更新。 */
+  | { type: "initial_state"; version: string; uiSettings: UiSettingsPayload; mode: PermissionMode; workspaceActivity: import("../../../runtime/types.js").WorkspaceActivity | null }
   /** 对 list_sessions 的响应，返回所有会话列表。 */
   | { type: "session_list"; sessions: SessionMetadata[] }
   /** 切换/新建会话成功，返回新会话 ID 和名称。 */
@@ -154,7 +156,18 @@ export type HostToWebviewMessage =
    * 宿主请求 webview 切换顶层视图（chat/settings/history/mcp）。
    * 用于原生 UI（LSP 状态栏 quick pick 的"Configure in settings…"）跳转到设置页。
    */
-  | { type: "navigate"; target: "chat" | "settings" | "history"; tab?: "general" | "providers" | "credentials" | "mcp" | "lsp" | "features" | "config-file" };
+  | { type: "navigate"; target: "chat" | "settings" | "history"; tab?: "general" | "providers" | "credentials" | "mcp" | "lsp" | "features" | "config-file" }
+  /**
+   * v1.2.1 PR 7：find_file 查询结果（与 webview→host 的 find_file_search 配对）。
+   * results 是空数组时表示没有命中（不是错误）。
+   */
+  | { type: "find_file_results"; requestId: string; results: Array<{ path: string; score: number }> }
+  /**
+   * v1.2.1：当前活动编辑器 + 最近打开文件（同步推送给 webview，用于活动指示器）。
+   * 由 host 端 `tracker.current()` 触发；initial_state 也会携带一次初始值。
+   * activeEditor=null 表示用户切到非文件 URI（recentFiles 仍保留）。
+   */
+  | { type: "workspace_activity"; activity: import("../../../runtime/types.js").WorkspaceActivity };
 
 /** Messages sent from the webview to the runtime host. */
 export type WebviewToHostMessage =
@@ -223,7 +236,13 @@ export type WebviewToHostMessage =
         | { action: "accept"; values: Record<string, unknown> }
         | { action: "decline" }
         | { action: "cancel" };
-    };
+    }
+  /**
+   * v1.2.1 PR 7：@ 提及补全查询。Webview 内输入 `@xxx` 时向宿主问 FileIndex。
+   * 用 requestId 关联返回（与 permission_response / mcp_elicitation_response 同形态）。
+   * 失败 / 越界文件应让 prompt 收到空数组（不抛错）。
+   */
+  | { type: "find_file_search"; requestId: string; query: string; limit?: number };
 
 export class VscodeRuntimeHost {
   private runtime: AgentRuntime | undefined;
@@ -389,6 +408,21 @@ export class VscodeRuntimeHost {
   }
 
   /**
+   * v1.2.1 PR 5：扩展宿主调用，把当前活动编辑器 + 最近打开文件喂给 runtime。
+   * await 都行——setter 是同步的，await 是为了将来可能的异步扩展（debounce / 节流）。
+   *
+   * 不抛错——activity 失败（如 runtime 尚未创建）让上层后续 onChange 再次喂入。
+   */
+  async setWorkspaceActivity(activity: import("../../../runtime/types.js").WorkspaceActivity): Promise<void> {
+    await this.ensureStarted();
+    if (!this.runtime) return;
+    this.runtime.setWorkspaceActivity(activity);
+    // v1.2.1：同步把状态推给 webview，让输入框上方的"活动编辑器"指示器实时更新。
+    // activeEditor=null 也 push——webview 据此收起指示器（用户切到非文件 URI）。
+    this.postMessage({ type: "workspace_activity", activity });
+  }
+
+  /**
    * Handle a message from the webview.
    */
   async send(message: WebviewToHostMessage): Promise<void> {
@@ -518,6 +552,22 @@ export class VscodeRuntimeHost {
           this.pendingElicitations.delete(message.requestId);
           respond(message.response);
         }
+        return;
+      }
+
+      case "find_file_search": {
+        // v1.2.1 PR 7：@ 提及补全。走 ProjectNavigationService.getIndexSearcher()，
+        // 无索引（feature 关闭 / 还在构建）时返空数组。文件路径是 workspace 相对。
+        const limit = message.limit ?? 10;
+        const results = this.projectNavigationService
+          ?.getIndexSearcher()
+          ?.search(message.query, { limit })
+          ?.results ?? [];
+        this.postMessage({
+          type: "find_file_results",
+          requestId: message.requestId,
+          results: results.map((r) => ({ path: r.path, score: r.score })),
+        });
         return;
       }
     }

@@ -57,7 +57,7 @@ export interface ProjectNavigationService {
   /** 记录一次 find_file 搜索的曝光信号（frecency）。 */
   recordSearch(paths: string[]): void;
   /** 记录一次文件访问（read_file/edit_file），提升其 frecency。 */
-  recordAccess(path: string): void;
+  recordAccess(path: string, weight?: number): void;
   /** 文件写入后让诊断注入器丢弃该文件的已投递缓存（下轮重新评估）。 */
   invalidateDiagnostics(relativePath: string): void;
 
@@ -194,8 +194,8 @@ export function createProjectNavigationService(cwd: string): ProjectNavigationSe
     recordSearch(paths) {
       index?.recordSearch(paths);
     },
-    recordAccess(path) {
-      index?.recordAccess(path);
+    recordAccess(path, weight) {
+      index?.recordAccess(path, weight);
     },
     invalidateDiagnostics(relativePath) {
       diagnostics.invalidateFile(relativePath);

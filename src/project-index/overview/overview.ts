@@ -5,7 +5,7 @@
  *  - 顶层目录扫描（workspace.listFiles），折叠 node_modules/dist 等噪声；
  *  - README 前若干行截断；
  *  - package.json 等标记文件（经 workspace.readFile，受路径边界保护）；
- *  - git：branch、最近 5 条 commit、未提交计数（经 ../git-runner，每个命令独立超时）；
+ *  - git：branch、最近 10 条 commit（v1.2.1 起结构化）、未提交计数（经 ../git-runner，每个命令独立超时）；
  *  - 规模：优先用可选的 ProjectIndexService（已统计好文件/目录数），未就绪时降级。
  *
  * 预算：整体用 Promise.race 卡在 timeoutMs（compact 2000ms / 工具调用 2000ms）。
@@ -19,8 +19,8 @@ import { createHash } from "node:crypto";
 import type { Workspace } from "../../workspace/types.js";
 import { runGit } from "../git-runner.js";
 import type { ProjectIndexSearcher } from "../../tools/types.js";
-import { detectProject, languagesFromExtensions } from "./detect.js";
-import type { ProjectOverview } from "./types.js";
+import { detectProject, languageForExtension, languagesFromExtensions } from "./detect.js";
+import type { LanguageRatio, ProjectOverview, RecentCommit } from "./types.js";
 
 const README_CANDIDATES = ["README.md", "README.MD", "README", "readme.md", "README.rst", "README.txt"];
 const README_MAX_LINES = 30;
@@ -31,7 +31,13 @@ const NOISE_DIRS = new Set([
   "node_modules", "dist", "build", ".git", ".next", "coverage", "target",
   "out", "vendor", "__pycache__", ".idea", ".vscode", ".turbo", ".cache",
 ]);
-const RECENT_COMMITS_LIMIT = 5;
+const RECENT_COMMITS_LIMIT = 10;
+/**
+ * git log 分隔符：unit separator (0x1F) 是 ASCII 控制字符，不会出现在 commit subject
+ * 里（subject 通常是自然语言），避免当 hash/subject/dateISO 任一字段含分隔符时误判。
+ * 比起 tab 或换行更稳。
+ */
+const GIT_LOG_FIELD_SEP = "\x1f";
 
 export type GetOverviewOptions = {
   compact?: boolean;
@@ -114,6 +120,10 @@ export class ProjectOverviewService {
       ? detection.languages
       : languagesFromExtensions(extCounter);
 
+    // v1.2.1：语言占比（按扩展名聚合，与 languages 字段分离——languages 走类型
+    // 启发式保证 npm/go 等项目类型的主要语言可见，languageRatios 走真实扩展名统计）。
+    const languageRatios = computeLanguageRatios(extCounter);
+
     const topLevel = this.buildTopLevel(entries);
 
     const scale = this.index
@@ -123,6 +133,7 @@ export class ProjectOverviewService {
     return {
       type: detection.type,
       languages,
+      languageRatios,
       frameworks: detection.frameworks,
       entrypoints: detection.entrypoints,
       readme,
@@ -170,9 +181,14 @@ export class ProjectOverviewService {
       runGit(["rev-parse", "--abbrev-ref", "HEAD"], { cwd: this.workspace.root, timeoutMs: 1500, signal })
         .then((r) => (r.ok ? r.stdout.trim() || null : null))
         .catch(() => null),
-      runGit(["log", `-${RECENT_COMMITS_LIMIT}`, "--pretty=format:%s"], { cwd: this.workspace.root, timeoutMs: 1500, signal })
-        .then((r) => (r.ok ? r.stdout.split(/\r?\n/u).map((s) => s.trim()).filter(Boolean) : []))
-        .catch(() => [] as string[]),
+      // v1.2.1：commit 改为结构化（shortHash / subject / dateISO），用 unit separator
+      // 防止 subject 含分隔符导致解析错位。
+      runGit(
+        ["log", `-${RECENT_COMMITS_LIMIT}`, `--pretty=format:%h${GIT_LOG_FIELD_SEP}%s${GIT_LOG_FIELD_SEP}%aI`],
+        { cwd: this.workspace.root, timeoutMs: 1500, signal },
+      )
+        .then((r) => (r.ok ? parseGitLog(r.stdout) : []))
+        .catch(() => [] as RecentCommit[]),
       runGit(["status", "--porcelain"], { cwd: this.workspace.root, timeoutMs: 1500, signal })
         .then((r) => (r.ok ? r.stdout.split(/\r?\n/u).filter(Boolean).length : null))
         .catch(() => null),
@@ -229,6 +245,7 @@ export class ProjectOverviewService {
     return {
       type: "unknown",
       languages: [],
+      languageRatios: [],
       frameworks: [],
       entrypoints: [],
       readme: null,
@@ -244,6 +261,10 @@ function fingerprint(overview: ProjectOverview): string {
   const key = [
     overview.type,
     overview.languages.join(","),
+    // v1.2.1：languageRatios 是 languages 的细化，fileCount 变化会反映到 ratio；
+    // 但 languages 字符串已捕获语言集合，ratio 顺序变动不影响 compact 段（紧凑段不渲染）。
+    // 这里仍加入以防未来 compact 段渲染 ratio 信息。
+    (overview.languageRatios ?? []).map((r) => `${r.name}:${r.fileCount}`).join(","),
     overview.frameworks.join(","),
     overview.scale.fileCount,
     overview.scale.directoryCount,
@@ -251,6 +272,49 @@ function fingerprint(overview: ProjectOverview): string {
     overview.git?.branch ?? "",
     overview.git?.uncommittedCount ?? "",
     overview.readme?.excerpt.length ?? 0,
+    // recentCommits 不进 fingerprint：紧凑段不渲染它们（只显示 branch + uncommittedCount），
+    // 不应让每次新 commit 都触发静态段重建。
   ].join("|");
   return createHash("sha1").update(key).digest("hex").slice(0, 16);
+}
+
+/**
+ * 把 git log 输出（多行，每行 hash\x1fsubject\x1fdateISO）解析成结构化数组。
+ * 字段缺失或解析失败时该条被丢弃（不抛错——overview 的容错原则）。
+ */
+function parseGitLog(stdout: string): RecentCommit[] {
+  if (!stdout) return [];
+  const result: RecentCommit[] = [];
+  for (const rawLine of stdout.split(/\r?\n/u)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const parts = line.split(GIT_LOG_FIELD_SEP);
+    if (parts.length < 3) continue;
+    const [shortHash, subject, dateISO] = parts;
+    if (!shortHash || !subject || !dateISO) continue;
+    result.push({ shortHash, subject, dateISO });
+  }
+  return result;
+}
+
+/**
+ * 按扩展名统计算出每种语言的占比（按 fileCount 降序，最多 5 项）。
+ * 与 fields detection 的 languages 字段分离：languages 走类型启发式（保证 npm/go 等
+ * 项目类型的主要语言可见），languageRatios 走纯扩展名统计（更"真实"）。
+ *
+ * 完整版工具渲染；紧凑段不消费。
+ */
+function computeLanguageRatios(extCounter: Map<string, number>, limit = 5): LanguageRatio[] {
+  // 复用 detect.ts 的 EXT_LANGUAGE 映射（按扩展名归类）
+  const byLang = new Map<string, number>();
+  for (const [ext, count] of extCounter) {
+    const lang = languageForExtension(ext);
+    if (lang) byLang.set(lang, (byLang.get(lang) ?? 0) + count);
+  }
+  const total = Array.from(byLang.values()).reduce((a, b) => a + b, 0);
+  if (total === 0) return [];
+  return Array.from(byLang.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, limit)
+    .map(([name, fileCount]) => ({ name, fileCount, ratio: fileCount / total }));
 }
