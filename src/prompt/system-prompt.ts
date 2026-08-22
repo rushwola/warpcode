@@ -521,6 +521,9 @@ export function buildStaticSystemPrompt(
   const projectOverviewSection = buildProjectOverviewSection(sources.projectOverview);
   if (projectOverviewSection) sections.push(projectOverviewSection);
 
+  // v1.2.2：reference 列表段（priority=70）。reference 是只读导航辅助，介于 overview 与 skills 之间。
+  if (sources.referencesSection) sections.push(sources.referencesSection);
+
   const availableSkillsSection = buildAvailableSkillsSection(sources.skills ?? []);
   if (availableSkillsSection) sections.push(availableSkillsSection);
 

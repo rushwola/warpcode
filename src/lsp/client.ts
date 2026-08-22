@@ -73,6 +73,12 @@ export type LspClientOptions = {
    * 传 NPX_INITIALIZE_TIMEOUT_MS（首次联网下载 server 及依赖，需要更长的宽限）。
    */
   initializeTimeoutMs?: number;
+  /**
+   * v1.2.2：所有已挂载 workspaceFolder 的绝对路径（workspaceRoot + extraRoots）。
+   * initialize 时作为 workspaceFolders 传给 server；server 据此跨根路由。
+   * 缺省 = [root]。
+   */
+  workspaceFolders?: string[];
   listeners?: LspClientListeners;
 };
 
@@ -85,6 +91,8 @@ export class LspClient implements ILspClient {
   private readonly extensions: string[];
   private readonly builtin: boolean;
   private readonly scope: "builtin" | "user" | "project";
+  /** v1.2.2：所有 workspaceFolder（root + extraRoots）。 */
+  private readonly workspaceFolders: string[];
   private readonly installHint?: string;
   private readonly initializeTimeoutMs?: number;
   private readonly listeners: LspClientListeners;
@@ -124,6 +132,7 @@ export class LspClient implements ILspClient {
     this.scope = options.scope ?? (options.builtin ? "builtin" : "project");
     this.installHint = options.installHint;
     this.initializeTimeoutMs = options.initializeTimeoutMs;
+    this.workspaceFolders = options.workspaceFolders ?? [options.root];
     this.listeners = options.listeners ?? {};
   }
 
@@ -287,7 +296,11 @@ export class LspClient implements ILspClient {
     return {
       processId: process.pid,
       rootUri,
-      workspaceFolders: [{ uri: rootUri, name: this.displayName }],
+      workspaceFolders: this.workspaceFolders.map((folder, i) => ({
+        uri: pathToFileURL(folder.endsWith("/") ? folder : `${folder}/`).href,
+        // 第一个用 displayName（保留原行为），后续用 basename 让 server 区分。
+        name: i === 0 ? this.displayName : folder.split(/[\\/]/).pop() ?? folder,
+      })),
       initializationOptions: this.spec.initializationOptions ?? {},
       capabilities: {
         textDocument: {
@@ -339,8 +352,10 @@ export class LspClient implements ILspClient {
     });
 
     connection.onRequest("workspace/workspaceFolders", () => {
-      const rootUri = pathToFileURL(this.root.endsWith("/") ? this.root : `${this.root}/`).href;
-      return [{ uri: rootUri, name: this.displayName }];
+      return this.workspaceFolders.map((folder, i) => ({
+        uri: pathToFileURL(folder.endsWith("/") ? folder : `${folder}/`).href,
+        name: i === 0 ? this.displayName : folder.split(/[\\/]/).pop() ?? folder,
+      }));
     });
 
     // 不主动重拉全项目诊断；返回 null 让 server 不等待（留 v1.2）。

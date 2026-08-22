@@ -37,6 +37,45 @@ export function resolveSafePath(root: string, inputPath: string): string {
 }
 
 /**
+ * v1.2.2：解析 `@<ref>/<path>` 形式的 reference 路径，返回绝对路径。
+ *
+ * 与 `resolveSafePath` 平行的函数——不修改原 workspace 行为，只是新增一个 reference 专用入口。
+ * `referenceRoots` 是 `absDir → reference name` 的索引（来自 ReferenceService）。
+ *
+ * 抛出 WorkspacePathError 的场景：
+ * - 路径形式 `@<ref>/...` 但 `<ref>` 不在 allowlist 中（"unknown reference"）
+ * - 解析后的绝对路径逃出 reference root（".."）
+ */
+export function resolveSafeReferencePath(
+  referenceRoots: ReadonlyMap<string, string>, // name → absDir
+  inputPath: string,
+): { name: string; absolute: string } {
+  if (!inputPath.startsWith("@")) {
+    throw new WorkspacePathError(`resolveSafeReferencePath requires @-prefixed path, got "${inputPath}"`);
+  }
+
+  const slash = inputPath.indexOf("/");
+  if (slash === -1) {
+    throw new WorkspacePathError(`reference path "${inputPath}" must include a subpath after @<name>/`);
+  }
+
+  const refName = inputPath.slice(1, slash);
+  const refAbsDir = referenceRoots.get(refName);
+  if (refAbsDir === undefined) {
+    throw new WorkspacePathError(`unknown reference "${refName}"; check the "references" array in warpcode.jsonc`);
+  }
+
+  const relPath = inputPath.slice(slash + 1);
+  const absolute = path.resolve(refAbsDir, relPath);
+
+  if (!isPathInsideRoot(refAbsDir, absolute)) {
+    throw new WorkspacePathError(`reference path escapes its root: ${inputPath}`);
+  }
+
+  return { name: refName, absolute };
+}
+
+/**
  * 判断 target 是否位于 root 内部。
  *
  * 这里不直接使用 `startsWith`，因为 `/project-other` 也会以 `/project` 开头。

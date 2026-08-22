@@ -27,6 +27,7 @@ import type {
   McpServerSource,
   ModelConfig,
   ProviderConfig,
+  ReferenceConfig,
   RuntimeConfig,
   WebSearchConfig,
 } from "./types.js";
@@ -44,6 +45,8 @@ export type MergedConfig = {
   permissions?: Config["permissions"];
   /** 合并后的 lsp servers（global + project，按 id 字段级 patch）。 */
   lsp?: LspConfig;
+  /** 合并后的 references 数组（global + project，按 name 字段级 patch 后转回数组）。 */
+  references?: ReferenceConfig[];
 };
 
 /** 把 catalog provider 转成同等形态的 ProviderConfig，作为合并基底。 */
@@ -97,6 +100,8 @@ export function mergeConfigs(
     // permissions：项目级整体替换全局级。
     permissions: projectConfig?.permissions ?? globalConfig?.permissions,
     lsp: mergeLspConfigs(globalConfig?.lsp, projectConfig?.lsp),
+    // references：按 name 字段级 patch（project 覆盖 global），转回数组保持输出顺序确定性。
+    references: mergeReferences(globalConfig?.references, projectConfig?.references),
   };
 }
 
@@ -117,6 +122,79 @@ function mergeLspConfigs(globalLsp: LspConfig | undefined, projectLsp: LspConfig
     servers[id] = { ...(servers[id] ?? {}), ...patch };
   }
   return { servers };
+}
+
+/**
+ * 合并全局/项目两层 references（v1.2.2）。
+ *
+ * 语义：按 name 转 map 做字段级 patch（project 覆盖 global），最后转回数组。
+ * 与 LSP servers 同形态，但 type 字段（local|git）必须保留——所以 patch 限制为同类型，
+ * 跨类型 patch（global 是 local、project 是 git）报错到 schema 阶段（schema 已通过
+ * 同 name 走两次 readReference 各按自己的 type 校验，这里只负责合并字段）。
+ *
+ * 数组顺序：先 global 的出现顺序，再 project 中不在 global 里的新条目。
+ * 这样保证设置页 "合并视图" 项目级 reference 排在全局同 name reference 之后，
+ * 视觉上一致（与 LSP/MCP 行为对齐）。
+ */
+export function mergeReferences(
+  globalRefs: ReferenceConfig[] | undefined,
+  projectRefs: ReferenceConfig[] | undefined,
+): ReferenceConfig[] | undefined {
+  if (!globalRefs && !projectRefs) return undefined;
+
+  const merged = new Map<string, ReferenceConfig>();
+  const order: string[] = [];
+
+  for (const ref of globalRefs ?? []) {
+    if (!merged.has(ref.name)) order.push(ref.name);
+    merged.set(ref.name, ref);
+  }
+  for (const ref of projectRefs ?? []) {
+    const existing = merged.get(ref.name);
+    if (existing) {
+      // 同 name：按 type 分支做字段级 patch（不可改 type；只能补 description/hidden/path/url/branch）
+      if (existing.type !== ref.type) {
+        // schema 阶段已经按各自 type 校验，这里是兜底：跨类型 patch 一律丢弃 project 版本
+        // 并保留 global（避免 type 不一致）。生产环境不太可能发生（schema 不报但合并报）。
+        // 这里静默兜底更安全——已经报过的错误不应再升级。
+        continue;
+      }
+      merged.set(ref.name, mergeReferenceFields(existing, ref));
+    } else {
+      order.push(ref.name);
+      merged.set(ref.name, ref);
+    }
+  }
+
+  return order.map((name) => merged.get(name)!);
+}
+
+/** 单条 reference 字段级 patch（同 type）。type 不可改；其余字段 undefined 不覆盖。 */
+function mergeReferenceFields(
+  base: ReferenceConfig,
+  patch: ReferenceConfig,
+): ReferenceConfig {
+  if (base.type === "local" && patch.type === "local") {
+    return {
+      name: base.name,
+      type: "local",
+      path: patch.path !== undefined ? patch.path : base.path,
+      ...(patch.description !== undefined ? { description: patch.description } : base.description !== undefined ? { description: base.description } : {}),
+      ...(patch.hidden !== undefined ? { hidden: patch.hidden } : base.hidden !== undefined ? { hidden: base.hidden } : {}),
+    };
+  }
+  if (base.type === "git" && patch.type === "git") {
+    return {
+      name: base.name,
+      type: "git",
+      url: patch.url !== undefined ? patch.url : base.url,
+      branch: patch.branch !== undefined ? patch.branch : base.branch,
+      ...(patch.description !== undefined ? { description: patch.description } : base.description !== undefined ? { description: base.description } : {}),
+      ...(patch.hidden !== undefined ? { hidden: patch.hidden } : base.hidden !== undefined ? { hidden: base.hidden } : {}),
+    };
+  }
+  // 跨 type 在外层已 continue；这里兜底返回 base。
+  return base;
 }
 
 function mergeIntoProviders(

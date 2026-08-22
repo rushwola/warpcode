@@ -82,7 +82,74 @@ export type FeaturesConfig = {
   projectOverview: boolean;
   /** v1.2 lsp_diagnostics 主动查询工具 + workspace 诊断动态段。本地、不联网，默认开启。 */
   lspDiagnostics: boolean;
+  /**
+   * v1.2.2 跨项目 reference 挂载（local + git）。reference 目录不可写，
+   * 不依赖网络（git 物化在启动时一次完成），但 git clone 会访问网络。
+   * 默认 false（实验性）——涉及外部目录，安全敏感，需用户显式开启。
+   */
+  references: boolean;
 };
+
+/**
+ * 本地路径 reference（v1.2.2）。
+ *
+ * 直接复用工作区外的本地目录，不做网络访问；绝对路径或相对 workspace root 的路径。
+ */
+export type LocalReferenceConfig = {
+  name: string;
+  type: "local";
+  /** 相对 workspace root 的路径或绝对路径。相对路径在 ReferenceService 启动时被 resolve 为绝对路径。 */
+  path: string;
+  /** 给模型看的描述；缺失时该 reference 不注入 <available_references> 段但仍纳入权限白名单。 */
+  description?: string;
+  /** 预留字段，本期不参与过滤（与 opencode 对齐）。 */
+  hidden?: boolean;
+};
+
+/**
+ * Git reference（v1.2.2）。
+ *
+ * 首次启动时按 branch clone 到 ~/.warpcode/repos/<host>/<path>[@<branch>]；
+ * 后续启动走 fetch + reset --hard origin/<branch>（newest-wins）。
+ * 关 features.references 不删缓存。
+ */
+export type GitReferenceConfig = {
+  name: string;
+  type: "git";
+  /**
+   * 仓库 URL。支持 4 种格式：
+   * - 完整 HTTPS/SSH URL（如 `https://github.com/org/repo.git`、`git@github.com:org/repo.git`）
+   * - `github:owner/repo`（默认 github.com）
+   * - `owner/repo`（默认 github.com）
+   * - `git@host:path` SCP 格式
+   */
+  url: string;
+  /** git 分支；缺省 "main"。 */
+  branch?: string;
+  description?: string;
+  hidden?: boolean;
+};
+
+/** 单个 reference 的用户配置（v1.2.2）。 */
+export type ReferenceConfig = LocalReferenceConfig | GitReferenceConfig;
+
+/**
+ * 合并并解析后的单个 reference（运行时形态）。
+ *
+ * 与 ReferenceConfig 的区别：git branch 已归一为必有值（缺省 "main"）；
+ * path 在 service 启动时 resolve 为绝对路径（运行时不再做相对路径解析）。
+ */
+export type ResolvedReference = (
+  | { name: string; type: "local"; path: string; description: string | null; hidden: boolean }
+  | {
+      name: string;
+      type: "git";
+      url: string;
+      branch: string;
+      description: string | null;
+      hidden: boolean;
+    }
+);
 
 /** 运行时调优参数。 */
 export type RuntimeConfig = {
@@ -309,6 +376,8 @@ export type Config = {
   mcp?: McpConfig;
   /** v1.1 LSP server 覆盖/自定义。 */
   lsp?: LspConfig;
+  /** v1.2.2 跨项目 reference 列表（local + git）。 */
+  references?: ReferenceConfig[];
 };
 
 /**
@@ -463,6 +532,8 @@ export type ResolvedConfig = {
   mcp: ResolvedMcpConfig;
   /** v1.1 解析后的 LSP 配置（catalog 合并、enabled 归约、过滤后的 server 列表）。 */
   lsp: ResolvedLspConfig;
+  /** v1.2.2 解析后的 reference 列表（git branch 已归一为必有值）。 */
+  references: ResolvedReference[];
 };
 
 /** 配置校验错误（带 JSON 路径，供设置页实时校验展示）。 */
@@ -483,6 +554,7 @@ export const DEFAULT_FEATURES: FeaturesConfig = {
   projectIndex: true,
   projectOverview: true,
   lspDiagnostics: true,
+  references: false,
 };
 
 /** 内置 runtime 默认值。 */
@@ -497,3 +569,9 @@ export const FALLBACK_CONTEXT_WINDOW = 128_000;
 
 /** provider id 必须匹配的格式：小写字母、数字、连字符。 */
 export const PROVIDER_ID_PATTERN = /^[a-z0-9-]+$/;
+
+/**
+ * reference name 必须匹配的格式：小写字母开头，后续小写字母/数字/连字符。
+ * 与 provider id 格式一致（kebab-case），保证在 @-语法里无歧义。
+ */
+export const REFERENCE_NAME_PATTERN = /^[a-z][a-z0-9-]*$/;

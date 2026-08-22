@@ -41,6 +41,8 @@ export type FeaturesState = {
   projectIndex: boolean;
   projectOverview: boolean;
   lspDiagnostics: boolean;
+  /** v1.2.2 跨项目 reference 挂载（local + git）。默认 false（实验性）。 */
+  references: boolean;
 };
 
 export type ConfigState = {
@@ -62,6 +64,7 @@ export const EMPTY_STATE: ConfigState = {
   features: {
     memory: true, todo: true, hooks: true, projectInstructions: true, webSearch: false, lsp: true,
     projectIndex: true, projectOverview: true, lspDiagnostics: true,
+    references: false,
   },
   permissionMode: "default",
   projectConfigPath: "",

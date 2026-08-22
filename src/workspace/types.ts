@@ -54,6 +54,34 @@ export type Workspace = {
    * 遍历时会跳过 workspace 默认忽略目录，只 yield 普通文件，不跟随符号链接。
    */
   walkFiles(inputPath?: string): AsyncIterable<WorkspaceFileEntry>;
+
+  /**
+   * v1.2.2 reference 注入：name → 已挂载 reference absDir。
+   *
+   * ReferenceNavigationService.attach() 调用：把当前已物化的 reference 根目录注入
+   * workspace，使 `workspace.resolvePath("@<ref>/<path>")` 能正确路由到 reference absDir。
+   * detach() 时设回空 Map。
+   *
+   * 设置后 `workspace.resolvePath` 内部判 `@` 前缀分流：
+   * - `@<ref>/<path>` → resolveSafeReferencePath(refs, inputPath) → 返回 absPath
+   * - 其他 → resolveSafePath(workspaceRoot, inputPath)（原行为不变）
+   *
+   * 这是可选方法——既有 Workspace 实现的测试 mock 不需要它；ReferenceNavigationService
+   * 通过类型守卫 `(workspace as Workspace & { setReferenceRoots?: ... }).setReferenceRoots?.(map)`
+   * 调用，避免破坏未实现该方法的 workspace 测试。
+   */
+  setReferenceRoots?(roots: ReadonlyMap<string, string>): void;
+
+  /**
+   * v1.2.2 跨根工具（list_files / glob / grep 的 scope="all"）需要枚举已挂载的
+   * reference 根。返回 `name → absDir` Map（与 setReferenceRoots 接受的形状一致）。
+   *
+   * 未挂载任何 reference 时返回空 Map——scope="all" 此时退化为 workspace-only 行为。
+   *
+   * 与 setReferenceRoots 一样：可选方法——保持与未实现注入的 workspace mock 兼容；
+   * 工具通过 `workspace.getReferenceRoots?.() ?? new Map()` 的形式安全读取。
+   */
+  getReferenceRoots?(): ReadonlyMap<string, string>;
 };
 
 export type WorkspacePathStat = {

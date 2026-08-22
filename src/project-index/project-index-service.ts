@@ -13,6 +13,7 @@
  * 轮询而非 watcher 是刻意取舍——跨平台稳定、零原生依赖、CPU 占用可预测。
  */
 import { stat } from "node:fs/promises";
+import fs from "node:fs";
 import path from "node:path";
 
 import { FrecencyStore } from "./frecency.js";
@@ -81,6 +82,11 @@ export class ProjectIndexService {
   private lastSignature = 0;
   private lastBuildAt = 0;
   private usedGit = false;
+  /**
+   * v1.2.2：已挂载 reference 的 absDir → 前缀（"@<name>/"）。
+   * 用于 recordAccess 判断（@ 前缀直接 return）+ attachReference/detachReference 管理。
+   */
+  private readonly rootPrefixes = new Map<string, string>();
 
   private pollTimer: NodeJS.Timeout | null = null;
   private untrackedAt = 0;
@@ -152,7 +158,76 @@ export class ProjectIndexService {
 
   /** 记录一次"用户从结果里选中/打开了某文件"（find_file 选中、read_file、edit_file）。 */
   recordAccess(path: string, weight: number = FRECENCY_WEIGHT_ACCESS): void {
+    // v1.2.2：reference 路径不 boost frecency（兑现 v1.2.1 stage §6.2 伏笔）。
+    // 理由：frecency 是 "workspace 内热点"，跨项目搜索时混入 reference 路径会污染排序。
+    if (path.startsWith("@")) return;
     this.frecency.touch(normalizePath(path), weight, Date.now());
+  }
+
+  /**
+   * v1.2.2：把 reference absDir 加入索引。
+   *
+   * 走 walker 遍历 absDir 下所有文件，路径前缀加 `@<name>/` 后喂给 FileIndex。
+   * 增量调用——已有 rootPrefixes 时跳过（幂等）。
+   *
+   * 同步实现：reference 目录通常几百到几千文件，遍历 + 索引同步可接受；
+   * 大型 reference 可在未来改期用异步版本（与 FileIndex.loadFromFileListAsync 同形态）。
+   */
+  attachReference(absDir: string, name: string): void {
+    const prefix = `@${name}/`;
+    if (this.rootPrefixes.has(absDir)) return;
+    this.rootPrefixes.set(absDir, prefix);
+
+    // 同步遍历 absDir（不走 Workspace.walkFiles 因为 reference 在 workspace 外）
+    const entries: IndexedPath[] = [];
+    const seen = new Set<string>();
+    const add = (relPath: string, isDir: boolean) => {
+      const key = isDir && !relPath.endsWith("/") ? `${relPath}/` : relPath;
+      if (!seen.has(key)) {
+        seen.add(key);
+        entries.push({
+          path: `${prefix}${key}`,
+          isDirectory: isDir,
+        });
+      }
+    };
+    walkAbsDir(absDir, "", add);
+
+    this.index.addPaths(entries);
+    // mtime cache 暂不维护（reference 路径在 find_file 排序里主要靠 frecency/mtime 二选一；
+    // mtime 缓存对 reference 收益低，PR-4 不引入额外复杂度）。
+  }
+
+  /**
+   * v1.2.2：从索引移除 reference。
+   *
+   * @returns 移除的路径数
+   */
+  detachReference(name: string): boolean {
+    const prefix = `@${name}/`;
+    let removed = false;
+    for (const [absDir, pfx] of this.rootPrefixes) {
+      if (pfx === prefix) {
+        this.rootPrefixes.delete(absDir);
+        removed = true;
+        break;
+      }
+    }
+    return this.index.removePathsWhere((p: string) => p.startsWith(prefix)) > 0 || removed;
+  }
+
+  /**
+   * v1.2.2：列出已挂载的 reference roots（absDir → name）。
+   * 测试和 gate.classifyPath 反向使用。
+   */
+  listReferenceRoots(): ReadonlyMap<string, string> {
+    const out = new Map<string, string>();
+    for (const [absDir, prefix] of this.rootPrefixes) {
+      // prefix 形如 "@sdk/" → name "sdk"
+      const name = prefix.replace(/^@/, "").replace(/\/$/, "");
+      out.set(absDir, name);
+    }
+    return out;
   }
 
   /**
@@ -356,3 +431,39 @@ export async function debugForceRebuild(service: ProjectIndexService): Promise<v
 
 /** 暴露给 overview 的只读 git 辅助（避免 overview 再实现一份 spawn）。 */
 export { runGit };
+
+/**
+ * 同步遍历绝对路径下的所有文件（含目录条目），调用方通过 callback 接收 `(relPath, isDir)`。
+ *
+ * 与 Workspace.walkFiles 的区别：reference absDir 不在 workspace 内，workspace 不能遍历；
+ * 这里走 fs.readdirSync 直接同步遍历（depth-first，递归但非懒）。
+ *
+ * 简单跳过 symlink（不跟随，避免 reference 缓存目录里有恶意 symlink）；跳过隐藏目录（dot）。
+ */
+function walkAbsDir(
+  absDir: string,
+  relBase: string,
+  visit: (relPath: string, isDir: boolean) => void,
+): void {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(absDir, { withFileTypes: true });
+  } catch {
+    return; // ENOENT / EACCES 等——reference 缓存消失时静默跳过
+  }
+  for (const entry of entries) {
+    if (entry.name.startsWith(".")) continue; // 跳过隐藏目录
+    let stat: fs.Stats | undefined;
+    if (entry.isSymbolicLink()) continue; // 不跟随 symlink
+    if (!entry.isDirectory() && !entry.isFile()) continue;
+    const childAbs = path.join(absDir, entry.name);
+    const childRel = relBase === "" ? entry.name : `${relBase}/${entry.name}`;
+    if (entry.isDirectory()) {
+      visit(childRel, true);
+      walkAbsDir(childAbs, childRel, visit);
+    } else if (entry.isFile()) {
+      visit(childRel, false);
+    }
+    void stat;
+  }
+}

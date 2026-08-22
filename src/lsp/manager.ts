@@ -34,6 +34,15 @@ import type {
 export type LspManagerOptions = {
   servers: LspServer[];
   workspaceRoot: string;
+  /**
+   * v1.2.2：reference 根列表（额外 workspaceFolder）。
+   *
+   * addRoot/removeRoot 改这个数组；getClientForUri 先按 workspaceRoot 试再按 extraRoots 试。
+   * 新建 client.initialize 时全部 roots 一起作为 workspaceFolders 传给 server。
+   *
+   * 不替换 workspaceRoot——后者是诊断注入器定位"主项目"用，不参与 reference 路由。
+   */
+  extraRoots?: string[];
   listeners?: LspClientListeners;
   /**
    * 总开关（features.lsp）。false 时 manager 不做任何路由/spawn（getClients 返回空、
@@ -92,6 +101,33 @@ export class LspManager {
 
   constructor(private readonly options: LspManagerOptions) {
     this.listeners = options.listeners ?? {};
+    // v1.2.2：复制 extraRoots 数组避免外部 mutation 影响内部路由；缺省空数组。
+    this.options.extraRoots = [...(options.extraRoots ?? [])];
+  }
+
+  /**
+   * v1.2.2：把 reference absDir 加入 extraRoots。
+   *
+   * 不重建已有 client——`(root, serverId)` cache key 保留；新开 client 时新 root
+   * 自动出现在 workspaceFolders 列表里。
+   *
+   * 幂等：重复 add 同一路径不重复入数组。
+   */
+  addRoot(absDir: string): void {
+    if (!this.options.extraRoots!.includes(absDir)) {
+      this.options.extraRoots!.push(absDir);
+    }
+  }
+
+  /**
+   * v1.2.2：从 extraRoots 移除 reference absDir。
+   *
+   * **不**杀 client——cache 保留（key = (root, serverId)，client 仍按 root 缓存）。
+   * 移除后该 client 不会被新请求命中（getClients 不返回该 root 的 client）。
+   * 下次同 absDir 重新 attach 时复用同一 client，零成本。
+   */
+  removeRoot(absDir: string): void {
+    this.options.extraRoots = this.options.extraRoots!.filter((r) => r !== absDir);
   }
 
   /**
@@ -260,6 +296,8 @@ export class LspManager {
       scope: server.scope ?? (server.builtin ? "builtin" : "project"),
       installHint: server.installHint,
       initializeTimeoutMs: opts.initializeTimeoutMs,
+      // v1.2.2：把 workspaceRoot + 所有 extraRoots 作为 workspaceFolders 传给 server。
+      workspaceFolders: [this.options.workspaceRoot, ...(this.options.extraRoots ?? [])],
       listeners: {
         ...this.listeners,
         // onLog 同时广播给构造 listener 和后补 listener（runtime/宿主借此把完整 server

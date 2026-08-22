@@ -106,6 +106,13 @@ export interface SystemPromptSources {
    * projectOverview 功能或探测失败（降级为不注入）。
    */
   projectOverview?: ProjectOverview | null;
+  /**
+   * v1.2.2：当前 reference 列表的 <available_references> 段。
+   *
+   * priority=70，介于 overview(60) 与 skills(90) 之间；由 ReferenceNavigationService
+   * buildPromptSection() 提供。null 表示未启用 references 功能或无可见 reference。
+   */
+  referencesSection?: PromptSection | null;
   // 未来扩展，加字段即可，不碰核心组装逻辑：
   // mode: AgentMode;                               // v0.15.1
 }

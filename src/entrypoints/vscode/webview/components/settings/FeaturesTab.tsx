@@ -14,6 +14,7 @@ import { h } from "preact";
 import type { PermissionMode } from "../../../../../runtime/types.js";
 import { vscode as getApi } from "../../lib/vscode.js";
 import { SaveNotes, useConfigState, type FeaturesState } from "./shared.js";
+import { ReferenceSection } from "./ReferenceSection.js";
 
 const api = getApi();
 
@@ -29,6 +30,8 @@ const FEATURES: Array<{ key: keyof FeaturesState; label: string; hint: string }>
   { key: "projectIndex", label: "文件索引 (find_file)", hint: "模糊文件名查找 + frecency/mtime 排序（热生效）" },
   { key: "projectOverview", label: "项目全貌 (project_overview)", hint: "首轮静态段 + 主动查询项目类型/规模/git（热生效）" },
   { key: "lspDiagnostics", label: "LSP 诊断查询", hint: "lsp_diagnostics 工具 + 每轮 workspace 错误段（热生效）" },
+  // v1.2.2 reference 跨项目挂载（实验性，默认关闭）。在 ReferenceSection 渲染管理子区。
+  { key: "references", label: "References 跨项目", hint: "挂载本地路径或 git 仓库作为只读 reference（实验性）" },
 ];
 
 /** 权限模式五种取值；plan 是只读模式，bypassPermissions 跳过除高危外所有确认。 */
@@ -99,6 +102,13 @@ export function FeaturesTab() {
           ]),
         ),
       ),
+    ]),
+
+    // v1.2.2 reference 管理子区（紧跟权限模式卡片下方）。开启 features.references 后
+    // 显示可挂载列表 + Add/Remove/Refresh 操作；关闭时显示降级提示。
+    h("section", { class: "settings-card" }, [
+      h("h3", null, "References 跨项目"),
+      h(ReferenceSection, null),
     ]),
   ]);
 }

@@ -4,7 +4,37 @@ All notable changes to Warpcode are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to semantic versioning for the npm `warpcode` package. Pre-1.0 versions may still make breaking changes between minor versions; beta releases (`-beta.x`) are explicitly unsupported snapshots for early testing.
 
-## [Unreleased]
+## [1.2.2] — 2026-08-22
+
+### Reference 跨项目（实验性）
+
+**Added**
+- `references` 配置段（`local` 路径 / `git` URL 四种格式），`features.references` 开关（默认 `false` 实验性）
+- `ReferenceService` 长生命周期内核：物化（git clone --depth 1 / fetch + reset）、5 分钟定时 refresh、失败退避（连失 3 次封顶 1 小时）、单 reference 失败不阻塞整体
+- `ReferenceNavigationService` facade（与 ProjectNavigationService 同形态），经 runtime barrel 暴露给入口层
+- `@<ref>/<path>` 路径语法（reference 路径**必填**前缀，不 fallback workspace）；workspace.resolvePath 内部判 `@` 前缀分流
+- FileIndex 多根：`addPaths` / `removePathsWhere` 增量方法；find_file 跨 reference 根搜，结果带 `@<ref>/` 前缀
+- LSP multi-root：LspManagerOptions.extraRoots + addRoot/removeRoot；LspClient.initialize 传完整 workspaceFolders 数组
+- PermissionGate `external_directory` 硬 deny：reference 路径写 → deny；任何 PermissionMode（包括 bypassPermissions）都不能放行；双保险（bash-risk 升级 dangerous + 工具层 prepare 检查）
+- bash-risk 加 reference-aware 检查（写 reference → dangerous）
+- 项目导航与 reference 共用 mtime/frecency；reference 路径不 boost frecency（兑现 v1.2.1 stage §6.2 伏笔）
+- `<available_references>` system prompt 段（priority=70，介于 overview=60 与 skills=90 之间）
+- VSCode 设置页 ReferenceSection 组件（嵌在 FeaturesTab 底部）：Add / Remove / Refresh all 操作 + 状态徽标（ready / loading / error / behind N commits）
+- postMessage 协议：`references_list` / `references_add` / `references_remove` / `references_refresh`
+- runtime 事件 `referencesChanged` 桥接 ReferenceTab 自动刷新
+- `WARPCODE_DISABLE_REFERENCES=1` 环境变量兜底
+- 文档：[docs/usage/references.md](docs/usage/references.md)（使用场景、权限模型、安全说明）、[docs/configuration.md](docs/configuration.md) references 段
+
+**Fixed**
+- `Workspace.setReferenceRoots` 接收的 Map 方向修正（之前 `getAbsDirIndex()` 被错传，正确形状应是 `name → absDir`，否则 `@<ref>/` 路径解析会 "unknown reference"）
+- `isSameConfig` 补全 `description` / `hidden` 字段比较——手改这两个字段后 Refresh 现在能立即生效
+- `ReferenceRow` 的 prop 名 `ref` 改为 `item`——`ref` 是 Preact DOM ref 保留名，导致组件内 `ref` 是 undefined
+- 设置页 `references_*` 消息路由修正：reference 管理不依赖 runtime 启动，直接走扩展级常驻 service
+
+**Notes**
+- reference 缓存保留：关 `features.references` 不清理 `~/.warpcode/repos/`，重开免 clone
+- `hidden` 字段预留，本期不参与过滤（与 opencode 对齐）
+- CLI/TUI 启动横幅显示已挂载 reference（带 description 的）；CLI 子命令（`warpcode references list/add/...`）不在 v1.2.2 范围
 
 ## [0.17.0-beta.0]
 

@@ -34,6 +34,7 @@ import { McpRegistry, type McpAttachment } from "../mcp/registry.js";
 import type { OAuthHostServices } from "../mcp/oauth/host-services.js";
 import { createLspService, type LspService, type LspAttachment } from "./lsp.js";
 import { createProjectNavigationService, type ProjectNavigationService } from "./project-navigation.js";
+import { createReferenceNavigationService, type ReferenceNavigationService } from "./reference-navigation.js";
 import type { ProjectOverview } from "../project-index/overview/types.js";
 import type { LspController } from "../lsp/controller.js";
 import type { FileWrittenHandler } from "../tools/types.js";
@@ -226,6 +227,20 @@ export type AppDependencies = {
   } | null;
 
   /**
+   * v1.2.2 reference 跨项目常驻服务（attach 模型）。
+   *
+   * 形态对齐 projectNavigation：长生命周期 ReferenceNavigationService（VSCode 宿主激活时
+   * 创建并经 createRuntime 注入；CLI 路径在 features.references=true 时自建自销）。
+   * 服务承载三个职责：把 reference absDir 注入 workspace（@<ref>/path 解析）+ 注入 PermissionGate
+   * 写硬 deny 白名单 + 构造 priority=70 静态 prompt 段。
+   */
+  referenceNavigation: {
+    service: ReferenceNavigationService;
+    attachment: import("./reference-navigation.js").ReferenceNavigationAttachment;
+    ownsService: boolean;
+  } | null;
+
+  /**
    * v1.2：启动时构建静态 prompt 用的紧凑项目全貌（priority=60 段输入）。
    *
    * 只提供初始值；运行期全貌随文件变化，AgentRuntime 在每条 user turn 间隙用
@@ -296,6 +311,11 @@ export async function createAppDependencies(
    * 复用，close 只 detach；不传（CLI 路径）则在任一相关 flag 开启时自建、本 runtime 拥有。
    */
   sharedProjectNavigationService?: ProjectNavigationService,
+  /**
+   * v1.2.2 reference 跨项目：宿主（VSCode）已创建的 ReferenceNavigationService。传入时复用，
+   * close 只 detach；不传则在 features.references=true 时自建、本 runtime 拥有。
+   */
+  sharedReferenceNavigationService?: ReferenceNavigationService,
 ): Promise<AppDependencies> {
   // ─── 第一步：加载配置 ─────────────────────────────────────────────
   // v0.21：loadConfig 合并 catalog→全局 jsonc→项目 jsonc→env 覆盖，产出冻结的
@@ -486,6 +506,41 @@ export async function createAppDependencies(
     }
   }
 
+  // ─── v1.2.2 reference 跨项目（attach 模型）─────────────────────────────
+  // 形态对齐 ProjectNavigationService：长生命周期、cross-runtime 复用。
+  // features.references 关闭且无宿主服务 → 跳过整个块（不影响 v1.2.1 行为）。
+  // 不注册新工具（复用既有 read_file/edit_file/write_file/grep/list_files/glob）；
+  // attach() 把 reference roots 注入 workspace（让 @<ref>/path 解析生效）+ 注入 PermissionGate。
+  let referenceNavigation: AppDependencies["referenceNavigation"] = null;
+  if (sharedReferenceNavigationService || config.features.references) {
+    let service: ReferenceNavigationService;
+    let ownsService: boolean;
+    if (sharedReferenceNavigationService) {
+      service = sharedReferenceNavigationService;
+      ownsService = false;
+    } else {
+      service = createReferenceNavigationService(config.references, {
+        cwd,
+        shellPreference: config.runtime.shell,
+      });
+      ownsService = true;
+    }
+    try {
+      // start 内部 await 物化全部 reference（单失败不阻塞）
+      await service.start();
+    } catch (err) {
+      console.warn(`[reference-nav] service start failed: ${(err as Error).message}`);
+    }
+    const attachment = service.attach(
+      workspace,
+      permissionGate,
+      lsp?.service,
+      // PR-4：把 ProjectIndexService 暴露给 reference attach，让 find_file 跨 reference 搜
+      projectNavigation?.service.getProjectIndex?.() ?? undefined,
+    );
+    referenceNavigation = { service, attachment, ownsService };
+  }
+
   // v0.12 Auto-Memory：只有未禁用时才把 write_memory 暴露给模型。
   // write_memory 是 two-phase 写入工具，权限门会强制用户确认。
   // v0.21：开关来自 config.features.memory，不再直读 process.env。
@@ -653,6 +708,8 @@ export async function createAppDependencies(
     shellType: shellProvider.type,
     // v1.2：项目全貌紧凑段（priority=60）。null 时 buildProjectOverviewSection 不注入。
     projectOverview,
+    // v1.2.2：reference 列表段（priority=70）。null 时不注入。
+    referencesSection: referenceNavigation?.service.buildPromptSection() ?? null,
   });
 
   // ─── 第十二步：加载并校验项目 Hook ────────────────────────────────────
@@ -692,5 +749,6 @@ export async function createAppDependencies(
     projectNavigation,
     projectOverview,
     staticSystemMessage,
+    referenceNavigation,
   };
 }

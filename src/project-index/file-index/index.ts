@@ -65,6 +65,50 @@ export class FileIndex {
   }
 
   /**
+   * v1.2.2：增量追加路径（用于 PR-4 attachReference 增量索引 reference 目录）。
+   *
+   * 实现：内部合并 + 重建（不引入差异化的"增量索引"路径，逻辑简单优先）。
+   * reference 通常几十到几百个文件，O(n) 重建成本可接受；未来 reference 规模上千时
+   * 再考虑真正增量（位图按行追加即可）。
+   *
+   * 返回 false 当任何路径已在索引中（去重时被过滤）。
+   */
+  addPaths(entries: IndexedPath[]): boolean {
+    const incoming = dedupePaths(entries);
+    if (incoming.length === 0) return false;
+    const existing = new Set(this.paths);
+    const toAdd = incoming.filter((p) => !existing.has(p));
+    if (toAdd.length === 0) return false;
+    const merged = [...this.paths, ...toAdd];
+    this.resetArrays(merged);
+    for (let i = 0; i < merged.length; i++) {
+      this.indexPath(i);
+    }
+    this.readyCount = merged.length;
+    return true;
+  }
+
+  /**
+   * v1.2.2：按谓词移除路径（用于 detachReference）。
+   *
+   * @returns 被移除的路径数
+   */
+  removePathsWhere(predicate: (path: string) => boolean): number {
+    const before = this.paths.length;
+    const kept: string[] = [];
+    for (const p of this.paths) {
+      if (!predicate(p)) kept.push(p);
+    }
+    if (kept.length === before) return 0;
+    this.resetArrays(kept);
+    for (let i = 0; i < kept.length; i++) {
+      this.indexPath(i);
+    }
+    this.readyCount = kept.length;
+    return before - kept.length;
+  }
+
+  /**
    * 异步渐进构建。
    *
    * 返回 { queryable, done }：queryable 在第一个时间片结束时 resolve（此时已能返回

@@ -4,7 +4,7 @@ import path from "node:path";
 import { MAX_FILE_BYTES } from "../tools/limits.js";
 import { WarpcodeError } from "../utils/errors.js";
 import { isIgnoredDirectoryName } from "./ignore.js";
-import { resolveSafePath } from "./path-safety.js";
+import { resolveSafePath, resolveSafeReferencePath } from "./path-safety.js";
 import type { Workspace, WorkspaceDirEntry, WorkspaceFileEntry, WorkspacePathStat } from "./types.js";
 
 /**
@@ -24,11 +24,28 @@ const TEXT_FILE_ENCODING = "utf8";
 export function createWorkspace(root: string = process.cwd()): Workspace {
   const workspaceRoot = path.resolve(root);
 
+  // v1.2.2：reference 根闭包。默认空 Map；ReferenceNavigationService.attach() 注入。
+  let referenceRoots: ReadonlyMap<string, string> = new Map();
+
   return {
     root: workspaceRoot,
 
     resolvePath(inputPath: string): string {
+      // v1.2.2：@-前缀分流到 reference 根。
+      if (inputPath.startsWith("@")) {
+        return resolveSafeReferencePath(referenceRoots, inputPath).absolute;
+      }
       return resolveSafePath(workspaceRoot, inputPath);
+    },
+
+    /** v1.2.2：注入 reference 根（ReferenceNavigationService.attach() 调用）。 */
+    setReferenceRoots(roots: ReadonlyMap<string, string>): void {
+      referenceRoots = roots;
+    },
+
+    /** v1.2.2：列出当前已挂载的 reference 根（供 list_files/glob/grep 的 scope="all" 枚举）。 */
+    getReferenceRoots(): ReadonlyMap<string, string> {
+      return referenceRoots;
     },
 
     async stat(inputPath: string): Promise<WorkspacePathStat> {
@@ -51,11 +68,25 @@ export function createWorkspace(root: string = process.cwd()): Workspace {
     },
 
     async readFileWithMeta(inputPath: string) {
-      const filePath = resolveSafePath(workspaceRoot, inputPath);
+      /**
+       * v1.2.2：@-前缀路径走 reference 解析（与 resolvePath 同形态）。
+       *
+       * 不走 resolveSafePath（workspace 边界）的原因：reference 目录在 workspace root
+       * 外，必须由 resolveSafeReferencePath 接管并校验 reference allowlist。
+       * 工具拿到 find_file 跨根搜出的 "@sdk/src/auth.ts" 后，read_file 应当能直接读。
+       */
+      const filePath = inputPath.startsWith("@")
+        ? resolveSafeReferencePath(referenceRoots, inputPath).absolute
+        : resolveSafePath(workspaceRoot, inputPath);
       const fileStat = await lstat(filePath);
 
       if (fileStat.isDirectory()) {
-        throw new WarpcodeError(`Path is a directory: ${toWorkspacePath(workspaceRoot, filePath)}`);
+        /**
+         * 错误消息形态分两种：workspace 路径用相对 workspace 路径（向后兼容既有错误文案），
+         * reference 路径用原始 @ 路径（用户能直接复制粘贴重试）。
+         */
+        const displayPath = inputPath.startsWith("@") ? inputPath : toWorkspacePath(workspaceRoot, filePath);
+        throw new WarpcodeError(`Path is a directory: ${displayPath}`);
       }
 
       /**

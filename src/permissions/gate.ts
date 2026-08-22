@@ -67,6 +67,17 @@ export class PermissionGate {
    */
   private readonly trustedMcpServers = new Set<string>();
 
+  /**
+   * v1.2.2 reference 目录 allowlist：absoluteDir 集合。
+   *
+   * 由 ReferenceNavigationService.attach() 在每次 attach 时设置；detach 时清空。
+   * checkReferenceViolation() 用它做 containment 检查，命中 reference 的写操作直接 deny。
+   *
+   * 这是与 dangerous bash 同级的硬安全边界——任何 PermissionMode（包括 bypassPermissions）
+   * 都不能把它降级为 allow（实现见 checkReferenceViolation：在 rule/mode 之前 return deny）。
+   */
+  private externalDirectoryAllowlist: ReadonlySet<string> = new Set();
+
   constructor(private readonly policy: PermissionPolicy) {
     this.mode = policy.mode;
   }
@@ -89,6 +100,17 @@ export class PermissionGate {
   /** 当前 Runtime 的权限模式，供 Hook 信任门、agent loop 等判断当前状态。 */
   getMode(): PermissionMode {
     return this.mode;
+  }
+
+  /**
+   * v1.2.2：设置 reference 目录白名单（绝对路径集合）。
+   *
+   * ReferenceNavigationService.attach() 在每次 attach 时调用；detach 时清空。
+   * 任何命中 reference 路径的写操作会被 checkReferenceViolation() 直接 deny，
+   * 不受 PermissionMode 影响。
+   */
+  setExternalDirectoryAllowlist(allowlist: ReadonlySet<string>): void {
+    this.externalDirectoryAllowlist = allowlist;
   }
 
   /**
@@ -126,6 +148,21 @@ export class PermissionGate {
    * 工具只读标记和权限策略做“工具调用级”决策。
    */
   checkToolCall(input: PermissionCheckInput): PermissionDecision {
+    /**
+     * v1.2.2 reference 硬 deny（与 dangerous bash 同级）。
+     *
+     * 命中 reference 目录的写操作（edit_file / write_file / bash 落 reference 路径）
+     * 直接 deny，不走 rule / mode——任何 PermissionMode（包括 bypassPermissions）都不能
+     * 把它降级为 allow。这是 reference 是只读源的硬约束。
+     *
+     * 放在 dangerous bash 之后：reference 写是"合法但被 reference 政策禁止"，与 dangerous
+     * 的"绝对不能执行"语义不同；放在 read_only bash 之前避免误放行。
+     */
+    const referenceViolation = checkReferenceViolation(input.toolName, input.toolInput, this.externalDirectoryAllowlist);
+    if (referenceViolation) {
+      return referenceViolation;
+    }
+
     /**
      * bash 命令先做风险分类的早期短路。
      *
@@ -321,6 +358,90 @@ export class PermissionGate {
 /** 从工具输入里安全取出 command 字段（仅 bash 用）。 */
 function readCommand(toolInput: Record<string, unknown>): string | undefined {
   return typeof toolInput.command === "string" ? toolInput.command : undefined;
+}
+
+/**
+ * v1.2.2 reference 写硬 deny 早期短路。
+ *
+ * 检查三种写工具：
+ * - edit_file / write_file：toolInput.path 命中 reference absDir → deny
+ * - bash：命令中提到 reference 路径 → deny（用 grep 在 command 里搜 reference absDir）
+ *
+ * 任何 PermissionMode 都无法降级（直接在 rule/mode 之前 return deny decision）。
+ * 读类工具不受影响（read_file / grep 等走默认 allow 路径）。
+ */
+function checkReferenceViolation(
+  toolName: string,
+  toolInput: Record<string, unknown>,
+  allowlist: ReadonlySet<string>,
+): PermissionDecision | undefined {
+  if (allowlist.size === 0) return undefined;
+
+  if (toolName === "edit_file" || toolName === "write_file") {
+    const path = readPath(toolInput);
+    if (path === undefined) return undefined;
+    const ref = findContainingReference(path, allowlist);
+    if (ref === null) return undefined;
+    return {
+      behavior: "deny",
+      message: `Writes to reference '${ref}' are blocked; references are read-only. ` +
+        `Read it via read_file("@${ref}/...") or remove the reference from warpcode.jsonc.`,
+      decisionReason: "tool_call_denied_external_directory_write",
+    };
+  }
+
+  if (toolName === "bash") {
+    const command = readCommand(toolInput);
+    if (command === undefined) return undefined;
+    const ref = findReferenceInCommand(command, allowlist);
+    if (ref === null) return undefined;
+    return {
+      behavior: "deny",
+      message: `Bash command targets reference '${ref}' which is read-only. ` +
+        `Remove the reference from warpcode.jsonc or copy its contents into the workspace.`,
+      decisionReason: "tool_call_denied_external_directory_write_bash",
+    };
+  }
+
+  return undefined;
+}
+
+/** 安全取出 toolInput.path 字段。 */
+function readPath(toolInput: Record<string, unknown>): string | undefined {
+  return typeof toolInput.path === "string" ? toolInput.path : undefined;
+}
+
+/** 判断 path 是否落在 reference absDir 范围内（containment 检查）。 */
+function findContainingReference(path: string, allowlist: ReadonlySet<string>): string | null {
+  // exact match 先
+  if (allowlist.has(path)) return basenameOf(path) ?? path;
+  // containment
+  for (const refAbs of allowlist) {
+    if (refAbs === "") continue;
+    if (path === refAbs || path.startsWith(refAbs + "/")) {
+      return basenameOf(refAbs) ?? refAbs;
+    }
+  }
+  return null;
+}
+
+/** 简单提取 reference name（取 refAbsDir 最后一段；git reference 路径形如 ~/.warpcode/repos/host/org/repo@main，name 是仓库目录名）。 */
+function basenameOf(refAbsDir: string): string | null {
+  // 路径形如 /home/user/.warpcode/repos/github.com/org/repo@main
+  // name 我们取 "repo@main" 这部分；UI 显示时可截
+  const parts = refAbsDir.split(/[/\\]/);
+  return parts[parts.length - 1] ?? null;
+}
+
+/** 在 bash command 中搜 reference 路径（任一 allowlist 命中即返回该 reference name）。 */
+function findReferenceInCommand(command: string, allowlist: ReadonlySet<string>): string | null {
+  for (const refAbs of allowlist) {
+    if (refAbs === "") continue;
+    if (command.includes(refAbs)) {
+      return basenameOf(refAbs) ?? refAbs;
+    }
+  }
+  return null;
 }
 
 /**

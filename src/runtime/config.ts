@@ -405,5 +405,9 @@ export type {
   LspServerConfig,
   ResolvedLspConfig,
   ResolvedLspServerConfig,
+  ReferenceConfig,
+  LocalReferenceConfig,
+  GitReferenceConfig,
+  ResolvedReference,
 } from "../config/types.js";
 export { BUILTIN_LSP_SERVER_IDS } from "../config/types.js";

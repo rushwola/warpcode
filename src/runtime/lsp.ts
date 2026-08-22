@@ -198,6 +198,18 @@ export function createLspService(cwd: string): LspService {
       return enabled ? manager : null;
     },
 
+    /**
+     * v1.2.2：把 reference absDir 加入 manager extraRoots。
+     * 仅在 enabled=true 时生效；总开关关时忽略（reference 服务此时也不会启动）。
+     */
+    addRoot(absDir: string) {
+      if (enabled && manager) manager.addRoot(absDir);
+    },
+    /** v1.2.2：从 manager extraRoots 移除 reference。 */
+    removeRoot(absDir: string) {
+      if (enabled && manager) manager.removeRoot(absDir);
+    },
+
     async start() {
       // LSP server 懒启动：start 只确保 manager 已构造（读配置、建路由表），
       // 不主动 spawn；真正的 initialize 发生在首次 lsp 工具调用或编辑落盘时。

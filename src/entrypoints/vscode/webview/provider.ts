@@ -31,8 +31,11 @@ import {
   createLspService,
   type LspService,
   createProjectNavigationService,
+  createReferenceNavigationService,
   type ProjectNavigationService,
+  type ReferenceNavigationService,
   type ResolvedConfig,
+  type ResolvedReference,
 } from "../../../runtime/index.js";
 import { readDefaultPermissionMode } from "../default-mode.js";
 import { readUiSettings, writeUiSettings } from "../ui-settings.js";
@@ -192,6 +195,34 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
     const service = createProjectNavigationService(cwd);
     await service.start();
     this.projectNavigationService = service;
+    return service;
+  }
+
+  /**
+   * v1.2.2：懒创建并 start reference 跨项目常驻服务（幂等、并发安全）。
+   *
+   * 与 projectNavigationService 同形态：扩展激活时构造、跨 runtime 复用、
+   * close 时 detach。features.references=true 时启动；关闭时不启动，
+   * addReference/removeReference 调用直接 no-op。
+   */
+  private referenceNavigationService: ReferenceNavigationService | undefined;
+  /**
+   * v1.2.2 (PR-6 bugfix)：确保 service.onChange 只订阅一次。
+   * 否则每次 handleReferenceMessage 都会重复订阅 → 每次 state 变化推送 N 份 → webview
+   * 收到重复 references_list 时 React 多渲染 + onChange 计数器越来越长（内存泄漏）。
+   */
+  private referenceChangeSubscribed = false;
+  private async ensureReferenceNavigationService(): Promise<ReferenceNavigationService | undefined> {
+    if (this.referenceNavigationService) return this.referenceNavigationService;
+    const cwd = this.getCwd();
+    const config = getEffectiveConfig(cwd);
+    if (!config.features.references) return undefined;
+    const service = createReferenceNavigationService(config.references, {
+      cwd,
+      shellPreference: config.runtime.shell,
+    });
+    await service.start();
+    this.referenceNavigationService = service;
     return service;
   }
 
@@ -497,6 +528,10 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
         // find_file 索引 / overview / 诊断注入器；设置页切开关走 reloadFromConfig 热生效。
         projectNavigationService:
           this.projectNavigationService ?? (await this.ensureProjectNavigationService()),
+        // v1.2.2 reference：复用扩展级常驻服务——runtime attach 后 ReferenceTab 可用；
+        // features.references=false 时为 undefined（host 优雅降级）。
+        referenceNavigationService:
+          this.referenceNavigationService ?? (await this.ensureReferenceNavigationService()),
       },
     );
     // 已交给 host，宿主创建后清掉 provider 侧的副本。
@@ -550,6 +585,7 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
           features: config?.features ?? {
             memory: true, todo: true, hooks: true, projectInstructions: true, webSearch: false, lsp: true,
             projectIndex: true, projectOverview: true, lspDiagnostics: true,
+            references: false,
           },
           // 配置里声明的默认权限模式（内核已把 undefined 解析成 "default"）。
           permissionMode: config?.permissions.mode ?? "default",
@@ -873,10 +909,24 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
         return;
       }
       case "find_file_search": {
-        // v1.2.1 PR 7：@ 提及补全由 webview 发起；走 host.send() 转发到
+        // v1.2.1 PR 7：@-提及补全由 webview 发起；走 host.send() 转发到
         // VscodeRuntimeHost.send() 的 case 处理（依赖 projectNavigationService）。
         // 无 host 时跳过（用户尚未发送过消息，runtime 懒加载未触发）。
         if (this.host) await this.host.send(msg);
+        return;
+      }
+      case "references_list":
+      case "references_add":
+      case "references_remove":
+      case "references_refresh": {
+        // v1.2.2：reference 管理面**不依赖 runtime**——和 model 配置、session 状态都无关。
+        // 历史上误把 dispatch 放在 VscodeRuntimeHost.send() 里，但 host 要等用户配了
+        // model、发了第一条消息后才被创建（懒加载），导致 settings 页改 reference 配置
+        // 时消息沉到 provider.handleMessage 的 switch 默认分支被 silently 丢弃。
+        //
+        // 直接用扩展级常驻服务即可：provider 持有 referenceNavigationService 引用，
+        // 在 webview_ready 时已由 ensureReferenceNavigationService 懒起。无须走 host。
+        await this.handleReferenceMessage(msg);
         return;
       }
       case "lsp_list": {
@@ -1041,6 +1091,111 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
   }
 
   /**
+   * v1.2.2 (PR-6 bugfix)：ReferenceTab/Add form 直接走扩展级 reference 服务，
+   * **不**经过 VscodeRuntimeHost——runtime 要等用户配 model、发了第一条消息才创建。
+   *
+   * 原架构的 references_* 消息被 host.send() 兜底，但 user 可能在 settings 页改 reference
+   * 时还没发过消息，导致 host 不存在、消息沉到 provider.handleMessage 的 switch 默认分支被
+   * silently 丢弃；form 端等 3s 后报"保存超时"，且 warpcode.jsonc 实际从未被写入。
+   *
+   * 修复路径：ensure service → 直接调 service 方法；失败发 config_error 让 form 立刻看到原因。
+   * 也订阅 service.onChange 把状态变更推回 webview，让 Add 成功后 refs 列表自动刷新。
+   */
+  private async handleReferenceMessage(msg: WebviewToHostMessage): Promise<void> {
+    // ensureReferenceNavigationService 内部可能因 loadConfig 抛错（warpcode.jsonc 损坏），
+    // 这种情况要让用户看到 config_error 而不是黑洞。
+    let svc: ReferenceNavigationService | undefined;
+    try {
+      svc = await this.ensureReferenceNavigationService();
+    } catch (err) {
+      await this.view?.webview.postMessage({
+        type: "config_error",
+        message: `Failed to load reference service: ${err instanceof Error ? err.message : String(err)}`,
+      } satisfies HostToWebviewMessage);
+      return;
+    }
+    if (!svc) {
+      // ensureReferenceNavigationService 内部已根据 features.references 守门——若关闭或
+      // config 解析失败，返回 undefined；这里把"原因"透给用户，而不是 silently 失败。
+      await this.view?.webview.postMessage({
+        type: "config_error",
+        message: "Reference service unavailable. Check the References toggle in Features, or fix warpcode.jsonc.",
+      } satisfies HostToWebviewMessage);
+      return;
+    }
+
+    // 只订阅一次：onChange 触发时 postReferences()。重复订阅会产生重复推送 + 内存泄漏。
+    if (!this.referenceChangeSubscribed) {
+      this.referenceChangeSubscribed = true;
+      svc.onChange(() => this.postReferences());
+    }
+
+    try {
+      switch (msg.type) {
+        case "references_list":
+          this.postReferences();
+          return;
+        case "references_add": {
+          const payload = msg.payload as
+            | { name: string; type: "local" | "git"; path?: string; url?: string; branch?: string; description?: string }
+            | undefined;
+          if (!payload || typeof payload.name !== "string") {
+            throw new Error("invalid reference payload");
+          }
+          const resolved: ResolvedReference = payload.type === "local" && typeof payload.path === "string"
+            ? {
+                name: payload.name, type: "local", path: payload.path,
+                description: payload.description ?? null, hidden: false,
+              }
+            : payload.type === "git" && typeof payload.url === "string"
+              ? {
+                  name: payload.name, type: "git", url: payload.url,
+                  branch: payload.branch ?? "main",
+                  description: payload.description ?? null, hidden: false,
+                }
+              : (() => { throw new Error("invalid reference payload"); })();
+          await svc.addReference(resolved);
+          // 防御性：onChange 链路理论上会触发 postReferences，但若链路意外中断，
+          // 这里显式再推一次保证 webview 拿到最新状态（duplicate postMessage 是幂等的）。
+          this.postReferences();
+          return;
+        }
+        case "references_remove":
+          await svc.removeReference(msg.name);
+          this.postReferences();
+          return;
+        case "references_refresh":
+          await svc.refreshReference(msg.name);
+          this.postReferences();
+          return;
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      error("reference handler failed:", err);
+      await this.view?.webview.postMessage({
+        type: "config_error",
+        message,
+      } satisfies HostToWebviewMessage);
+    }
+  }
+
+  /** v1.2.2：把当前 reference 列表快照推给 webview（ReferenceTab 渲染）。 */
+  private postReferences(): void {
+    const states = this.referenceNavigationService?.getStateList() ?? [];
+    void this.view?.webview.postMessage({
+      type: "references_list",
+      references: states.map((s) => ({
+        name: s.name,
+        type: s.type,
+        displayPath: s.displayPath,
+        description: s.description,
+        status: s.status,
+        ...(s.origin ? { origin: s.origin } : {}),
+      })),
+    } satisfies HostToWebviewMessage);
+  }
+
+  /**
    * 销毁当前 runtime + bash 终端，使下一条消息以最新配置重建 runtime。
    * v0.21：写配置后不热重载，统一靠 dispose 重建生效。
    */
@@ -1176,6 +1331,13 @@ export class WarpcodeViewProvider implements vscode.WebviewViewProvider {
     button { background: var(--btn-bg); color: var(--btn-fg); border: 0; padding: 4px 10px; border-radius: 2px; cursor: pointer; font-size: 12px; }
     button:hover { background: var(--btn-hover); }
     button.secondary { background: transparent; color: var(--fg); border: 1px solid var(--border); }
+    /* 禁用按钮：灰化 + cursor 提示，让用户清楚看到点击不会触发（form 校验未通过 / busy 中）。 */
+    button:disabled, button[disabled] { opacity: 0.45; cursor: not-allowed; background: var(--btn-bg); }
+    button:disabled:hover, button[disabled]:hover { background: var(--btn-bg); }
+    button.secondary:disabled, button.secondary[disabled] { opacity: 0.4; color: var(--fg); }
+    /* 表单下方说明文字：默认灰；warn 变红——被 ReferenceSection 等 form 用来标记校验失败。 */
+    .hint { font-size: 12px; opacity: 0.7; margin: 4px 0; }
+    .hint.warn { color: var(--error); opacity: 1; }
     /* 标题栏 */
     .chat-header { display: flex; align-items: center; justify-content: space-between; padding: 6px 12px; border-bottom: 1px solid var(--border); }
     .icon-btn { font-size: 11px; padding: 2px 8px; position: relative; }

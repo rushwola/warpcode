@@ -171,6 +171,7 @@ warpcode config show
 | `projectIndex`（v1.2） | `true` | 不构建文件索引，不注册 `find_file`（热生效） |
 | `projectOverview`（v1.2） | `true` | 不注入项目全貌静态段，不注册 `project_overview`（热生效） |
 | `lspDiagnostics`（v1.2） | `true` | 不注册 `lsp_diagnostics` 工具、不注入每轮 `<workspace_diagnostics>` 段；**不影响** v1.1 编辑后诊断（由 `lsp` 开关控制）（热生效） |
+| `references`（v1.2.2） | `false` | 不挂载 reference（关闭后写工具无 reference 可拒），但 `~/.warpcode/repos/` 缓存保留（重开复用） |
 
 > v1.2 三个开关（`projectIndex` / `projectOverview` / `lspDiagnostics`）在 VSCode 设置页或配置文件修改后**即时热生效**：host 调 `ProjectNavigationService.reloadFromConfig()` 按新开关启停索引轮询 / 注册注销工具 / 重建静态段，无需重建 runtime、无需重启扩展。另外三个仍按 v1.1.1 惯例"下一条消息生效"。
 
@@ -284,6 +285,46 @@ VSCode 设置页的 **Project config → Language servers** 提供勾选内置 s
 - `enabled: false` 保留配置但不连接。
 - 项目级 server（项目 `warpcode.jsonc` 或 `.mcp.json`）首次连接需信任审批；全局配置和 `.mcp.json` 合并规则见 [MCP 信任模型](mcp.md#信任模型为什么第一次要审批)。
 - MCP 工具默认延迟加载（经 `tool_search` 按需取 schema），`runtime` 两个阈值控制自适应行为。
+
+### References（v1.2.2 跨项目挂载）
+
+> 让 agent 在**当前 workspace** 里能透明访问外部目录（本地路径或 git 仓库）。**reference 是只读的**：任何 PermissionMode（包括 `bypassPermissions`）都不能放行写操作。详细使用场景与安全说明见 [references.md](usage/references.md)。
+
+`features.references` 开关为 `true` 时注册 reference 挂载机制。`references` 数组段每条：
+
+| 字段 | 必填 | 含义 |
+|---|---|---|
+| `name` | ✓ | kebab-case 标识，在 `@<name>/...` 路径语法里使用 |
+| `type` | ✓ | `"local"` / `"git"` |
+| `path` | local | 绝对路径或相对 workspace 根的路径 |
+| `url` | git | HTTPS / SSH / `github:owner/repo` / `owner/repo` 四种格式 |
+| `branch` | git | 缺省 `"main"` |
+| `description` | ✗ | 决定是否注入 `<available_references>` 段；缺失 = 不注入但不拒权限 |
+| `hidden` | ✗ | 预留，本期不参与过滤 |
+
+最小示例：
+
+```jsonc
+{
+  "features": { "references": true },
+  "references": [
+    {
+      "name": "sdk",
+      "type": "local",
+      "path": "../shared-sdk",
+      "description": "内部 SDK"
+    },
+    {
+      "name": "design-system",
+      "type": "git",
+      "url": "https://github.com/org/design-system.git",
+      "description": "前端设计系统"
+    }
+  ]
+}
+```
+
+合并语义：按 `name` 字段级 patch（与 `lsp.servers` 同形态），项目级覆盖全局级。
 
 ### 校验原则
 

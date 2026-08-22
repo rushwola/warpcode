@@ -35,12 +35,14 @@ import {
   type ConfigScope,
   type LspServerConfig,
   type McpServerConfig,
+  type ReferenceConfig,
   type ResolvedConfig,
   type ResolvedLspConfig,
   type ResolvedLspServerConfig,
   type ResolvedMcpConfig,
   type ResolvedMcpServerConfig,
   type ResolvedProviderConfig,
+  type ResolvedReference,
 } from "./types.js";
 
 export type LoadConfigOptions = {
@@ -85,6 +87,9 @@ export function loadConfig(options: LoadConfigOptions = {}): ResolvedConfig {
     ...(merged.webSearch ? { webSearch: merged.webSearch } : {}),
     mcp,
     lsp,
+    // v1.2.2：references 数组形态归一（git branch 已默认 "main"）；path 在 ReferenceService
+    // 启动时 resolve 为绝对路径（loader 不做文件系统探测，避免启动卡顿）。
+    references: resolveReferences(merged.references),
   };
 
   validateModelRefs(config);
@@ -334,6 +339,41 @@ function resolveProviders(merged: MergedConfig, authPath: string | undefined, qu
   return result;
 }
 
+/**
+ * 把合并后的 ReferenceConfig 归一为 ResolvedReference（v1.2.2）。
+ *
+ * 主要做：
+ * - local/git 形态分支处理
+ * - description / hidden 缺省值填充
+ * - git branch 兜底（schema 已默认 "main"，这里再守一道）
+ *
+ * 不做：
+ * - path 不在 loader 阶段 resolve（留到 ReferenceService 启动时），避免启动卡文件系统探测
+ * - URL 不做 git 探测，ReferenceService.materializeGitRef() 会做并报告错误
+ */
+function resolveReferences(refs: ReferenceConfig[] | undefined): ResolvedReference[] {
+  if (!refs || refs.length === 0) return [];
+  return refs.map((ref) => {
+    if (ref.type === "local") {
+      return {
+        name: ref.name,
+        type: "local",
+        path: ref.path,
+        description: ref.description ?? null,
+        hidden: ref.hidden ?? false,
+      };
+    }
+    return {
+      name: ref.name,
+      type: "git",
+      url: ref.url,
+      branch: ref.branch ?? "main",
+      description: ref.description ?? null,
+      hidden: ref.hidden ?? false,
+    };
+  });
+}
+
 /** 校验所有 model 引用都能解析到已知 provider（凭证惰性失败，到真正使用时才抛）。 */
 function validateModelRefs(config: ResolvedConfig): void {
   const refs: Array<{ ref: string; where: string }> = [];
@@ -374,6 +414,7 @@ function applyEnvOverrides(merged: MergedConfig): void {
   if (env.WARPCODE_DISABLE_PROJECT_INDEX === "1") merged.features.projectIndex = false;
   if (env.WARPCODE_DISABLE_PROJECT_OVERVIEW === "1") merged.features.projectOverview = false;
   if (env.WARPCODE_DISABLE_LSP_DIAGNOSTICS === "1") merged.features.lspDiagnostics = false;
+  if (env.WARPCODE_DISABLE_REFERENCES === "1") merged.features.references = false;
 
   if (env.WARPCODE_CONTEXT_WINDOW?.trim()) {
     const n = parseInt(env.WARPCODE_CONTEXT_WINDOW, 10);

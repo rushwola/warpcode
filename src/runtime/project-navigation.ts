@@ -50,6 +50,12 @@ export interface ProjectNavigationService {
 
   /** find_file 经 businessContext 使用的窄查询接口；projectIndex 关时返回 undefined。 */
   getIndexSearcher(): ProjectIndexSearcher | undefined;
+  /**
+   * v1.2.2 (PR-4)：返回 ProjectIndexService 完整实例，供 ReferenceNavigationService
+   * 调 attachReference/detachReference 让 find_file 跨 reference 根搜。
+   * projectIndex 关时返回 undefined。
+   */
+  getProjectIndex?(): ProjectIndexService | undefined;
   /** 静态段/工具用的 overview 服务；projectOverview 关时返回 undefined。 */
   getOverview(): ProjectOverviewService | undefined;
   /** 每轮动态诊断段注入器；lspDiagnostics 关时返回 undefined。 */
@@ -182,6 +188,14 @@ export function createProjectNavigationService(cwd: string): ProjectNavigationSe
     },
 
     getIndexSearcher() {
+      return index ?? undefined;
+    },
+    /**
+     * v1.2.2 (PR-4)：返回 ProjectIndexService 完整实例。ReferenceNavigationService
+     * 用它调 attachReference/detachReference 让 find_file 跨 reference 根。
+     * projectIndex 关闭时返回 undefined。
+     */
+    getProjectIndex() {
       return index ?? undefined;
     },
     getOverview() {

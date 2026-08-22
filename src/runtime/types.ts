@@ -290,6 +290,18 @@ export interface RuntimeEvents extends Record<string, unknown[]> {
    * UI 据此渲染状态栏 chip 和设置页徽标；error 视图带 installHint。
    */
   lspServerStatus: [view: import("../lsp/types.js").LspServerView];
+
+  // ── v1.2.2 reference 事件 ──────────────────────────────────────────────
+  /**
+   * reference 列表快照变化（add/remove/refresh 后）。
+   *
+   * 与 lspServerStatus 同形态：snapshot push 而不是 delta；reference 数量小、整体性强、
+   * 刷新频次低（手动触发 + 5 分钟定时），snapshot 更简单。
+   *
+   * payload 是 ReferenceState[]（脱敏视图，不含 absDir 安全敏感路径），由 VSCode
+   * webview provider 透传到 ReferenceTab。
+   */
+  referencesChanged: [states: import("../references/types.js").ReferenceState[]];
 }
 
 /**
@@ -358,6 +370,12 @@ export type CreateRuntimeOptions = {
    * close 时销毁。
    */
   projectNavigationService?: import("./project-navigation.js").ProjectNavigationService;
+  /**
+   * v1.2.2：跨项目 reference 常驻服务（find_file 多根 + LSP multi-root + permission gate）。
+   * 与 projectNavigationService 同形态——宿主激活时构造、createRuntime 透传、close 时
+   * detach（不自销）。features.references=false 时宿主不构造，传 undefined；CLI 也不传。
+   */
+  referenceNavigationService?: import("./reference-navigation.js").ReferenceNavigationService;
 };
 
 /**

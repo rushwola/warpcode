@@ -221,7 +221,10 @@ const RISK_ORDER: Record<BashRiskLevel, number> = {
  * 兜底：如果所有段都无法识别（未知命令），保守归到 workspace_write（需要确认），
  * 而不是 read_only——未知命令不应被默认当作安全。
  */
-export function classifyBashCommand(command: string): BashRiskLevel {
+export function classifyBashCommand(
+  command: string,
+  options?: { allowedExternalRoots?: readonly string[] },
+): BashRiskLevel {
   const segments = splitSubcommands(command);
 
   if (segments.length === 0) {
@@ -247,7 +250,35 @@ export function classifyBashCommand(command: string): BashRiskLevel {
     }
   }
 
-  return highest ?? "workspace_write";
+  let result = highest ?? "workspace_write";
+
+  /**
+   * v1.2.2 reference-aware 叠加检查：命令若"写"reference 根目录，
+   * 升级为 dangerous——与 dangerous bash 同级硬边界，bypassPermissions 也不放行。
+   *
+   * 只对原本就不是 read_only 的命令升级（read_only 命令如 cat/ls 提到 reference 路径
+   * 是合法的，不应升级）。PermissionGate.checkReferenceViolation 还会做精确 path 匹配
+   * 做最后兜底（PR-3 双重保险）。
+   */
+  const allowedRoots = options?.allowedExternalRoots ?? [];
+  if (
+    allowedRoots.length > 0
+    && result !== "read_only"
+    && commandInvolvesReferencePath(command, allowedRoots)
+  ) {
+    result = "dangerous";
+  }
+
+  return result;
+}
+
+/** 简单子串扫描：command 里出现任一 reference absDir 即视为命中。 */
+function commandInvolvesReferencePath(command: string, allowedRoots: readonly string[]): boolean {
+  for (const refAbs of allowedRoots) {
+    if (refAbs === "") continue;
+    if (command.includes(refAbs)) return true;
+  }
+  return false;
 }
 
 /** 取两个风险等级里更高的那个。 */

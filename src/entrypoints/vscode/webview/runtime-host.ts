@@ -31,6 +31,7 @@ import type {
   McpElicitationRequest,
 } from "../../../runtime/types.js";
 import type { McpToolDescriptor, LspServerView } from "../../../runtime/index.js";
+import type { ReferenceNavigationService } from "../../../runtime/index.js";
 import type { UiSettings } from "../ui-settings.js";
 
 /** UI 设置在消息中传输的格式（与 UiSettings 同形，这里单独定义是为了
@@ -97,7 +98,7 @@ export type HostToWebviewMessage =
        * 运行时实际选中模型以 model_changed 消息为准，这里只提供下拉选项。
        */
       models: Array<{ ref: string; providerId: string; modelId: string; upstreamModelId: string; providerName: string; modelName?: string; hasCredential: boolean }>;
-      features: { memory: boolean; todo: boolean; hooks: boolean; projectInstructions: boolean; webSearch: boolean; lsp: boolean; projectIndex: boolean; projectOverview: boolean; lspDiagnostics: boolean };
+      features: { memory: boolean; todo: boolean; hooks: boolean; projectInstructions: boolean; webSearch: boolean; lsp: boolean; projectIndex: boolean; projectOverview: boolean; lspDiagnostics: boolean; references: boolean };
       /** v1.1.1：配置里声明的默认权限模式（permissions.defaultMode，未设置时内核回落 default）。 */
       permissionMode: PermissionMode;
       projectConfigPath: string;
@@ -152,6 +153,22 @@ export type HostToWebviewMessage =
    * 状态栏/面板据此渲染 ⏳/✓/✗ 与失败原因、installHint、progressTitle。
    */
   | { type: "lsp_servers"; servers: LspServerView[] }
+  /**
+   * v1.2.2 reference 列表快照（每次 add/remove/refresh 后下发）。
+   *
+   * ReferenceTab 渲染列表与状态徽标；UI 不感知 absDir 安全敏感路径。
+   */
+  | {
+      type: "references_list";
+      references: Array<{
+        name: string;
+        type: "local" | "git";
+        displayPath: string;
+        description: string | null;
+        status: "ready" | "loading" | { kind: "error"; message: string } | { kind: "behind"; commits: number };
+        origin?: { url: string; branch: string };
+      }>;
+    }
   /**
    * 宿主请求 webview 切换顶层视图（chat/settings/history/mcp）。
    * 用于原生 UI（LSP 状态栏 quick pick 的"Configure in settings…"）跳转到设置页。
@@ -242,7 +259,26 @@ export type WebviewToHostMessage =
    * 用 requestId 关联返回（与 permission_response / mcp_elicitation_response 同形态）。
    * 失败 / 越界文件应让 prompt 收到空数组（不抛错）。
    */
-  | { type: "find_file_search"; requestId: string; query: string; limit?: number };
+  | { type: "find_file_search"; requestId: string; query: string; limit?: number }
+  // ── v1.2.2 reference 管理面 ──
+  // 拉取当前已挂载 reference 列表（面板打开时拉取）。
+  | { type: "references_list" }
+  // 新增 reference：host 写入 warpcode.jsonc 并触发 attachReference。
+  | {
+      type: "references_add";
+      payload: {
+        name: string;
+        type: "local" | "git";
+        path?: string;
+        url?: string;
+        branch?: string;
+        description?: string;
+      };
+    }
+  // 移除 reference：host 从 warpcode.jsonc 删除并 detach。
+  | { type: "references_remove"; name: string }
+  // 立即刷新 reference（fetch + reset）；name 缺省 = 全部。
+  | { type: "references_refresh"; name?: string };
 
 export class VscodeRuntimeHost {
   private runtime: AgentRuntime | undefined;
@@ -293,6 +329,17 @@ export class VscodeRuntimeHost {
    */
   private readonly projectNavigationService: ProjectNavigationService | undefined;
   /**
+   * v1.2.2 reference 跨项目：扩展级常驻服务。同形态——扩展激活时构造，
+   * createRuntime 透传；close 只 detach。ReferenceTab 通过 runtime-host 调用
+   * addReference / removeReference / refreshReference / listReferences。
+   */
+  private readonly referenceNavigationService: ReferenceNavigationService | undefined;
+  /**
+   * v1.2.2 (PR-6 bugfix)：reference 状态订阅已迁到 provider.handleReferenceMessage，
+   * 这里不再订阅，避免重复推送 + 内存泄漏。字段保留只为显示原本职责（在 dispose 里也不再调）。
+   */
+  private referenceChangeUnsub: (() => void) | null = null;
+  /**
    * v1.0 MCP：待应答的 elicitation 表单，keyed by requestId。respond 回调由 runtime 持有，
    * 不能跨 postMessage 序列化；webview 提交时 host 按 requestId 找回并调用。
    */
@@ -313,6 +360,7 @@ export class VscodeRuntimeHost {
       mcpService?: McpService;
       lspService?: LspService;
       projectNavigationService?: ProjectNavigationService;
+      referenceNavigationService?: ReferenceNavigationService;
     },
   ) {
     this.resumeSessionId = options?.resumeSessionId;
@@ -321,6 +369,7 @@ export class VscodeRuntimeHost {
     this.mcpService = options?.mcpService;
     this.lspService = options?.lspService;
     this.projectNavigationService = options?.projectNavigationService;
+    this.referenceNavigationService = options?.referenceNavigationService;
     // resume 以历史记录为准，忽略预选值。
     if (!options?.resumeSessionId) {
       this.initialModelRef = options?.initialModelRef;
@@ -352,7 +401,14 @@ export class VscodeRuntimeHost {
           lspService: this.lspService,
           // v1.2：复用扩展级常驻项目导航服务（find_file 索引 / overview / 诊断注入器）。
           projectNavigationService: this.projectNavigationService,
+          // v1.2.2 reference 常驻服务（features.references=false 时为 undefined）。
+          referenceNavigationService: this.referenceNavigationService,
         });
+
+        // v1.2.2 (PR-6 bugfix)：reference 状态订阅已统一到 provider.handleReferenceMessage
+        // （provider 持有 service 引用并订阅 onChange）。此处不再重复订阅——否则
+        // reference 状态变化时 webview 会收到两份 references_list 推送，且 host 销毁时
+        // 释放不及时会内存泄漏。reference 状态变化不需要 runtime，所以不走 host 这层。
         // 应用启动前的预选模型/权限模式。必须在 attachEventListeners 之前：此时切换不会
         // 被转发成事件，随后的 seed 消息直接读回切换后的值，UI 不会先闪默认再被覆盖。
         if (this.initialModelRef) {
@@ -570,7 +626,17 @@ export class VscodeRuntimeHost {
         });
         return;
       }
+
+      // ── v1.2.2 reference 管理面 ─────────────────────────────────
+      // v1.2.2 (PR-6 bugfix)：references_* 消息已迁到 provider.handleReferenceMessage，
+      // 这里不再 dispatch——reference 状态不依赖 runtime，把 dispatch 放在需要 model
+      // 配置才能创建的 host 里会让"还没发过消息就改 reference 配置"的消息被 silently 丢。
     }
+  }
+
+  /** v1.2.2 (PR-6 bugfix deprecated)：保留方法体仅为不破坏测试 mock；线上无 caller。 */
+  postReferences(): void {
+    // 由 provider 统一推送（详见 VscodeWebviewProvider.postReferences）。
   }
 
   /**
@@ -696,6 +762,7 @@ export class VscodeRuntimeHost {
       respond({ action: "cancel" });
     }
     this.pendingElicitations.clear();
+    // v1.2.2 (PR-6 bugfix)：reference 订阅已迁到 provider，这里无需释放。
     void this.runtime?.close();
     this.runtime = undefined;
   }
@@ -841,6 +908,11 @@ export class VscodeRuntimeHost {
       if (match) {
         this.postMessage({ type: "mcp_tools_changed", serverId, tools: match.tools });
       }
+    });
+
+    // v1.2.2：reference 列表变化时推 webview 刷新（add/remove/refresh 后）。
+    runtime.events.on("referencesChanged", () => {
+      this.postReferences();
     });
     runtime.events.on("mcpElicitationRequested", (request, respond) => {
       // respond 是不可序列化的回调，留在 host 侧等 webview 回传 requestId。

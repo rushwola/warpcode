@@ -949,14 +949,14 @@ v1.2 scope 较大，拆成三个递进版本发布。**每个版本独立可交�
 
 **验收**：搜索结果"懂用户"——最近编辑/访问的文件排前面；VSCode 里 agent 知道用户在看哪个文件；grep 不再返回无优先级的几百条。
 
-#### v1.2.2 — Reference 跨项目（约 1-2 周）
+#### v1.2.2 — Reference 跨项目（约 1-2 周）✅ 已完成
 
-- 🔧 第 5 层全部：local + git reference、external_directory 权限、git 缓存、prompt 段
-- 🔧 reference 目录接入 FileIndex 和 LSP
-- 🔧 VSCode 设置页 Reference 管理 UI（加/删/刷新/看缓存状态）
-- 🔧 完整文档：使用场景、权限模型、安全说明
+- ✅ 第 5 层全部：local + git reference、external_directory 权限、git 缓存、prompt 段
+- ✅ reference 目录接入 FileIndex 和 LSP（multi-root workspaceFolders）
+- ✅ VSCode FeaturesTab.ReferenceSection 管理 UI（加/删/刷新/看状态徽标）
+- ✅ 完整文档：使用场景、权限模型、安全说明（[configuration.md](usage/configuration.md#references)、[references.md](usage/references.md)）
 
-**验收**：配置 `references` 后，agent 能透明搜索和 LSP 查询引用目录；reference 目录不可写；关掉 `features.references` 后白名单和 prompt 段立即消失，缓存保留。
+**验收**：配置 `references` 后，agent 能透明搜索和 LSP 查询引用目录；reference 目录不可写（任何 PermissionMode 包括 bypassPermissions 硬 deny）；关掉 `features.references` 后白名单和 prompt 段立即消失，git 缓存保留（`~/.warpcode/repos/`）。
 
 > 这个顺序保证：即使 v1.2.1/v1.2.2 因为任何原因延期，v1.2.0 本身就是一个完整、实用、不半成品的"项目导航"版本。Reference 不被砍，只是排到第三个小版本做扎实。
 

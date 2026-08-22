@@ -74,12 +74,14 @@ export async function createRuntime(
   // VSCode 传入常驻项目导航服务（v1.2）：find_file 索引 / overview / 诊断注入器跨 runtime
   // 复用，reloadFromConfig 按三个 feature 开关热切换，bootstrap 只 attach 不销毁。
   const sharedProjectNavigationService = options.projectNavigationService;
+  const sharedReferenceNavigationService = options.referenceNavigationService;
   const deps = await createAppDependencies(
     cwd,
     options.hostServices,
     sharedMcp,
     sharedLspService,
     sharedProjectNavigationService,
+    sharedReferenceNavigationService,
   );
   const sessionResult = options.resumeSessionId
     ? await prepareResumeSession(options.resumeSessionId, deps, cwd)
@@ -143,6 +145,10 @@ export type {
   LspServerConfig,
   ResolvedLspConfig,
   ResolvedLspServerConfig,
+  ReferenceConfig,
+  LocalReferenceConfig,
+  GitReferenceConfig,
+  ResolvedReference,
 } from "./config.js";
 export { BUILTIN_LSP_SERVER_IDS } from "./config.js";
 
@@ -191,6 +197,14 @@ export type {
   ProjectNavigationService,
   ProjectNavigationAttachment,
 } from "./project-navigation.js";
+
+// v1.2.2 reference 跨项目常驻服务（VSCode 激活即建，跨 runtime 复用；features.references
+// 关闭时仍可复用但无 reference 挂载）。设置页加/删/refresh 通过 runtime-host 转发到 service。
+export { createReferenceNavigationService } from "./reference-navigation.js";
+export type {
+  ReferenceNavigationService,
+  ReferenceNavigationAttachment,
+} from "./reference-navigation.js";
 
 // v1.2.1 grep 引擎抽象（ripgrep 系统 / @vscode/ripgrep / 纯 JS 流式 fallback）。
 // 入口层不应直接 require 内核——本 re-export 是 grep 工具对外的窄接口。

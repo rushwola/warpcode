@@ -15,7 +15,8 @@
 import { parse, printParseErrorCode, type ParseError } from "jsonc-parser";
 import { WarpcodeError } from "../utils/errors.js";
 import { parsePermissionConfig } from "../permissions/config.js";
-import { BUILTIN_LSP_SERVER_IDS, PROVIDER_ID_PATTERN } from "./types.js";
+import { BUILTIN_LSP_SERVER_IDS, PROVIDER_ID_PATTERN, REFERENCE_NAME_PATTERN } from "./types.js";
+import { readReferences } from "../references/schema.js";
 import type {
   Config,
   ConfigValidationError,
@@ -41,6 +42,7 @@ const TOP_LEVEL_FIELDS = [
   "webSearch",
   "mcp",
   "lsp",
+  "references",
 ] as const;
 
 const PROVIDER_FIELDS = ["name", "api", "baseURL", "env", "request", "models"] as const;
@@ -57,6 +59,7 @@ const FEATURES_FIELDS = [
   "projectIndex",
   "projectOverview",
   "lspDiagnostics",
+  "references",
 ] as const;
 const RUNTIME_FIELDS = ["contextWindow", "shell", "contextDebug"] as const;
 const AGENT_FIELDS = ["model"] as const;
@@ -141,6 +144,10 @@ export function validateConfig(raw: unknown): { config: Config; errors: ConfigVa
 
   if (raw.lsp !== undefined) {
     config.lsp = readLsp(raw.lsp, errors);
+  }
+
+  if (raw.references !== undefined) {
+    config.references = readReferences(raw.references, errors);
   }
 
   return { config, errors };
@@ -755,6 +762,13 @@ function readWebSearch(value: unknown, errors: ConfigValidationError[]): WebSear
 
   return config;
 }
+
+/**
+ * 校验并读取 references 数组（v1.2.2）。
+ *
+ * 实现已迁至 `src/references/schema.ts` 的 `readReferences`；本文件顶部已 import 调用。
+ * 这里仅留文档占位，避免迁移被误以为是"未实现"。
+ */
 
 function rejectUnknownFields(
   value: Record<string, unknown>,

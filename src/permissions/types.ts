@@ -42,6 +42,17 @@ export type PermissionRule = {
   behavior: PermissionBehavior;
   /** v0.5 先预留更细粒度匹配字段，后续可用于 bash command 或 path 匹配。 */
   pattern?: string;
+  /**
+   * v1.2.2：reference 目录白名单（绝对路径 glob）。
+   *
+   * 仅对读类工具（read_file / list_files / grep 等）生效；写类工具的硬 deny 由
+   * PermissionGate.checkReferenceViolation() 在 dangerous/rule 短路之前独立判断，
+   * **不走 rule 路径**——reference 写是硬安全边界（与 dangerous bash 同级），
+   * 任何 PermissionMode（包括 bypassPermissions）都不能把它降级为 allow。
+   *
+   * 此字段供用户配置；ReferenceService 在 attach 时按 attached refs 动态注入默认 allow。
+   */
+  externalDirectory?: string[];
 };
 
 export type PermissionModeConfig = {
