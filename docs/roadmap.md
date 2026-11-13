@@ -1,4 +1,4 @@
-> 当前状态：v1.2.2 Reference 跨项目已完成（v0.0 ~ v1.2.2 全部落地）。下一站 v1.3 Plugin System。
+> 当前状态：v1.2.2 已完成（v0.0 ~ v1.2.2 全部落地）。v1.x 已冻结，后续全面转向 v2.0 经络式 Harness 架构，详见 [roadmap-v2.md](roadmap-v2.md)。
 
 # Warpcode 产品迭代规划
 
@@ -191,6 +191,8 @@ Warpcode 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 
 ## v1.x → v2.0 中长期路线
 
+> **v1.x 已冻结**（v1.2.2 为最后版本）。v1.3 / v1.4 / v1.5 / v1.6 原规划不再推进，后续所有架构演进全面转向 v2.0 经络式 Harness 架构（见 [roadmap-v2.md](roadmap-v2.md)）。下表保留作为历史记录。
+
 排序原则：**先做杠杆最高的（让 agent 能力倍增），再做体验打磨和安全加固**。
 
 | 版本 | 名称 | 状态 | 一句话 |
@@ -205,7 +207,7 @@ Warpcode 采用渐近式迭代路线：每一阶段只解决一个核心问题�
 | v1.4 | IDE Integration 深化 | 规划 | 编辑器工作流深化 + LSP 写操作 |
 | v1.5 | Advanced Orchestration | 规划 | 复杂 agent 协作 |
 | v1.6 | OS-level Shell Sandbox | 规划 | 系统级安全加固 |
-| v2.0 | Local Coding Agent | 规划 | 稳定总和 |
+| v2.0 | 经络式 Harness 架构 | 规划 | 内核插件化 + web 为主界面，详见 [roadmap-v2.md](roadmap-v2.md) |
 
 ### v1.0 MCP 支持 ✅
 
