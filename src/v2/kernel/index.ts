@@ -17,7 +17,7 @@ export { AcupointNotFoundError, CycleDependencyError, MeridianAbortError, Meridi
 export { DEPTH_SAVE_STACK, LOCATOR_SNAPSHOT, MERIDIAN_DEPTH, MERIDIAN_RECURSION, ROOT_MERIDIAN } from "./types.js";
 export type {
   AssemblyHandle, Awaitable, Disposer, FlightRef, Kernel as KernelContract, KernelEvents,
-  KernelLogger, NeedleHandler, NeedleKind, Plugin, PluginContext, Qi, SegmentHandler,
+  KernelLogger, MountedInfo, NeedleHandler, NeedleKind, Plugin, PluginContext, Qi, SegmentHandler,
   ServiceFactory, ServiceLocator, ServiceOptions, TurnState,
 } from "./types.js";
 

@@ -4,6 +4,8 @@
  */
 // type-only 环形导入：event-bus 同时导入本文件的 KernelEvents，类型编译期擦除，无运行时环。
 import type { TypedEventBus } from "./event-bus.js";
+// type-only 环形导入：scope 反过来导入本文件的 Disposer，同样编译期擦除，无运行时环。
+import type { EffectSnapshot } from "./scope.js";
 
 /** 可撤销资源：插件卸载时由 EffectScope 逆序调用，允许异步清理。 */
 export type Disposer = () => void | Promise<void>;
@@ -152,11 +154,25 @@ export interface Plugin {
   setup(ctx: PluginContext): Awaitable<void>;
 }
 
+/** 已挂载插件的只读诊断视图（α2 listMounted 用）。 */
+export interface MountedInfo {
+  /** 插件名（Plugin.name）。 */
+  name: string;
+  /** 该插件 EffectScope 当前托管的资源诊断快照（α1 effects() 已产出）。 */
+  effects: EffectSnapshot[];
+}
+
 /** 内核对外契约；入口层未来只经此接口与 v2 交互。 */
 export interface Kernel {
   createPlugin(name: string, setup: (ctx: PluginContext) => Awaitable<void>): Plugin;
   mount(plugin: Plugin): Promise<void>;
   unmount(plugin: Plugin): Promise<void>;
+  /**
+   * 只读装配查询：当前已 mount 的插件及其资源快照，顺序即 mount 顺序。
+   * 每次返回新数组（浅拷贝），调用方改不到内核状态；不暴露 Plugin 对象与卸载句柄，
+   * 卸载只走 unmount/loader 编排，防止入口绕过装配清单直接操作内核。
+   */
+  listMounted(): readonly MountedInfo[];
   /** 取 turn 级装配快照句柄。 */
   snapshot(): AssemblyHandle;
   /**

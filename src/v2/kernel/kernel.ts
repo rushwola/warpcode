@@ -10,6 +10,7 @@ import type {
   Kernel as KernelContract,
   KernelEvents,
   KernelLogger,
+  MountedInfo,
   Plugin,
   PluginContext,
   Qi,
@@ -88,6 +89,15 @@ export class Kernel implements KernelContract {
     this.mounted.delete(plugin);
     await scope.dispose();
     this.events.emit("plugin:unmounted", { name: plugin.name });
+  }
+
+  listMounted(): readonly MountedInfo[] {
+    // Map 插入序即 mount 序；展开成新数组、effects() 也每次返回新数组，
+    // 双重拷贝保证调用方的任何 mutate 都写不回内核状态，且不暴露 Plugin 对象本身。
+    return [...this.mounted.entries()].map(([plugin, scope]) => ({
+      name: plugin.name,
+      effects: scope.effects(),
+    }));
   }
 
   async preheat(...keys: string[]): Promise<void> {
