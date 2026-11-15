@@ -29,6 +29,7 @@ import { runConfigCommand } from "./entrypoints/cli/config/run.js";
 import { parseConfigSubcommand, resolveCwd } from "./entrypoints/cli/config/parser.js";
 import { runMcpCommand } from "./entrypoints/cli/mcp/run.js";
 import { parseMcpSubcommand } from "./entrypoints/cli/mcp/parser.js";
+import { runReplV2 } from "./entrypoints/repl-v2/repl.js";
 import { WarpcodeError } from "./utils/errors.js";
 
 async function main(): Promise<void> {
@@ -49,6 +50,13 @@ async function main(): Promise<void> {
     const cwd = resolveCwd(rawArgs);
     const exitCode = await runMcpCommand(parseMcpSubcommand(rawArgs.slice(1), cwd));
     process.exitCode = exitCode;
+    return;
+  }
+
+  // `warpcode v2`：v2 经络人体的 headless REPL（α2 实验面）。
+  // 与 config/mcp 同级早拦截：v2 自带装配/配置栈，不走 v1 preflight 与 session parser。
+  if (rawArgs[0] === "v2") {
+    process.exitCode = await runReplV2({ root: process.cwd() });
     return;
   }
 
