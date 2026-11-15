@@ -1,0 +1,85 @@
+/**
+ * mou（谋）段：一次 LLM 流式推理，中脉六段里唯一的"思考"环节。
+ *
+ * 职责：
+ * 1. 经 llm 脏腑把 qi.messages 发往模型，abort 信号透传到底层请求（中断全链路）；
+ * 2. for-await 消费五类 LlmStreamEvent：text_delta 边收边投影（UI 实时显示）、
+ *    tool_call_done 收集、message_done 取完整消息、usage 暂存给 he 段结算、
+ *    error 显式转抛（关键：v1 provider 的流错误是 yield 事件而不是 throw，
+ *    不转抛就会带着半成品 decision 假成功）；
+ * 3. 组装 AssistantDecision 写回 qi.decision，供 xing/fu 段消费。
+ *
+ * α2 不做 v1 的"中断时用累积文本伪造消息"（stage §8.2）：abort 即抛
+ * MeridianAbortError，链上后续段全部不执行，sessions 只保留已完整落桶的消息。
+ */
+import type {
+  LlmMessage,
+  LlmToolCallContent,
+} from "../../../../llm/provider.js";
+import { getToolCalls } from "../../../../llm/provider.js";
+import type { ProjectionBus } from "../../../contract/events.js";
+import type { TurnQi } from "../../../contract/qi.js";
+import { MeridianAbortError } from "../../../kernel/index.js";
+import type { LlmZang } from "../../core-zang/llm.js";
+
+/** 中脉名固定为 central；MeridianAbortError 需要带经络名，与 index.ts 常量保持一致。 */
+const CENTRAL_MERIDIAN = "central";
+
+export async function mouSegment(qi: TurnQi): Promise<void> {
+  const llm = qi.zang.llm as LlmZang;
+  const projection = qi.zang.projection as ProjectionBus;
+  const stream = llm.streamChat(qi.messages, { signal: qi.turn.abort });
+
+  /** message_done 携带的完整 assistant 消息；流结束仍缺失说明流不完整。 */
+  let message: LlmMessage | undefined;
+  /** block-level 工具调用事件；为空时再从完整消息兜底提取（对齐 v1 run-agent）。 */
+  const toolCallsFromEvents: LlmToolCallContent[] = [];
+
+  try {
+    for await (const event of stream) {
+      switch (event.type) {
+        case "text_delta":
+          // 投影在流外：总线订阅者异常被隔离，不会反噬 turn。
+          projection.emit("textDelta", { text: event.text });
+          break;
+        case "tool_call_done":
+          toolCallsFromEvents.push(event.toolCall);
+          break;
+        case "message_done":
+          message = event.message;
+          break;
+        case "usage":
+          // he 段结算时投影；暂存在气上而非直接发，保持"合段负责收尾"的分工。
+          qi.lastUsage = event.usage;
+          break;
+        case "error":
+          // provider 把网络/API 错误统一做成流事件（见 openai-compatible.ts），
+          // 这里显式转抛，turnRunner 据此走 turnError 分支而不是假成功。
+          throw event.error;
+      }
+    }
+  } catch (error) {
+    // 兼容两种 adapter 中断风格：signal abort 后停止 yield（正常结束流）或直接抛
+    // AbortError。只要信号已 abort，统一收敛成 MeridianAbortError 沿洋葱链上抛。
+    if (qi.turn.abort.aborted) throw new MeridianAbortError(CENTRAL_MERIDIAN);
+    throw error;
+  }
+
+  // 流正常耗尽但信号恰在收尾时 abort：内核只在 handler 边界查信号，
+  // 段内补这一次检查，把竞态收敛成与边界检查同构的中断错误。
+  if (qi.turn.abort.aborted) throw new MeridianAbortError(CENTRAL_MERIDIAN);
+
+  if (!message) {
+    throw new Error("谋段未收到 message_done 事件，LLM 流不完整");
+  }
+
+  // 事件优先、消息兜底：某些 provider 可能只在 message_done 里带 tool_call 块。
+  const toolCalls =
+    toolCallsFromEvents.length > 0 ? toolCallsFromEvents : getToolCalls(message);
+
+  qi.decision = {
+    message,
+    toolCalls,
+    textDeltaCompleted: true,
+  };
+}
