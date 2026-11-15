@@ -1,0 +1,26 @@
+{
+  // 用户 DIY 插件的独立 tsconfig 模板。
+  //
+  // 边界说明：插件源码在宿主工程的 include 之外，根 tsconfig 不编译它——这是有意的
+  // 边界（插件是外部代码，不进宿主的 tsc 构建）。运行时由 loader 的 esbuild 单独打包，
+  // 类型检查只服务编辑器与插件作者本地 `tsc --noEmit`。
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    // warpcode/kernel-types 只承载类型：插件必须以 `import type { ... }` 引用，
+    // esbuild 打包时 type-only 导入被整体擦除，产物里不存在任何内核运行时导入
+    // （loader 测试对构建产物有 grep 断言兜底）。
+    //
+    // 路径按本模板所在位置（templates/plugin/）相对仓库根书写；
+    // 复制到 .warpcode/plugins/<name>/ 后需改成 "../../../src/v2/kernel/index.ts"。
+    // RC1 发包后这里将切换为 node_modules/warpcode 的 .d.ts 入口。
+    "paths": {
+      "warpcode/kernel-types": ["../../src/v2/kernel/index.ts"]
+    }
+  },
+  "include": ["**/*.ts"]
+}

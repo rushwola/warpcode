@@ -1,0 +1,146 @@
+/**
+ * turn-runner 插件：中脉的驱动者，turn 状态机的唯一维护者。
+ *
+ * 内核只负责"跑一遍经络"，一个 turn 跑几遍、何时收 turn 是装配层的事——本插件
+ * 把 §8.1 生命周期落成 turnRunner 脏腑：互斥 → 快照 → 预热 → 造气 → while 跑中脉
+ * → 三分流收尾 → release。段体（base 插件）不做循环判断、不写 turn.state，
+ * 全部状态迁移收口在这里，避免状态机出现两个真相源。
+ *
+ * 它本身是普通插件：替换循环策略走同一套 mount/unmount（§8.3），
+ * kernel 经工厂入参显式注入，不经脏腑查找（驱动是内核的直接使用者，不是被依赖项）。
+ */
+import { MeridianAbortError } from "../../kernel/index.js";
+import type { Kernel, Plugin, TurnState } from "../../kernel/index.js";
+import type { ProjectionBus } from "../../contract/events.js";
+import { RuntimeBusyError, StepLimitError } from "../../contract/errors.js";
+import type { TurnQi } from "../../contract/qi.js";
+
+/** 空转保护：单 turn 最多跑多少遍中脉（§8.3，防 tool loop 失控）。 */
+export const DEFAULT_MAX_STEPS = 20;
+/** 中脉名，与 base 插件 CENTRAL_MERIDIAN 保持一致；驱动按名寻址。 */
+const CENTRAL_MERIDIAN = "central";
+
+export interface TurnRunnerZang {
+  /** 跑一个完整 turn；已有 turn 在跑时同步抛 RuntimeBusyError（async 下走 rejection）。 */
+  runTurn(userText: string): Promise<void>;
+  /** 中断当前 turn：abort 信号穿透到模型流与所有针/段边界；无 turn 时 no-op。 */
+  abortTurn(): void;
+  /** 是否有 turn 在飞（单 turn 互斥的外部观察面）。 */
+  readonly active: boolean;
+}
+
+export interface TurnRunnerOptions {
+  kernel: Kernel;
+  /** 测试可调小的步数上限；生产用 DEFAULT_MAX_STEPS。 */
+  maxSteps?: number;
+}
+
+export function createTurnRunnerPlugin(options: TurnRunnerOptions): Plugin {
+  const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
+
+  return {
+    name: "turn-runner",
+    setup(ctx) {
+      const kernel = options.kernel;
+      /** 互斥位：turn 级（非 step 级），整个 while 循环期间为 true。 */
+      let running = false;
+      /** 当前 turn 的中断控制器；turn 结束清回 undefined。 */
+      let controller: AbortController | undefined;
+      /** turnId 单调序号，确定性格式 turn-N，测试可直接断言。 */
+      let seq = 0;
+
+      const runner: TurnRunnerZang = {
+        get active() {
+          return running;
+        },
+        abortTurn() {
+          controller?.abort();
+        },
+        async runTurn(userText) {
+          // 互斥检查放在第一行：busy 时拒绝，绝不排队（v1 同语义）。
+          if (running) throw new RuntimeBusyError();
+          running = true;
+
+          seq += 1;
+          const turnId = `turn-${seq}`;
+          const ac = new AbortController();
+          controller = ac;
+          // turn 级装配快照：在飞期间任何 mount/unmount/replace 都不影响本 turn。
+          const handle = kernel.snapshot();
+
+          try {
+            // C3 硬要求：locator 同步读只返回已构造实例，先预热本 turn 全部依赖。
+            await kernel.preheat("projection", "llm", "sessions");
+            const projection = handle.zang.projection as ProjectionBus;
+
+            const qi: TurnQi = {
+              messages: [],
+              turn: { id: turnId, state: "running", abort: ac.signal },
+              step: { index: 0 },
+              zang: handle.zang,
+              userText,
+              results: [],
+            };
+
+            projection.emit("turnStarted", { turnId });
+            projection.emit("statusChanged", { state: "running" });
+
+            try {
+              // 神气相合循环：α2 里 xing 段会拦断 tool_calls，实际只跑一遍；
+              // continue 分支为 α3 工具脉预留，届时 tool result 回灌后再跑一遍中脉。
+              while (true) {
+                qi.step.index += 1;
+                if (qi.step.index > maxSteps) throw new StepLimitError(maxSteps);
+                await kernel.runMeridian(CENTRAL_MERIDIAN, qi);
+                if (qi.decision?.toolCalls.length) continue;
+                break;
+              }
+            } catch (error) {
+              // —— 三分流收尾 ——
+              if (error instanceof MeridianAbortError || ac.signal.aborted) {
+                // 信号兜底：mou 段已把流内 AbortError 收敛成 MeridianAbortError，
+                // 这里再判一次 signal，防未来新段体漏收敛。
+                finish(qi.turn, "aborting", projection);
+                projection.emit("turnAborted", { turnId });
+                return;
+              }
+              if (error instanceof StepLimitError) {
+                // 规格分歧记录：§8.3 文字写"emit turnError"，但 §9.1 事件表与
+                // TurnCompleteReason 契约给了 "step-limit"。按事件表实现——空转保护
+                // 是"带原因的正常收 turn"而非异常，UI 可据 reason 区分模型自停与 harness 截断。
+                finish(qi.turn, "done", projection);
+                projection.emit("turnComplete", { turnId, reason: "step-limit" });
+                return;
+              }
+              finish(qi.turn, "error", projection);
+              projection.emit("turnError", { turnId, error });
+              // 事件与异常双路投递：UI 走 turnError 投影，程序化 await 调用方
+              // （carrier dispatcher、测试）也能靠 rejection 感知失败。finally 仍保证 release。
+              throw error;
+            }
+
+            finish(qi.turn, "done", projection);
+            projection.emit("turnComplete", { turnId, reason: "normal" });
+          } finally {
+            // 快照句柄释放后，被替换下来的旧版脏腑才允许 dispose；互斥位无条件复位。
+            handle.release();
+            running = false;
+            controller = undefined;
+          }
+        },
+      };
+
+      // 驱动不 inject 任何脏腑：构造期无依赖，运行期经 kernel 快照自行解析。
+      ctx.service("turnRunner", () => runner);
+    },
+  };
+}
+
+/**
+ * 终态迁移的唯一写入口：同步气上的状态机字段并投影 statusChanged。
+ * 段体不许碰 turn.state，全部迁移收口于此，保证状态机只有一个维护者。
+ */
+function finish(turn: { state: TurnState }, state: TurnState, projection: ProjectionBus): void {
+  turn.state = state;
+  projection.emit("statusChanged", { state });
+}
