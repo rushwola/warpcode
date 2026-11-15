@@ -21,6 +21,15 @@
  *   - src/v2/kernel/ 不得 import src/ 下任何 v1 模块（内核零业务依赖）；
  *   - v1 代码暂不得 import src/v2/（α2 起由 base 插件单向引用）。
  *
+ * 规则三（v2 非内核白名单，v2.0-α2 起）：
+ *   - src/v2/ 下除 kernel/ 外的模块（contract/plugins/runtime）允许引用 v1，
+ *     但仅限叶子模块白名单（llm/、workspace/、shell/、config/auth/）；
+ *   - v2 内部互引放行；新增白名单准入需改本脚本（显式评审，不敞开 import v1）。
+ *
+ * 规则四（repl-v2 入口收紧，v2.0-α2 起）：
+ *   - src/entrypoints/repl-v2/ 只能 import src/v2/runtime/ 的 barrel 与本包同级模块
+ *     （如 render.js），与 v1 入口同型；v2/contract、v2/kernel 等内部目录一律不可见。
+ *
  * 发现违规则退出码 1，用于 typecheck / CI 拦截回归。
  *
  * Usage: node scripts/check-boundaries.mjs
@@ -66,6 +75,10 @@ const IMPORT_RE = /(?:import|export)\s+(?:[^'"]*?\s+from\s+)?["']([^"']+)["']/g;
  * target 是相对 src 的被导入路径（如 runtime/index.js）。
  * 返回字符串即违规消息，返回 null 即放行。
  */
+// 规则三白名单：v2 非内核模块允许引用的 v1 叶子模块（相对 src 的目录前缀）。
+// 只放无工具/配置系统耦合的叶子能力；config 只开放 auth/ 子树，不放开整套配置系统。
+const V2_V1_LEAF_WHITELIST = ["llm/", "workspace/", "shell/", "config/auth/"];
+
 const V2_RULES = [
   {
     // v2 内核零业务依赖：只允许引用 v2/ 内部模块。
@@ -76,12 +89,33 @@ const V2_RULES = [
         : `v2 内核零业务依赖：不得 import v1 模块 "${target}"`,
   },
   {
-    // v1 代码暂不得引用 v2（α2 起由 base 插件单向引用）。
-    match: (relFile) => !relFile.startsWith("v2/"),
+    // 规则三：v2 非内核模块（contract/plugins/runtime）引用 v1 时，必须命中叶子白名单。
+    match: (relFile) => relFile.startsWith("v2/") && !relFile.startsWith("v2/kernel/"),
+    check: (target) => {
+      if (target.startsWith("v2/")) return null; // v2 内部互引放行
+      if (V2_V1_LEAF_WHITELIST.some((prefix) => target.startsWith(prefix))) return null;
+      return `v2 非内核模块只允许 import v1 叶子白名单 ${JSON.stringify(
+        V2_V1_LEAF_WHITELIST,
+      )}，命中越界模块 "${target}"`;
+    },
+  },
+  {
+    // v1 代码暂不得引用 v2；repl-v2 入口交由规则四单独管辖，故在此排除。
+    match: (relFile) =>
+      !relFile.startsWith("v2/") && !relFile.startsWith("entrypoints/repl-v2/"),
     check: (target) =>
       target.startsWith("v2/")
         ? `v1 代码不得 import v2 内核 "${target}"（α2 起由 base 插件单向引用）`
         : null,
+  },
+  {
+    // 规则四：repl-v2 入口只能依赖 v2/runtime barrel 与包内同级模块
+    //（node 内置与裸包在更上层已天然跳过；render.js 等包内拆分不算越界）。
+    match: (relFile) => relFile.startsWith("entrypoints/repl-v2/"),
+    check: (target) =>
+      target.startsWith("v2/runtime/") || target.startsWith("entrypoints/repl-v2/")
+        ? null
+        : `repl-v2 入口只能 import v2/runtime/ barrel 或包内同级模块，命中越界模块 "${target}"`,
   },
 ];
 
@@ -134,8 +168,8 @@ function checkImport(file, relFile, spec) {
     }
   }
 
-  // 规则一：v1 入口层历史规则，只对 entrypoints/ 下的文件生效。
-  if (relFile.startsWith("entrypoints/")) {
+  // 规则一：v1 入口层历史规则。repl-v2 已由规则四完整管辖，不再走 legacy 判定。
+  if (relFile.startsWith("entrypoints/") && !relFile.startsWith("entrypoints/repl-v2/")) {
     checkEntrypointImport(relFile, target, spec);
   }
 }
