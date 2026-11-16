@@ -3,6 +3,8 @@
  *
  * 职责：
  * 1. 经 llm 脏腑把 qi.messages 发往模型，abort 信号透传到底层请求（中断全链路）；
+ *    α3 起防御读取 "tools" 脏腑，非空时把 schema 协议轨随请求透传（工具目录的
+ *    消息轨由 tool-meridian 目录针负责，base 不依赖工具脉类型）；
  * 2. for-await 消费五类 LlmStreamEvent：text_delta 边收边投影（UI 实时显示）、
  *    tool_call_done 收集、message_done 取完整消息、usage 暂存给 he 段结算、
  *    error 显式转抛（关键：v1 provider 的流错误是 yield 事件而不是 throw，
@@ -15,6 +17,7 @@
 import type {
   LlmMessage,
   LlmToolCallContent,
+  LlmToolDefinition,
 } from "../../../../llm/provider.js";
 import { getToolCalls } from "../../../../llm/provider.js";
 import type { ProjectionBus } from "../../../contract/events.js";
@@ -25,10 +28,30 @@ import type { LlmZang } from "../../core-zang/llm.js";
 /** 中脉名固定为 central；MeridianAbortError 需要带经络名，与 index.ts 常量保持一致。 */
 const CENTRAL_MERIDIAN = "central";
 
+/**
+ * 工具注册表脏腑的结构性窄视图：mou 段只需要 schemas() 一个方法。
+ * 刻意不 import tool-meridian 的 ToolRegistryZang 类型——base 是工具脉之下的
+ * 基础人体，反向依赖插件类型会破坏分层；只按脏腑 key 字符串 "tools" 防御读取，
+ * 工具脉未装载时 try 返回 undefined，请求与 α2 逐字节一致（不带 tools 字段）。
+ */
+type ToolSchemaSource = {
+  schemas(): Promise<LlmToolDefinition[]>;
+};
+
 export async function mouSegment(qi: TurnQi): Promise<void> {
   const llm = qi.zang.llm as LlmZang;
   const projection = qi.zang.projection as ProjectionBus;
-  const stream = llm.streamChat(qi.messages, { signal: qi.turn.abort });
+
+  // 协议轨（双轨投影之一）：消息轨目录由 tool-meridian 的 before:cai 目录针注入，
+  // 这里只把同一注册表的 schema 投影透传成原生 tools 字段，两轨一致性靠单测锁定。
+  const toolsZang = qi.zang.try("tools") as ToolSchemaSource | undefined;
+  const toolSchemas = toolsZang ? await toolsZang.schemas() : undefined;
+
+  const stream = llm.streamChat(qi.messages, {
+    signal: qi.turn.abort,
+    // 空数组同样不传：部分兼容 provider 对空 tools 语义处理不一，守空责任在调用方。
+    ...(toolSchemas && toolSchemas.length > 0 ? { tools: toolSchemas } : {}),
+  });
 
   /** message_done 携带的完整 assistant 消息；流结束仍缺失说明流不完整。 */
   let message: LlmMessage | undefined;

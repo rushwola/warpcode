@@ -209,6 +209,38 @@ describe("v2 turnRunner turn 生命周期", () => {
     }
   });
 
+  it("条件预热：tools 脏腑存在时被纳入 preheat 名单（缺失分支由本文件其余用例覆盖）", async () => {
+    const harness = await makeBaseHarness();
+    try {
+      let constructed = false;
+      await harness.mountExtra(
+        harness.kernel.createPlugin("test-tools-preheat", (ctx) => {
+          ctx.service("tools", () => {
+            // 工厂被调用即证明 turnRunner 的条件名单命中了 "tools"。
+            constructed = true;
+            return {
+              schemas: async () => [],
+              list: async () => [],
+              get: async () => undefined,
+            };
+          });
+        }),
+      );
+      const fake = createFakeLlm(textScript({ message: assistantMessage("ok") }));
+      await harness.mountLlm(fake.zang);
+      const runner = await mountRunner(harness);
+
+      await runner.runTurn("预热我");
+
+      expect(constructed).toBe(true);
+      // 条件预热不改变既有三键路径，turn 正常收尾、互斥复位。
+      expect(runner.active).toBe(false);
+      expect(harness.kernel.flightCount).toBe(0);
+    } finally {
+      await harness.cleanup();
+    }
+  });
+
   it("流错误：投影 turnError 并回抛同一错误，收口后互斥复位；StepLimitError 形状", async () => {
     const harness = await makeBaseHarness();
     try {

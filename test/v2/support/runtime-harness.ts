@@ -1,5 +1,5 @@
 /**
- * createV2Runtime 端到端测试支架：构造"内置三插件但 llm 脏腑可换"的 thunk 目录。
+ * createV2Runtime 端到端测试支架：构造"内置六插件但 llm 脏腑可换"的 thunk 目录。
  *
  * 难点：ServiceRegistry 规定同名脏腑异属主不能替换（直接抛错），所以测试不能挂
  * 第四个插件去抢注 llm。解法是包一个与真插件同名（"core-zang"）的壳：先跑真实
@@ -16,7 +16,23 @@ import { createBasePlugin } from "../../../src/v2/plugins/base/index.js";
 import { createCoreZangPlugin } from "../../../src/v2/plugins/core-zang/index.js";
 import type { LlmZang } from "../../../src/v2/plugins/core-zang/llm.js";
 import { createTurnRunnerPlugin } from "../../../src/v2/plugins/turn-runner/index.js";
+import { createToolMeridianPlugin } from "../../../src/v2/plugins/tool-meridian/index.js";
+import { createReadFileToolPlugin } from "../../../src/v2/plugins/tools/read-file/index.js";
+import { createBashToolPlugin } from "../../../src/v2/plugins/tools/bash/index.js";
 import { DEFAULT_ASSEMBLY_REFS } from "../../../src/v2/plugins/loader/index.js";
+import type { PermissionRequester } from "../../../src/v2/plugins/loader/trust.js";
+import type { PermissionResponse } from "../../../src/v2/contract/commands.js";
+
+/**
+ * 全放行权限替身：工具脉 thunk 的缺省询问回路。
+ * 纯文本 turn 根本不会发起 tool_confirm，这个替身只在工具场景且测试未显式注入
+ * ScriptedPermission 时兜底——始终 allow-once（不记忆），语义最接近"每次都同意"。
+ */
+export const allowAllPermission: PermissionRequester = {
+  async request(): Promise<PermissionResponse> {
+    return "allow-once";
+  },
+};
 
 export interface FakeBuiltinsOptions {
   root: string;
@@ -25,11 +41,18 @@ export interface FakeBuiltinsOptions {
   /** 透传给真实 core-zang（config 轮询调小、auth 路径注入）。 */
   configPollIntervalMs?: number;
   authFilePath?: string;
+  /**
+   * 工具脉权限针使用的询问回路；缺省全放行。需要编排 deny/allow-always/超时的
+   * 工具 e2e 场景传入 ScriptedPermission，与 createV2Runtime 的 permissionRequester
+   * 用同一实例，才能同时断言 calls 留痕。
+   */
+  permission?: PermissionRequester;
 }
 
 /**
  * 构造与 DEFAULT_ASSEMBLY_REFS 严格对齐的 thunk 目录工厂（kernel 由组合根回传），
- * 仅 core-zang 被包了一层同名壳用于 llm 换注。
+ * 仅 core-zang 被包了一层同名壳用于 llm 换注。α3 起六件套：工具脉与两个参考工具
+ * 走生产实现，工具脉的权限回路缺省接全放行替身，需要编排应答时由 options.permission 注入。
  */
 export function makeFakeBuiltins(
   options: FakeBuiltinsOptions,
@@ -37,6 +60,7 @@ export function makeFakeBuiltins(
   // 工厂形态对齐 createV2Runtime 的 builtins 接缝：组合根把内部新建的 kernel 回传。
   return (kernel) => {
     const thunks = new Map<string, () => Promise<Plugin>>();
+    const permission = options.permission ?? allowAllPermission;
 
     thunks.set("builtin:core-zang", async () => {
       const real = createCoreZangPlugin({
@@ -60,6 +84,15 @@ export function makeFakeBuiltins(
     });
 
     thunks.set("builtin:base", async () => createBasePlugin());
+
+    // 工具脉走生产实现：kernel 与权限回路都由测试支架注入，三态决策与生产同一条代码路径。
+    thunks.set("builtin:tool-meridian", async () =>
+      createToolMeridianPlugin({ kernel, permission }),
+    );
+    // 两个参考工具是纯生产插件，无构造参数；挂 tool: 服务后即被工具脉注册表枚举。
+    thunks.set("builtin:tool-read-file", async () => createReadFileToolPlugin());
+    thunks.set("builtin:tool-bash", async () => createBashToolPlugin());
+
     thunks.set("builtin:turn-runner", async () =>
       createTurnRunnerPlugin({ kernel }),
     );

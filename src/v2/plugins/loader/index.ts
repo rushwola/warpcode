@@ -49,8 +49,22 @@ export interface PluginLoaderZang {
   disposeAll(): Promise<void>;
 }
 
-/** 装配清单缺失时的内置人体 ref（runtime 的 thunk 目录按这张表建键，防两处漂移）。 */
-export const DEFAULT_ASSEMBLY_REFS = ["builtin:core-zang", "builtin:base", "builtin:turn-runner"] as const;
+/**
+ * 装配清单缺失时的内置人体 ref（runtime 的 thunk 目录按这张表建键，防两处漂移）。
+ *
+ * α3 起从三件套扩为六件套，mount 序即依赖序：core-zang（脏腑）→ base（中脉六段）→
+ * tool-meridian（工具脉，replaceSegment 中脉 xing）→ 两个参考工具（挂 tool: 服务，
+ * 必须晚于工具脉的注册表脏腑、早于驱动）→ turn-runner（驱动，最后装）。
+ * 工具脉或工具单独缺席时，loader 按清单实际 ref 装配，注册表枚举自然降级为空/缺失。
+ */
+export const DEFAULT_ASSEMBLY_REFS = [
+  "builtin:core-zang",
+  "builtin:base",
+  "builtin:tool-meridian",
+  "builtin:tool-read-file",
+  "builtin:tool-bash",
+  "builtin:turn-runner",
+] as const;
 
 export interface LoaderDeps {
   /** 内核句柄：loader 是内核的直接使用者，显式注入而不经脏腑查找。 */
@@ -87,7 +101,7 @@ interface LoadedDescriptor {
   name: string;
 }
 
-/** assembly.jsonc 缺失时的零配置默认人体：内置三件套，保证开箱能跑 turn。 */
+/** assembly.jsonc 缺失时的零配置默认人体：内置六件套，保证开箱能跑带工具的 turn。 */
 const DEFAULT_ASSEMBLY: AssemblyManifest = {
   plugins: DEFAULT_ASSEMBLY_REFS.map((ref) => ({ ref })),
 };
@@ -177,7 +191,12 @@ export function createLoaderPlugin(deps: LoaderDeps): Plugin {
     if (trustGate.isTrusted(name, artifactHash)) return true;
     if (sessionTrust.get(name) === artifactHash) return true;
 
-    const response = await deps.permission.request({ plugin: name, hash: artifactHash });
+    // α3 起 prompt 是判别联合：loader 固定走 plugin_trust 成员，工具确认由权限针另走 tool_confirm。
+    const response = await deps.permission.request({
+      kind: "plugin_trust",
+      plugin: name,
+      hash: artifactHash,
+    });
     if (response === "allow-always") {
       trustGate.recordTrust(name, artifactHash);
       return true;

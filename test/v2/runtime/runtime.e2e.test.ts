@@ -41,6 +41,9 @@ const PROJECTION_NAMES = [
   "turnComplete",
   "turnAborted",
   "turnError",
+  // α3 工具脉事件：默认装配 M6b 才会真实发射，先订阅以便工具 e2e 场景断言事件序。
+  "toolCallStarted",
+  "toolCallFinished",
   "permissionRequested",
   "pluginLoaded",
   "pluginUnloaded",
@@ -139,6 +142,8 @@ async function startRuntime(
     builtins: makeFakeBuiltins({
       root: tmp.dir,
       llmFactory: recording.factory,
+      // 同一脚本替身同时承担 runtime 级与工具脉级询问，工具场景才能按队列编排应答并查 calls。
+      ...(options.permissionRequester ? { permission: options.permissionRequester } : {}),
       ...(options.configPollIntervalMs !== undefined
         ? { configPollIntervalMs: options.configPollIntervalMs }
         : {}),
@@ -157,7 +162,7 @@ async function startRuntime(
 const namesOf = (events: Array<{ event: string }>): string[] => events.map((e) => e.event);
 
 describe("v2 createV2Runtime 端到端场景", () => {
-  it("场景①：纯文本 turn 的完整投影事件序列，sessions 落两条消息且 turnId 单调", async () => {
+  it("场景①：纯文本 turn 的完整投影事件序列，sessions 落目录+用户+助手消息且 turnId 单调", async () => {
     const tmp = makeTmpWorkspace();
     const recording = makeRecordingLlm(
       textScript({ textChunks: ["你", "好"], message: assistantMessage("你好"), usage: USAGE }),
@@ -197,8 +202,16 @@ describe("v2 createV2Runtime 端到端场景", () => {
         .toEqual(["你", "好", "你", "好"]);
 
       const first = await readSessionMessages(runtime.kernel, "turn-1");
-      expect(first.map((m) => m.role)).toEqual(["user", "assistant"]);
+      // α3 默认装配含工具脉：目录针在 before:cai 注入 system 目录消息，
+      // 但 ru 槽在它之前，故消息序为 user → system(catalog) → assistant。
+      // 目录注入不产生投影事件，上面的事件序列与 α2 纯对话完全一致。
+      expect(first.map((m) => m.role)).toEqual(["user", "system", "assistant"]);
       expect((first[0].content[0] as { text: string }).text).toBe("第一句");
+      expect(first[1].id).toBe("tool-catalog:turn-1");
+      expect((first[1].content[0] as { text: string }).text).toContain("<available_tools>");
+      // 每个 turn 各自的内容寻址 marker：turn-2 也会有自己的目录（id 带 turn-2）。
+      const second = await readSessionMessages(runtime.kernel, "turn-2");
+      expect(second.some((m) => m.id === "tool-catalog:turn-2")).toBe(true);
       expect(runtime.kernel.flightCount).toBe(0);
 
       await runtime.dispose();
@@ -243,6 +256,9 @@ describe("v2 createV2Runtime 端到端场景", () => {
 
       // 信任回路真实发生且 allow-always 落盘（0600 细节归 trust 单测，这里只认存在与 hash）。
       expect(permission.calls).toHaveLength(1);
+      // α3 起 calls 是判别联合，先按 kind 收窄再读 plugin_trust 独有字段。
+      expect(permission.calls[0].kind).toBe("plugin_trust");
+      if (permission.calls[0].kind !== "plugin_trust") throw new Error("应为插件信任询问");
       expect(permission.calls[0].plugin).toBe("diy-marker");
       const stored = JSON.parse(tmp.read(".warpcode/plugins/trust.json")) as Record<
         string,
@@ -339,8 +355,16 @@ describe("v2 createV2Runtime 端到端场景", () => {
       const answeredNames = (
         answer!.payload as { plugins: Array<{ name: string }> }
       ).plugins.map((p) => p.name);
-      // 装载序：loader 宿主例外最先，随后清单三件套。
-      expect(answeredNames).toEqual(["plugin-loader", "core-zang", "base", "turn-runner"]);
+      // 装载序：loader 宿主例外最先，随后清单六件套（mount 序即依赖序，驱动最后）。
+      expect(answeredNames).toEqual([
+        "plugin-loader",
+        "core-zang",
+        "base",
+        "tool-meridian",
+        "tool-read-file",
+        "tool-bash",
+        "turn-runner",
+      ]);
       expect(answeredNames).toEqual(runtime.kernel.listMounted().map((m) => m.name));
 
       await runtime.dispose();

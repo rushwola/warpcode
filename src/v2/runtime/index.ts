@@ -36,7 +36,7 @@ export type {
 } from "../contract/events.js";
 export type { Carrier } from "../contract/carrier.js";
 export type { RuntimeCommand, PermissionResponse } from "../contract/commands.js";
-export type { PermissionRequester } from "../plugins/loader/trust.js";
+export type { PermissionPrompt, PermissionRequester } from "../plugins/loader/trust.js";
 export type { TurnState } from "../kernel/index.js";
 
 export interface CreateV2RuntimeOptions {
@@ -68,7 +68,7 @@ export interface CreateV2RuntimeOptions {
    * 两类宿主直连本接缝：① headless REPL 用 readline 实现同步交互询问；
    * ② 测试注入脚本化应答。loader 的信任状态机（allow-always 写 trust.json /
    * allow-once 仅本进程 / deny 跳过）仍是真实路径，替换的只是"怎么问人"。
-   * 不传时缺省由带 5 分钟超时、走投影回路的 PermissionGate 承担（面向 β3 远程载体）。
+   * 不传时缺省由带 5 分钟超时、走投影回路的 PermissionGate 承担（面向 β2 HTTP/WS 载体）。
    */
   permissionRequester?: PermissionRequester;
 }
@@ -99,6 +99,8 @@ export async function createV2Runtime(options: CreateV2RuntimeOptions = {}): Pro
     : createBuiltinThunks({
         kernel,
         root,
+        // α3：工具脉权限针经此网关发起 tool_confirm 询问（生产即上面的 PermissionGate）。
+        permission,
         ...(options.authFilePath !== undefined ? { authFilePath: options.authFilePath } : {}),
         ...(options.configPollIntervalMs !== undefined
           ? { configPollIntervalMs: options.configPollIntervalMs }

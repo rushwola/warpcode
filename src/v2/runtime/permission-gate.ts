@@ -9,8 +9,14 @@
  * 生产实现；α2 唯一真实用户是插件信任，α3 工具 PermissionGate 针复用同一机制。
  */
 import type { PermissionResponse, RuntimeCommand } from "../contract/commands.js";
-import type { ProjectionBus } from "../contract/events.js";
-import type { PermissionRequester } from "../plugins/loader/trust.js";
+import type {
+  PermissionRequestedPayload,
+  ProjectionBus,
+} from "../contract/events.js";
+import type {
+  PermissionPrompt,
+  PermissionRequester,
+} from "../plugins/loader/trust.js";
 
 /** 默认超时：5 分钟无应答按 deny（stage §10）。 */
 export const DEFAULT_PERMISSION_TIMEOUT_MS = 5 * 60_000;
@@ -38,7 +44,7 @@ export class PermissionGate implements PermissionRequester {
   }
 
   request(
-    prompt: { plugin: string; hash: string },
+    prompt: PermissionPrompt,
     signal?: AbortSignal,
   ): Promise<PermissionResponse> {
     const requestId = `perm-${++this.seq}`;
@@ -70,12 +76,25 @@ export class PermissionGate implements PermissionRequester {
 
       this.pending.set(requestId, entry);
       // 先登记再投影：入口收到事件后应答时，Map 里必然已能找到 resolver。
-      this.projection.emit("permissionRequested", {
-        requestId,
-        kind: "plugin_trust",
-        plugin: prompt.plugin,
-        hash: prompt.hash,
-      });
+      // 机制（配对/超时/abort/Map）与载荷形状解耦：按 prompt.kind 分支投影，
+      // 新增询问类别只需要加宽 PermissionPrompt 联合并在此补一个成员。
+      const payload: PermissionRequestedPayload =
+        prompt.kind === "plugin_trust"
+          ? {
+              requestId,
+              kind: "plugin_trust",
+              plugin: prompt.plugin,
+              hash: prompt.hash,
+            }
+          : {
+              requestId,
+              kind: "tool_confirm",
+              tool: prompt.tool,
+              risk: prompt.risk,
+              title: prompt.title,
+              detail: prompt.detail,
+            };
+      this.projection.emit("permissionRequested", payload);
 
       // 已 abort 的 signal 不会再派发 abort 事件（EventTarget 不回放历史事件），
       // 监听注册永远不会被触发；必须在登记后主动补一次检查，否则只能等超时收口。

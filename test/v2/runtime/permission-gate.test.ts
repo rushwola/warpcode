@@ -25,7 +25,20 @@ function makeGate(timeoutMs = 60_000): {
   return { bus, gate: new PermissionGate(bus, timeoutMs), prompts };
 }
 
-const PROMPT = { plugin: "demo-plugin", hash: "a".repeat(64) };
+const PROMPT = {
+  kind: "plugin_trust" as const,
+  plugin: "demo-plugin",
+  hash: "a".repeat(64),
+};
+
+/** α3 工具确认询问样例：risk 只可能是需要问人的两级。 */
+const TOOL_PROMPT = {
+  kind: "tool_confirm" as const,
+  tool: "bash",
+  risk: "workspace_write" as const,
+  title: "工具 bash 请求授权（工作区写入）",
+  detail: '{"command":"rm -rf build"}',
+};
 
 describe("v2 PermissionGate 权限回路", () => {
   afterEach(() => {
@@ -44,6 +57,11 @@ describe("v2 PermissionGate 权限回路", () => {
     expect(prompts).toHaveLength(3);
     expect(prompts.map((p) => p.requestId)).toEqual(["perm-1", "perm-2", "perm-3"]);
     expect(prompts[0]).toMatchObject({ kind: "plugin_trust", plugin: "demo-plugin" });
+    // α3 起 PermissionRequestedPayload 是判别联合：访问 plugin_trust 成员独有的
+    // hash 字段前必须先按 kind 收窄（toMatchObject 只是运行时断言，不产生类型守卫）。
+    if (prompts[0].kind !== "plugin_trust") {
+      throw new Error("首个权限询问应为 plugin_trust 载荷");
+    }
     expect(prompts[0].hash).toHaveLength(64);
     expect(gate.pendingCount).toBe(3);
 
@@ -51,6 +69,52 @@ describe("v2 PermissionGate 权限回路", () => {
     const settled = await Promise.all(pending);
     expect(settled).toEqual([...responses]);
     // 全部收口后 pending Map 无残留。
+    expect(gate.pendingCount).toBe(0);
+  });
+
+  it("tool_confirm 询问：按 prompt.kind 投影工具确认载荷，应答回路与插件信任同构", async () => {
+    const { gate, prompts } = makeGate();
+    const pending = gate.request(TOOL_PROMPT);
+
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toEqual({
+      requestId: "perm-1",
+      kind: "tool_confirm",
+      tool: "bash",
+      risk: "workspace_write",
+      title: TOOL_PROMPT.title,
+      detail: TOOL_PROMPT.detail,
+    });
+    expect(gate.pendingCount).toBe(1);
+
+    // 同一个 respond/respondPermission 回路，工具确认不引入新指令或新应答类型。
+    gate.respond(prompts[0].requestId, "allow-always");
+    expect(await pending).toBe("allow-always");
+    expect(gate.pendingCount).toBe(0);
+  });
+
+  it("两类询问交错：requestId 全局单调且各自配对，不串号", async () => {
+    const { gate, prompts } = makeGate();
+    const p1 = gate.request(PROMPT);
+    const p2 = gate.request({ ...TOOL_PROMPT, risk: "network_or_external" as const });
+    const p3 = gate.request(TOOL_PROMPT);
+
+    expect(prompts.map((p) => p.requestId)).toEqual(["perm-1", "perm-2", "perm-3"]);
+    expect(prompts.map((p) => p.kind)).toEqual([
+      "plugin_trust",
+      "tool_confirm",
+      "tool_confirm",
+    ]);
+
+    // 逆序应答，验证 resolver 按 id 配对而非按入队顺序。
+    gate.respond("perm-3", "deny");
+    gate.respond("perm-2", "allow-once");
+    gate.respond("perm-1", "allow-always");
+    await expect(Promise.all([p1, p2, p3])).resolves.toEqual([
+      "allow-always",
+      "allow-once",
+      "deny",
+    ]);
     expect(gate.pendingCount).toBe(0);
   });
 
@@ -121,7 +185,11 @@ describe("v2 PermissionGate 权限回路", () => {
     vi.useFakeTimers();
     const { gate } = makeGate(1000);
     const one = gate.request(PROMPT);
-    const two = gate.request({ plugin: "other", hash: "b".repeat(64) });
+    const two = gate.request({
+      kind: "plugin_trust",
+      plugin: "other",
+      hash: "b".repeat(64),
+    });
     expect(gate.pendingCount).toBe(2);
 
     gate.dispose();

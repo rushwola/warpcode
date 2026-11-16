@@ -16,22 +16,30 @@ import {
   createLoaderPlugin,
   type PluginLoaderZang,
 } from "../../../src/v2/plugins/loader/index.js";
-import type { PermissionRequester } from "../../../src/v2/plugins/loader/trust.js";
+import type {
+  PermissionPrompt,
+  PermissionRequester,
+} from "../../../src/v2/plugins/loader/trust.js";
 
 /** 脚本化权限网关：按预置队列应答，记录全部询问参数；未编排的询问直接抛错（loud fail）。 */
 export class ScriptedPermission implements PermissionRequester {
-  readonly calls: Array<{ plugin: string; hash: string }> = [];
+  /** 全量询问留痕（判别联合：plugin_trust / tool_confirm 两类都可能出现）。 */
+  readonly calls: PermissionPrompt[] = [];
   private readonly responses: PermissionResponse[];
 
   constructor(responses: PermissionResponse[] = []) {
     this.responses = [...responses];
   }
 
-  async request(prompt: { plugin: string; hash: string }): Promise<PermissionResponse> {
-    this.calls.push({ ...prompt });
+  async request(prompt: PermissionPrompt): Promise<PermissionResponse> {
+    this.calls.push(prompt);
     const response = this.responses.shift();
     if (response === undefined) {
-      throw new Error(`ScriptedPermission：未编排的权限询问（plugin=${prompt.plugin}）`);
+      // 错误线索按询问类别分支，避免在联合类型上硬取不存在的字段。
+      const label = prompt.kind === "plugin_trust"
+        ? `plugin=${prompt.plugin}`
+        : `tool=${prompt.tool}`;
+      throw new Error(`ScriptedPermission：未编排的权限询问（${label}）`);
     }
     return response;
   }

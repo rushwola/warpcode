@@ -70,7 +70,11 @@ export function createTurnRunnerPlugin(options: TurnRunnerOptions): Plugin {
 
           try {
             // C3 硬要求：locator 同步读只返回已构造实例，先预热本 turn 全部依赖。
-            await kernel.preheat("projection", "llm", "sessions");
+            // "tools" 条件预热：工具脉未装载的人体没有这个 key，preheat 未注册 key
+            // 会 loud fail，故先经 serviceKeys 守卫——卸掉工具脉即退回 α2 纯对话（spec §9.4）。
+            const preheatKeys = ["projection", "llm", "sessions"];
+            if (kernel.serviceKeys().includes("tools")) preheatKeys.push("tools");
+            await kernel.preheat(...preheatKeys);
             const projection = handle.zang.projection as ProjectionBus;
 
             const qi: TurnQi = {
@@ -86,8 +90,9 @@ export function createTurnRunnerPlugin(options: TurnRunnerOptions): Plugin {
             projection.emit("statusChanged", { state: "running" });
 
             try {
-              // 神气相合循环：α2 里 xing 段会拦断 tool_calls，实际只跑一遍；
-              // continue 分支为 α3 工具脉预留，届时 tool result 回灌后再跑一遍中脉。
+              // 神气相合循环：α3 起 xing 槽位可能被工具脉桥接段接管，有 tool_calls
+              // 时 continue 再跑一遍中脉（tool result 已由 fu 段折回进消息）；
+              // 工具脉未装载时 α2 占位段会直接 loud fail，实际仍只跑一遍。
               while (true) {
                 qi.step.index += 1;
                 if (qi.step.index > maxSteps) throw new StepLimitError(maxSteps);

@@ -40,6 +40,18 @@ function loadedNames(events: Array<{ event: string; payload: unknown }>): string
   return events.filter((e) => e.event === "pluginLoaded").map((e) => (e.payload as { name: string }).name);
 }
 
+/**
+ * 取第 n 条信任询问并按 kind 收窄到 plugin_trust 成员。
+ * α3 起 calls 是判别联合（新增 tool_confirm），访问 plugin/hash 前必须先过类型守卫。
+ */
+function trustCall(harness: LoaderHarness, index: number): { plugin: string; hash: string } {
+  const prompt = harness.permission.calls[index];
+  if (!prompt || prompt.kind !== "plugin_trust") {
+    throw new Error(`第 ${index} 条询问不是 plugin_trust：${JSON.stringify(prompt)}`);
+  }
+  return prompt;
+}
+
 describe("v2 loader 单轨汇聚与默认装配", () => {
   it("builtin 与 file 两路汇聚到同一个 kernel.mount 调用点，事件序即清单序", async () => {
     const tmp = makeTmpWorkspace();
@@ -164,8 +176,8 @@ describe("v2 loader 信任询问流水线", () => {
       await harness.loader.loadAssembly();
 
       expect(harness.permission.calls).toHaveLength(1);
-      expect(harness.permission.calls[0].plugin).toBe("ok-plugin");
-      expect(harness.permission.calls[0].hash).toMatch(/^[0-9a-f]{64}$/);
+      expect(trustCall(harness, 0).plugin).toBe("ok-plugin");
+      expect(trustCall(harness, 0).hash).toMatch(/^[0-9a-f]{64}$/);
       expect(events.some((e) => e.event === "pluginTrustDenied")).toBe(true);
       expect(mountSpy).not.toHaveBeenCalled();
       expect(existsSync(tmp.path(".warpcode", "plugins", "trust.json"))).toBe(false);
@@ -255,7 +267,7 @@ describe("v2 loader 信任询问流水线", () => {
       const harness = await makeLoaderHarness({ root: tmp.dir, builtins: builtinsWithCentral() });
       enqueue(harness, "allow-always");
       await harness.loader.loadAssembly();
-      const trustedHash = harness.permission.calls[0].hash;
+      const trustedHash = trustCall(harness, 0).hash;
 
       // 改写入口（真实代码变更——注释/未引用变量会被 esbuild 擦除，必须改导出对象本身）。
       tmp.writePlugin("ok-plugin", {
@@ -272,7 +284,7 @@ describe("v2 loader 信任询问流水线", () => {
       await harness.loader.reload("ok-plugin");
 
       expect(harness.permission.calls).toHaveLength(2);
-      expect(harness.permission.calls[1].hash).not.toBe(trustedHash);
+      expect(trustCall(harness, 1).hash).not.toBe(trustedHash);
       expect(harness.kernel.listMounted().some((m) => m.name === "ok-plugin")).toBe(false);
       await harness.cleanup();
     } finally {

@@ -3,10 +3,18 @@
  * xing 工具调用 loud fail、mou 流错误转抛、abort 收敛与防御性报错。
  */
 import { describe, expect, it } from "vitest";
-import type { LlmMessage, LlmUsage } from "../../../src/llm/provider.js";
+import type {
+  LlmMessage,
+  LlmToolDefinition,
+  LlmToolResultContent,
+  LlmUsage,
+} from "../../../src/llm/provider.js";
 import { MeridianAbortError } from "../../../src/v2/kernel/index.js";
+import type { ToolOutcome } from "../../../src/v2/contract/qi.js";
 import { makeBaseHarness } from "../support/base-harness.js";
 import { createFakeLlm, GATE, textScript } from "../support/fake-llm.js";
+import { fuSegment } from "../../../src/v2/plugins/base/segments/fu.js";
+import { ruSegment } from "../../../src/v2/plugins/base/segments/ru.js";
 
 const USAGE: LlmUsage = { inputTokens: 10, outputTokens: 5, totalTokens: 15 };
 
@@ -53,6 +61,8 @@ describe("v2 base 中脉 六段默认实现", () => {
       // abort 信号穿透到 llm 脏腑的 streamChat。
       expect(fake.requests).toHaveLength(1);
       expect(fake.requests[0].signal).toBe(ac.signal);
+      // 无 tools 脏腑的 α2 人体：协议轨缺省，请求与 α2 逐字节一致。
+      expect(fake.requests[0].tools).toBeUndefined();
       // text_delta 边收边投影，两 chunk 两条事件。
       expect(deltas).toEqual(["hello ", "world"]);
       expect(usages).toEqual([USAGE]);
@@ -181,6 +191,167 @@ describe("v2 base 中脉 六段默认实现", () => {
         handle.release();
       }
       expect(harness.sessions.list()).toEqual([]);
+    } finally {
+      await harness.cleanup();
+    }
+  });
+
+  it("ru 续跑幂等（α3）：step.index>1 时直接返回，不重复封 user 消息", async () => {
+    const harness = await makeBaseHarness();
+    try {
+      // makeQi 的预热面包含 llm；本用例只直调 ru 段，挂空脚本假 llm 满足装配即可。
+      await harness.mountLlm(createFakeLlm([]).zang);
+      const { qi, handle } = await harness.makeQi("只封一次");
+      try {
+        // 首 step（驱动造气后 index=0，首遍中脉前自增为 1；这里直接调段体模拟）。
+        qi.step.index = 1;
+        ruSegment(qi);
+        expect(harness.sessions.getMessages(qi.turn.id)).toHaveLength(1);
+        expect(qi.userText).toBeUndefined(); // 封消息后原文即清空
+
+        // 续跑 step：即使旁路重新写入 userText，阈值也会挡住重复封装。
+        qi.step.index = 2;
+        qi.userText = "只封一次";
+        ruSegment(qi);
+        expect(harness.sessions.getMessages(qi.turn.id)).toHaveLength(1);
+      } finally {
+        handle.release();
+      }
+    } finally {
+      await harness.cleanup();
+    }
+  });
+
+  it("mou 协议轨：tools 脏腑存在且 schema 非空时透传 streamChat，缺省时请求不带 tools", async () => {
+    const harness = await makeBaseHarness();
+    try {
+      const schemas: LlmToolDefinition[] = [
+        { name: "echo", description: "回显", inputSchema: { type: "object", properties: {} } },
+      ];
+      // 只实现 mou 实际读取的 schemas()：base 按结构性窄视图消费，不依赖工具脉类型。
+      await harness.mountExtra(
+        harness.kernel.createPlugin("test-tools-zang", (ctx) => {
+          ctx.service("tools", () => ({
+            schemas: async () => schemas,
+            list: async () => [],
+            get: async () => undefined,
+          }));
+        }),
+      );
+      const fake = createFakeLlm(
+        textScript({ message: assistantMessage("ok") }),
+      );
+      await harness.mountLlm(fake.zang);
+      // locator.try 只读已构造实例（不触发懒构造）：生产由 turnRunner 条件预热，
+      // 直调中脉的单测需显式 preheat，否则 try("tools") 恒为 undefined。
+      await harness.kernel.preheat("tools");
+
+      const { qi, handle } = await harness.makeQi("带工具");
+      try {
+        await harness.kernel.runMeridian("central", qi);
+      } finally {
+        handle.release();
+      }
+
+      expect(fake.requests).toHaveLength(1);
+      expect(fake.requests[0].tools).toEqual(schemas);
+    } finally {
+      await harness.cleanup();
+    }
+  });
+
+  it("mou 协议轨：tools 脏腑返回空数组时不传 tools（空 tools 在兼容 provider 处语义不一）", async () => {
+    const harness = await makeBaseHarness();
+    try {
+      await harness.mountExtra(
+        harness.kernel.createPlugin("test-tools-empty", (ctx) => {
+          ctx.service("tools", () => ({
+            schemas: async () => [],
+            list: async () => [],
+            get: async () => undefined,
+          }));
+        }),
+      );
+      const fake = createFakeLlm(
+        textScript({ message: assistantMessage("ok") }),
+      );
+      await harness.mountLlm(fake.zang);
+      // 同样先预热：让 try("tools") 真正命中，本用例验证的才是"空数组不传"而非"读不到脏腑"。
+      await harness.kernel.preheat("tools");
+
+      const { qi, handle } = await harness.makeQi("空工具表");
+      try {
+        await harness.kernel.runMeridian("central", qi);
+      } finally {
+        handle.release();
+      }
+
+      expect(fake.requests[0].tools).toBeUndefined();
+    } finally {
+      await harness.cleanup();
+    }
+  });
+
+  it("fu 折回工具结果（α3）：role=user 单消息多 tool_result 块，落桶后清空 results", async () => {
+    const harness = await makeBaseHarness();
+    try {
+      // 同上：满足 makeQi 的 llm 预热面，本用例只直调 fu 段，不会真的请求模型。
+      await harness.mountLlm(createFakeLlm([]).zang);
+      const { qi, handle } = await harness.makeQi();
+      try {
+        const assistant: LlmMessage = {
+          id: "msg-assistant-tool",
+          role: "assistant",
+          content: [
+            { type: "tool_call", id: "tc-1", name: "echo", input: { text: "a" } },
+            { type: "tool_call", id: "tc-2", name: "echo", input: { text: "b" } },
+          ],
+        };
+        qi.decision = { message: assistant, toolCalls: [], textDeltaCompleted: true };
+        const outcomes: ToolOutcome[] = [
+          { toolCallId: "tc-1", name: "echo", content: "ok-a" },
+          {
+            toolCallId: "tc-2",
+            name: "echo",
+            content: "boom",
+            isError: true,
+            metadata: { reason: "execute_exception" },
+          },
+        ];
+        qi.results = outcomes;
+
+        fuSegment(qi);
+
+        // assistant + 折回 user 两条消息，折回块按 outcomes 顺序逐 id 配对。
+        const stored = harness.sessions.getMessages(qi.turn.id);
+        expect(stored.map((m) => m.role)).toEqual(["assistant", "user"]);
+        const foldback = stored[1];
+        expect(foldback.id).toBeTruthy();
+        const blocks = foldback.content as LlmToolResultContent[];
+        expect(blocks.map((b) => b.toolCallId)).toEqual(["tc-1", "tc-2"]);
+        expect(blocks[0]).toMatchObject({ type: "tool_result", content: "ok-a" });
+        expect(blocks[1].isError).toBe(true);
+        // 气上消息与桶同构；results 已清空，最终回答 step 不会重复折回。
+        expect(qi.messages).toEqual(stored);
+        expect(qi.results).toEqual([]);
+
+        // 模拟最终回答 step：mou 产出新 decision 且 results 为空——只追加 assistant，
+        // 不产生第二条折回消息（这正是清空 results 的意义）。
+        qi.decision = {
+          message: assistantMessage("最终回答"),
+          toolCalls: [],
+          textDeltaCompleted: true,
+        };
+        fuSegment(qi);
+        const grown = harness.sessions.getMessages(qi.turn.id);
+        expect(grown.map((m) => m.role)).toEqual(["assistant", "user", "assistant"]);
+        const foldbacks = grown.filter(
+          (m) => m.role === "user" && m.content.some((b) => b.type === "tool_result"),
+        );
+        expect(foldbacks).toHaveLength(1);
+      } finally {
+        handle.release();
+      }
     } finally {
       await harness.cleanup();
     }

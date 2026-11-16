@@ -10,6 +10,7 @@ import type {
   LlmMessage,
   LlmStreamEvent,
   LlmToolCallContent,
+  LlmToolDefinition,
   LlmUsage,
 } from "../../../src/llm/provider.js";
 import type { LlmZang } from "../../../src/v2/plugins/core-zang/llm.js";
@@ -22,6 +23,8 @@ export type ScriptedStreamEvent = LlmStreamEvent | typeof GATE;
 export interface FakeLlmRequest {
   messages: LlmMessage[];
   signal?: AbortSignal;
+  /** α3：mou 段透传的工具 schema 协议轨，undefined 表示该轮无工具。 */
+  tools?: LlmToolDefinition[];
 }
 
 export interface FakeLlm {
@@ -54,7 +57,12 @@ export function createFakeLlm(script: ScriptedStreamEvent[]): FakeLlm {
     async *streamChat(messages, opts) {
       // 快照而非存引用：fu 段随后会往同一个 qi.messages 数组继续 push assistant，
       // 存引用会让"请求时刻发了什么"在断言时被后续 mutation 污染。
-      requests.push({ messages: [...messages], signal: opts?.signal });
+      requests.push({
+        messages: [...messages],
+        signal: opts?.signal,
+        // 记录协议轨快照：α3 双轨一致性测试据此断言 tools 字段与目录消息 schema 相等。
+        tools: opts?.tools,
+      });
       for (const event of script) {
         if (event === GATE) {
           // 真实 provider 在 abort 时会断开底层流；门闸与信号竞速复刻这一行为，
