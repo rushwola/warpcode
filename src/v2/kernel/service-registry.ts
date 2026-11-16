@@ -108,6 +108,16 @@ export class ServiceRegistry {
     return { version: this.version, records: new Map(this.current) };
   }
 
+  /**
+   * 枚举活表中的全部脏腑 key（α3 新增：工具注册表脏腑据此扫描 `tool:` 前缀的工具服务）。
+   * - 只看 current 活表：tombstones 里等待 dispose 的旧 record 天然不可见，枚举不泄露退役实例；
+   * - 每次返回新数组，调用方的 sort/mutate/splice 永远写不回内核状态；
+   * - 不触发任何懒构造：枚举的是注册名空间，与实例是否 active 无关。
+   */
+  keys(): string[] {
+    return [...this.current.keys()];
+  }
+
   /** flight / 句柄进入：对快照内全部 record 登记引用。 */
   retain(snap: ServiceSnapshot, ref: FlightRef): void {
     for (const record of snap.records.values()) record.dependents.add(ref);

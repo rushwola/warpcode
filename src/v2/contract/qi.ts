@@ -12,6 +12,37 @@ import type {
 } from "../../llm/provider.js";
 import type { Qi } from "../kernel/index.js";
 
+/**
+ * 工具风险四级（α3 权限经的决策输入）。
+ *
+ * 放在 contract 而非工具脉插件内：投影事件载荷需要引用它，而 contract 是最底层业务
+ * 契约，插件可以向下引用 contract，反向则破坏分层。对齐 v1 BashRiskLevel 五级，
+ * 去掉 test_or_build（并入 workspace_write）。
+ */
+export type ToolRiskLevel =
+  | "read_only"
+  | "workspace_write"
+  | "network_or_external"
+  | "dangerous";
+
+/**
+ * 行段产物：一次工具调用折回后的结果（α3）。
+ *
+ * 与 LlmToolResultContent 的区别：它带工具名（投影/调试用，协议块只认 toolCallId），
+ * 且是工具脉内部的流控形状；fu 段折回时再投影成协议块进消息（红线 6：模型可见物先进消息）。
+ */
+export interface ToolOutcome {
+  /** 与 assistant 消息里 tool_call 块配对的 id。 */
+  toolCallId: string;
+  /** 工具名；未知工具拒识时也保留模型请求的名字，便于投影与审计。 */
+  name: string;
+  /** 文本正文；协议层 tool_result 只吃字符串。 */
+  content: string;
+  isError?: boolean;
+  /** 风险分级、脱敏/截断标志、拒绝原因等 harness 元信息，不直接作为模型正文。 */
+  metadata?: Record<string, unknown>;
+}
+
 /** 谋段产物：一次 LLM 流式推理累积出的完整 assistant 消息。 */
 export interface AssistantDecision {
   /** 完整 assistant 消息（落 messages、可回放，红线 6：模型可见物必先进消息）。 */
@@ -28,8 +59,8 @@ export interface TurnQi extends Qi<LlmMessage> {
   userText?: string;
   /** 谋段产物，fu 段据此落消息。 */
   decision?: AssistantDecision;
-  /** 行段产物；α3 工具脉填 ToolResult，α2 恒为空数组。 */
-  results?: unknown[];
+  /** 行段产物；α2 恒为空数组，α3 起工具脉逐调用填入 ToolOutcome，fu 段折回后清空。 */
+  results?: ToolOutcome[];
   /** mou 段暂存的最近一次 usage，he 段结算时投影。 */
   lastUsage?: LlmUsage;
 }

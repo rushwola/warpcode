@@ -106,6 +106,15 @@ export class Kernel implements KernelContract {
     for (const key of keys) await this.services.resolveIn(snap, key);
   }
 
+  /**
+   * 枚举当前活表的全部脏腑 key（α3）：工具脉的 ToolRegistryZang 用它发现 `tool:*` 服务，
+   * 驱动插件也用它做条件预热（工具脉未装载时不 preheat 不存在的 "tools" 脏腑）。
+   * 纯读、不构造实例；委托 registry 保证 tombstone 不可见、返回值是一次性新数组。
+   */
+  serviceKeys(): string[] {
+    return this.services.keys();
+  }
+
   snapshot(): AssemblyHandle {
     const snap = this.services.capture();
     const ref: FlightRef = { id: ++this.flightSeq };

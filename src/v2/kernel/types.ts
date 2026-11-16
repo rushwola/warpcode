@@ -180,6 +180,12 @@ export interface Kernel {
    * 实例，因此驱动需要在 turn 前用本方法把本 turn 依赖的脏腑一次性构造好（规格 §11.4）。
    */
   preheat(...keys: string[]): Promise<void>;
+  /**
+   * 枚举当前活表的全部脏腑 key（α3 新增，α3 内唯一的内核增量）。
+   * 返回新数组，调用方 mutate 不影响内核；退役中的同名旧 record（tombstone）不可见。
+   * 供能力发现型脏腑（典型：工具注册表扫描 `tool:` 前缀）与驱动条件预热使用。
+   */
+  serviceKeys(): string[];
   /** 直接跑经络（驱动插件 / 测试用）。 */
   runMeridian(name: string, qi: Qi): Promise<void>;
   readonly events: TypedEventBus<KernelEvents>;
