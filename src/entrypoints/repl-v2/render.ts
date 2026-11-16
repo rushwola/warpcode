@@ -56,6 +56,19 @@ export function renderEvent(
     case "turnStarted":
       return [line(`── ${asString(p.turnId)} ──`)];
 
+    case "toolCallStarted":
+      // 工具开始：三角标记 + 工具名，单行让多工具 turn 的调用节奏可被肉眼追踪。
+      // 不展示入参——确认问句（permissionRequested）已展示过命令/入参，避免重复刷屏。
+      return [line(`▶ ${asString(p.name)}`)];
+
+    case "toolCallFinished": {
+      // 成功 ✓ / 失败 ✗；括号内是折回正文规模（record 段按 content.length 计量，
+      // 不依赖 Buffer，故语义是字符长度而非严格字节数），让用户对输出大小有直观感知。
+      // 载荷刻意不带正文，正文只进消息轨（sessions 桶）。
+      const mark = p.isError === true ? "✗" : "✓";
+      return [line(`${mark} ${asString(p.name)}（${asNumber(p.outputBytes)} bytes）`)];
+    }
+
     case "textDelta":
       // 流式片段：不补换行，多个分片在同一行拼成完整模型输出。
       return [{ text: asString(p.text), trailingNewline: false }];
@@ -88,13 +101,28 @@ export function renderEvent(
       return [];
     }
 
-    case "permissionRequested":
+    case "permissionRequested": {
+      // α3 判别联合：工具确认与插件信任共用事件名，按 kind 分支渲染。
+      // 应答解析仍走 parsePermissionAnswer（y/a/N），两类问句的键盘协议完全一致。
+      if (p.kind === "tool_confirm") {
+        const riskLabel =
+          p.risk === "network_or_external" ? "联网/外部状态（每次必问）" : "工作区写入";
+        return [
+          line(
+            `⚠ 工具授权请求：${asString(p.tool)}（${riskLabel}，请求 ${asString(p.requestId)}）`,
+          ),
+          line(`  ${asString(p.title)}`),
+          // detail 可能是完整命令或入参 JSON，单独成行保留可读性。
+          line(`  ${asString(p.detail)}`),
+        ];
+      }
       return [
         line(
           `⚠ 插件信任请求：${asString(p.plugin)}（产物 ${asString(p.hash).slice(0, 12)}…，` +
             `请求 ${asString(p.requestId)}）`,
         ),
       ];
+    }
 
     case "pluginLoaded":
       return [line(`✓ 已装载插件 ${asString(p.name)}（${asString(p.ref)}）`)];
@@ -137,7 +165,7 @@ export function renderEvent(
     }
 
     default:
-      // 前向兼容：β3 新事件到达旧 REPL 时静默跳过，而不是刷屏或报错。
+      // 前向兼容：β2 事件目录定稿后新增的事件到达旧 REPL 时静默跳过，而不是刷屏或报错。
       return [];
   }
 }

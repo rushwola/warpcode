@@ -11,6 +11,7 @@
 import { createInterface } from "node:readline/promises";
 import {
   createV2Runtime,
+  type PermissionPrompt,
   type PermissionRequester,
   type PermissionResponse,
   type ProjectionEvents,
@@ -27,16 +28,27 @@ import {
   type RenderedChunk,
 } from "./render.js";
 
-/** readline 直连版权限请求者：启动装配期与运行期 reload 的信任询问都走这里。 */
+/**
+ * readline 直连版权限请求者：启动装配期/运行期 reload 的插件信任，以及工具脉的
+ * 工具授权询问都走这里。α3 起 prompt 是判别联合，两类问句共用同一套 y/a/N 键盘协议。
+ */
 class ReadlinePermissionRequester implements PermissionRequester {
   constructor(private readonly rl: ReturnType<typeof createInterface>) {}
 
-  async request(prompt: { plugin: string; hash: string }): Promise<PermissionResponse> {
+  async request(prompt: PermissionPrompt): Promise<PermissionResponse> {
     // 自己发声而非依赖 permissionRequested 订阅：createV2Runtime 内的 loadAssembly
     // 发生在 carrier 返回之前，那时主循环还没订阅事件，订阅者会漏掉启动期询问。
-    process.stdout.write(
-      `\n⚠ 插件信任请求：${prompt.plugin}（产物 ${prompt.hash.slice(0, 12)}…）\n`,
-    );
+    if (prompt.kind === "tool_confirm") {
+      const riskLabel =
+        prompt.risk === "network_or_external" ? "联网/外部状态（每次必问）" : "工作区写入";
+      process.stdout.write(
+        `\n⚠ 工具授权请求：${prompt.tool}（${riskLabel}）\n  ${prompt.title}\n  ${prompt.detail}\n`,
+      );
+    } else {
+      process.stdout.write(
+        `\n⚠ 插件信任请求：${prompt.plugin}（产物 ${prompt.hash.slice(0, 12)}…）\n`,
+      );
+    }
     // 解析不了就重新问，拒绝替用户做猜测性决策；deny 是回车默认项。
     for (;;) {
       const raw = await this.rl.question(PERMISSION_QUESTION);
@@ -61,6 +73,9 @@ const RENDERED_EVENTS = [
   "turnComplete",
   "turnAborted",
   "turnError",
+  // α3 工具脉：工具调用起止各一行（▶/✓/✗），与权限问句、消息轨正文分层呈现。
+  "toolCallStarted",
+  "toolCallFinished",
   "pluginLoaded",
   "pluginUnloaded",
   "pluginLoadError",
@@ -124,7 +139,7 @@ export async function runReplV2(options: RunReplV2Options = {}): Promise<number>
   });
 
   process.stdout.write(
-    `Warpcode v2 (α2) headless REPL\n工作区：${root}\n输入 /help 查看命令，/exit 或 Ctrl+D 退出。\n`,
+    `Warpcode v2 (α3) headless REPL\n工作区：${root}\n输入 /help 查看命令，/exit 或 Ctrl+D 退出。\n`,
   );
 
   let requestSeq = 0;

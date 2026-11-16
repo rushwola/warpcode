@@ -53,7 +53,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  // `warpcode v2`：v2 经络人体的 headless REPL（α2 实验面）。
+  // `warpcode v2`：v2 经络人体的 headless REPL（α3 实验面，工具脉做功回路）。
   // 与 config/mcp 同级早拦截：v2 自带装配/配置栈，不走 v1 preflight 与 session parser。
   if (rawArgs[0] === "v2") {
     process.exitCode = await runReplV2({ root: process.cwd() });

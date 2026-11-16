@@ -38,6 +38,41 @@ describe("v2 repl renderEvent 投影事件渲染", () => {
     expect(chunks).toEqual([{ text: "你好", trailingNewline: false }]);
   });
 
+  it("toolCallStarted：三角标记 + 工具名整行，不展示入参", () => {
+    expect(
+      lines(renderEvent("toolCallStarted", { toolCallId: "tc-1", name: "read_file" })),
+    ).toEqual(["▶ read_file"]);
+  });
+
+  it("toolCallFinished：成功 ✓ / 失败 ✗，后缀正文规模；畸形 payload 不抛错", () => {
+    expect(
+      lines(
+        renderEvent("toolCallFinished", {
+          toolCallId: "tc-1",
+          name: "read_file",
+          isError: false,
+          outputBytes: 42,
+          redacted: false,
+          truncated: false,
+        }),
+      ),
+    ).toEqual(["✓ read_file（42 bytes）"]);
+    expect(
+      lines(
+        renderEvent("toolCallFinished", {
+          toolCallId: "tc-2",
+          name: "bash",
+          isError: true,
+          outputBytes: 12,
+          redacted: false,
+          truncated: false,
+        }),
+      ),
+    ).toEqual(["✗ bash（12 bytes）"]);
+    // UI 边界容忍：缺字段时按 0/成功缺省成句，不炸 REPL。
+    expect(lines(renderEvent("toolCallFinished", {}))).toEqual(["✓ （0 bytes）"]);
+  });
+
   it("usage：三档 token 用量整行输出", () => {
     expect(
       lines(renderEvent("usage", { usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 } })),
@@ -57,6 +92,39 @@ describe("v2 repl renderEvent 投影事件渲染", () => {
     expect(
       lines(renderEvent("permissionRequested", { requestId: "perm-1", kind: "plugin_trust", plugin: "diy", hash })),
     ).toEqual([`⚠ 插件信任请求：diy（产物 ${hash.slice(0, 12)}…，请求 perm-1）`]);
+  });
+
+  it("权限询问：tool_confirm 按风险级别渲染三行（标题/详情各自成行）", () => {
+    expect(
+      lines(
+        renderEvent("permissionRequested", {
+          requestId: "perm-7",
+          kind: "tool_confirm",
+          tool: "bash",
+          risk: "workspace_write",
+          title: "工具 bash 请求授权（工作区写入）",
+          detail: '{"command":"rm -rf build"}',
+        }),
+      ),
+    ).toEqual([
+      "⚠ 工具授权请求：bash（工作区写入，请求 perm-7）",
+      "  工具 bash 请求授权（工作区写入）",
+      '  {"command":"rm -rf build"}',
+    ]);
+
+    // 联网级文案标注"每次必问"，与权限针的不可降级语义在 UI 上对齐。
+    expect(
+      lines(
+        renderEvent("permissionRequested", {
+          requestId: "perm-8",
+          kind: "tool_confirm",
+          tool: "bash",
+          risk: "network_or_external",
+          title: "t",
+          detail: "d",
+        }),
+      )[0],
+    ).toContain("联网/外部状态（每次必问）");
   });
 
   it("装配事件：装载/卸载/失败/拒绝四态，name 缺省也能成句", () => {
