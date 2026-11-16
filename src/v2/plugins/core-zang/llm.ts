@@ -11,6 +11,7 @@ import type {
   LlmMessage,
   LlmProvider,
   LlmStreamEvent,
+  LlmToolDefinition,
 } from "../../../llm/provider.js";
 import type { ConfigZang } from "./config.js";
 import type { CredentialsZang } from "./credentials.js";
@@ -18,6 +19,11 @@ import type { ServiceFactory } from "../../kernel/index.js";
 
 export interface LlmStreamChatOptions {
   signal?: AbortSignal;
+  /**
+   * 模型可见的工具 schema 投影（α3）。undefined 时请求不带 tools 字段，
+   * 与 α2 纯对话行为逐字节一致；adapter 侧早已消费该字段，此处只做透传。
+   */
+  tools?: LlmToolDefinition[];
 }
 
 /** llm 对外窄接口：段体只看见 streamChat 与 contextWindowSize，看不见 provider 工厂细节。 */
@@ -77,6 +83,8 @@ export function createLlmZang(): ServiceFactory<LlmZang> {
           model: currentModel(),
           messages,
           ...(opts?.signal ? { signal: opts.signal } : {}),
+          // 空数组也不传：空 tools 在部分兼容 provider 处语义不一，统一靠调用方守空。
+          ...(opts?.tools && opts.tools.length > 0 ? { tools: opts.tools } : {}),
         });
       },
       contextWindowSize(model) {
