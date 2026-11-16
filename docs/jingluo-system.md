@@ -597,12 +597,25 @@ dsh 用 transport-independent 的 apiproxy 让 web/headless/cli 共享同一个 
 
 ### 10.2 入口自身的组合：不自研 UI 插件运行时
 
-入口（尤其 web 页面）内部当然也要组合——侧边栏、消息流、工具卡片、设置页 tab。但这是 **UI 组合问题，不是 agent 流组合问题**，绝不能让它污染经络内核：内核是 meridian 专用运行时，不懂 React、没有 UI 概念。dsh 在浏览器里另跑一棵 Cordis + 自建 `ui-slots` slot 系统（40 多个 `ui-*` 包），那是为支撑**第三方 out-of-tree 插件带 UI**。warpcode 目前没有这个生态，不自造第二运行时：
+入口（尤其 web 页面）内部当然也要组合——侧边栏、消息流、工具卡片、设置页 tab。但这是 **UI 组合问题，不是 agent 流组合问题**，绝不能让它污染经络内核：内核是 meridian 专用运行时，不懂任何 UI 框架、没有 UI 概念。dsh 在浏览器里另跑一棵 Cordis + 自建 `ui-slots` slot 系统（40 多个 `ui-*` 包），那是为支撑**第三方 out-of-tree 插件带 UI**。warpcode 目前没有这个生态，不自造第二运行时。
 
-- 渲染继续用仓库已有的 **Preact**（vscode webview 已在用，零新依赖）；
-- 只在确实需要可替换处定义少量扩展点（消息渲染器、工具卡片、设置页 tab、侧边栏区块），每个就是几十行的类型化组件注册表（`Map<string, Component>`），不是框架；
-- 一个功能插件可分**两半**：host 半（脏腑 + 穴道挂载，在内核里）和 client 半（可选 UI 组件，在入口里），同一 feature 包打包、分别加载，靠投影事件里带的判别字段（类似 dsh 工具的 `presentCall`/`card`）让客户端知道怎么渲染；
-- 等真出现第三个以上外部扩展点、或要支持用户自带 UI 插件时，再把薄注册表升级成正经 slot 系统（Rule of Three）。
+**宿主技术栈（2026-11 决策）：React 19 + Vite + TypeScript。** 早期草案曾写"沿用 v1 webview 的 Preact"，定稿时推翻，理由：
+
+1. β4 的拖拽装配画布本质是节点图编辑器，React 生态有 React Flow（@xyflow/react）这类事实标准，Preact 只能赌 compat 层兼容——最复杂的界面不该落在最薄的兼容承诺上；
+2. v2 是 DIY 平台，插件作者的人才池/模板/问答生态就是平台引力，React 的普及度是招商优势而非单纯技术口味；
+3. Preact 的体积优势在本地 loopback、无冷启动带宽的场景权重为零；
+4. v1 已冻结，v1 webview 的 Preact 组件不会被二进制复用（v2 数据模型已是投影事件 + carrier 指令，组件本就要重写），历史选择不构成 v2 约束。v1 文档里的 Preact 表述是冻结产品的历史事实，不改写。
+
+配套选型：状态用手写薄 store（投影事件的 reducer 折叠，useSyncExternalStore，不引 Redux/Zustand）；样式 CSS Modules + design tokens（不引 Tailwind）；β3 代码编辑器用框架无关的 CodeMirror 6（不用 Monaco）；不引路由库（视图就五个，view-state 切换足够）。自研火力仍集中在内核，入口层"能借就借"。
+
+**扩展点与插件 UI 的加载模型（2026-11 决策）：**
+
+- 宿主壳只在确实需要可替换处定义少量扩展点（消息渲染器、工具卡片、设置页 tab、侧边栏区块），每个就是几十行的类型化组件注册表（`Map<string, Component>`），不是框架；**一方内置组件**直接作为宿主原生组件注册，不走 iframe；
+- 一个功能插件分**两半**：host 半（脏腑 + 穴道挂载，在内核里）和 client 半（可选 UI 组件），同一 feature 包打包、分别加载，靠投影事件里带的判别字段（类似 dsh 工具的 `presentCall`/`card`）让客户端知道怎么渲染；
+- **不受信的 client 半必须跑在沙箱 iframe 里**：`<iframe sandbox="allow-scripts">`（不给 allow-same-origin，origin 为 null）+ postMessage 窄桥。安全推理：β2 server 只绑 loopback 且无鉴权，任何同源脚本都等于持有本机全部能力（可直接 fetch carrier 执行 bash），shadow DOM 只隔样式不隔权限，不是安全边界；null-origin iframe 天然摸不到 loopback，插件 UI 的全部内核交互只能走父窗口的 postMessage 桥，消息面是 carrier 契约的子集（订阅投影事件 + 发既有指令），**没有特权 API**，与 REPL 同权；
+- 沙箱换来自洽：iframe 内是独立文档，**插件作者用什么框架与宿主选型解耦**（React/Vue/Svelte/原生皆可）。平台提供框架无关的薄 `@warpcode/ui-bridge`（postMessage 封装 + 类型）与 React 官方模板（与宿主同栈、复制成本最低），但不排斥其他框架；视觉一体靠启动时经桥注入的 CSS design tokens；
+- client 半复用 host 半的同一套 esbuild 构建与产物 hash 信任门（trust.json 一次信任覆盖两半），不造第二条信任链；
+- 节奏分三期：**β2** 只开插件事件信封（`pluginEvent` 判别载荷）与槽位注册表的缝，仅一方组件使用，不加载第三方 UI；**β3** 随浏览器编程开放 client 半打包与 iframe 加载；等真出现第三个以上外部扩展点、或要支持用户自带 UI 插件时（预计 β4 周期），再把薄注册表升级成正经 slot 系统（Rule of Three）。
 
 ### 10.3 与经络模型的边界
 
@@ -706,5 +719,5 @@ v2.0 不可违背的约束，stage 设计与之冲突时以本节为准：
 - 现有 `.warpcode/hooks.json` 与 bootstrap 如何迁移到内核插件；
 - 工具脉如何向中脉冒泡"继续/结束 turn"信号；
 - **交互入口契约的开放细节**（方向已定，见 §10）：投影事件集的最终清单与序列化形状、输入指令的完整集、HTTP/WS carrier 的路由与鉴权（起步仅 loopback，远程访问后补）、in-process 与远程两种 carrier 的一致性测试；
-- **入口 UI 组合的开放细节**：首批 UI 扩展点清单（消息渲染器/工具卡片/设置页 tab/侧边栏区块）、feature 插件 host 半与 client 半的打包约定、薄组件注册表的类型设计（为将来升级 slot 系统留余地）；
+- **入口 UI 组合的开放细节**（宿主栈与 iframe 加载模型已定，见 §10.2）：首批 UI 扩展点的精确清单与注册表类型、postMessage 桥的版本化协议形状、client 半的打包目录约定（`client/` 入口）、`pluginEvent` 信封的 payload schema——均落到 β2/β3 stage 规格；
 - **观测的开放细节**（方向已定，见 §11）：投影事件的完整目录与 payload schema、观控脏腑的 query 集（装配快照/当前 turn/事件环形缓冲/服务状态）、运行日志的格式与 sink 配置、性能指标口径、调试面板形态。
