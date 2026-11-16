@@ -8,6 +8,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { PermissionResponse } from "../../contract/commands.js";
+import type { ToolRiskLevel } from "../../contract/qi.js";
 
 /** 单条信任记录；trustedAt 仅作审计信息，不参与判定。 */
 export interface TrustRecord {
@@ -19,14 +20,32 @@ export interface TrustRecord {
 export type TrustStore = Record<string, TrustRecord>;
 
 /**
- * 权限询问网关：loader 只依赖这个窄接口，真实实现（5 分钟超时、requestId 配对）
- * 在 runtime 层落地，单测注入假实现。
+ * 权限询问入参判别联合（α3 加宽）。
+ *
+ * - plugin_trust：loader 的 file 插件信任确认（α2 唯一用户），绑构建产物 hash；
+ * - tool_confirm：工具脉权限经的副作用确认，risk 只可能是需要询问人的两级
+ *   （read_only 自动放行、dangerous 硬拒绝，都不会进询问回路）。
+ * 两类询问共用同一个 PermissionGate 回路与 respondPermission 指令，靠 kind 区分。
+ */
+export type PermissionPrompt =
+  | { kind: "plugin_trust"; plugin: string; hash: string }
+  | {
+      kind: "tool_confirm";
+      /** 待确认的工具名（如 bash）。 */
+      tool: string;
+      risk: Extract<ToolRiskLevel, "workspace_write" | "network_or_external">;
+      /** 问句标题（短），由工具或权限针生成，网关不认识工具语法。 */
+      title: string;
+      /** 问句详情（如完整 bash 命令、入参 JSON）。 */
+      detail: string;
+    };
+
+/**
+ * 权限询问网关：loader 与工具脉权限针只依赖这个窄接口，真实实现（5 分钟超时、
+ * requestId 配对、abort 兜底）在 runtime 层的 PermissionGate 落地，单测注入假实现。
  */
 export interface PermissionRequester {
-  request(
-    prompt: { plugin: string; hash: string },
-    signal?: AbortSignal,
-  ): Promise<PermissionResponse>;
+  request(prompt: PermissionPrompt, signal?: AbortSignal): Promise<PermissionResponse>;
 }
 
 const SECURE_MODE = 0o600;
