@@ -40,6 +40,7 @@ interface CollectedEvent {
 function collectEvents(harness: BaseHarness): CollectedEvent[] {
   const events: CollectedEvent[] = [];
   const names = [
+    "userMessageStarted",
     "turnStarted",
     "statusChanged",
     "textDelta",
@@ -83,12 +84,14 @@ describe("v2 turnRunner turn 生命周期", () => {
       await runner.runTurn("第二句");
 
       expect(events.map((e) => e.event)).toEqual([
+        "userMessageStarted",
         "turnStarted",
         "statusChanged",
         "textDelta",
         "usage",
         "statusChanged",
         "turnComplete",
+        "userMessageStarted",
         "turnStarted",
         "statusChanged",
         "textDelta",
@@ -96,10 +99,13 @@ describe("v2 turnRunner turn 生命周期", () => {
         "statusChanged",
         "turnComplete",
       ]);
-      expect(events[0].payload).toEqual({ turnId: "turn-1" });
-      expect(events[1].payload).toEqual({ state: "running" });
-      expect(events[5].payload).toEqual({ turnId: "turn-1", reason: "normal" });
-      expect(events[6].payload).toEqual({ turnId: "turn-2" });
+      // 新帧领头且携带用户原文：这是刷新后重建用户气泡的唯一数据来源。
+      expect(events[0].payload).toEqual({ turnId: "turn-1", text: "第一句" });
+      expect(events[1].payload).toEqual({ turnId: "turn-1" });
+      expect(events[2].payload).toEqual({ state: "running" });
+      expect(events[6].payload).toEqual({ turnId: "turn-1", reason: "normal" });
+      expect(events[7].payload).toEqual({ turnId: "turn-2", text: "第二句" });
+      expect(events[8].payload).toEqual({ turnId: "turn-2" });
 
       expect(harness.sessions.getMessages("turn-1").map((m) => m.role)).toEqual([
         "user",
@@ -250,11 +256,15 @@ describe("v2 turnRunner turn 生命周期", () => {
       const runner = await mountRunner(harness);
       const events = collectEvents(harness);
 
-      // 投影与 rejection 两条错误通道携带同一个 Error 实例。
+      // 两条错误通道分工：rejection 回抛同一个 Error 实例（程序化调用方可 instanceof），
+      // 投影事件走 JSON 安全归一化副本（β2 起要过 HTTP/WS 导线，Error 不可序列化）。
       await expect(runner.runTurn("触发错误")).rejects.toBe(streamError);
       expect(events).toContainEqual({
         event: "turnError",
-        payload: { turnId: "turn-1", error: streamError },
+        payload: {
+          turnId: "turn-1",
+          error: { name: "Error", message: "上游炸了" },
+        },
       });
       expect(events.some((e) => e.event === "turnComplete")).toBe(false);
 

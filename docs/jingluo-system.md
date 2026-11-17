@@ -668,6 +668,12 @@ dsh 用 transport-independent 的 apiproxy 让 web/headless/cli 共享同一个 
 
 具体事件目录、观控脏腑 query 清单、日志格式、调试面板形态等留到 stage 设计（§14）。
 
+> **实现对照（β2 已落地，2026-11）**：本节四条判断由内置 `observability` 插件兑现——
+> 24 事件投影目录类型层冻结、观控脏腑（环形缓冲 + 装配/turn/timeline/messages 四 query）、
+> wrap 针计时经、日志脏腑（文件 sink 故障不反噬 turn），经 loopback HTTP/WS carrier 在
+> React web 壳的事件流 tail / 时间线 / 只读装配树三面呈现。设计与手工验收见
+> [β2 stage 规格](stages/v2.0-beta2-observability.md) 与 [dogfood 手册](dogfood/v2.0-beta2-observability.md)。
+
 ## 12. 设计红线
 
 v2.0 不可违背的约束，stage 设计与之冲突时以本节为准：

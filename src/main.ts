@@ -30,6 +30,7 @@ import { parseConfigSubcommand, resolveCwd } from "./entrypoints/cli/config/pars
 import { runMcpCommand } from "./entrypoints/cli/mcp/run.js";
 import { parseMcpSubcommand } from "./entrypoints/cli/mcp/parser.js";
 import { runReplV2 } from "./entrypoints/repl-v2/repl.js";
+import { runWebServe } from "./entrypoints/web/serve.js";
 import { WarpcodeError } from "./utils/errors.js";
 
 async function main(): Promise<void> {
@@ -53,7 +54,17 @@ async function main(): Promise<void> {
     return;
   }
 
-  // `warpcode v2`：v2 经络人体的 headless REPL（α3 实验面，工具脉做功回路）。
+  // `warpcode v2 serve`：β2 loopback HTTP/WS server（第三交互入口）。
+  // 必须先于 REPL 分支判定；权限回路走投影事件 + 浏览器应答，不接 readline。
+  if (rawArgs[0] === "v2" && rawArgs[1] === "serve") {
+    process.exitCode = await runWebServe({
+      root: process.cwd(),
+      args: rawArgs.slice(2),
+    });
+    return;
+  }
+
+  // `warpcode v2`：v2 经络人体的 headless REPL（β2 实验面，工具脉做功回路）。
   // 与 config/mcp 同级早拦截：v2 自带装配/配置栈，不走 v1 preflight 与 session parser。
   if (rawArgs[0] === "v2") {
     process.exitCode = await runReplV2({ root: process.cwd() });

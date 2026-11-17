@@ -1,0 +1,152 @@
+/* 系统设置弹窗：遮罩 + 居中卡片，全部颜色/圆角/间距走设计 token，明暗主题零感知。 */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  /* 两主题通用的压暗层：token 体系没有遮罩色，取中性黑 45% 不新造 token。 */
+  background: rgba(0, 0, 0, 0.45);
+  display: grid;
+  place-items: center;
+  /* 压在三栏壳与抽屉之上，但不做全局 z-index 阶梯——本弹窗是当前唯一的模态面。 */
+  z-index: 100;
+  padding: var(--w-space-4);
+}
+
+.dialog {
+  width: 620px;
+  max-width: calc(100vw - 32px);
+  max-height: 80vh;
+  overflow: auto;
+  background: var(--w-bg-raised);
+  border: 1px solid var(--w-border-strong);
+  border-radius: var(--w-radius);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+  display: flex;
+  flex-direction: column;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--w-space-4);
+  border-bottom: 1px solid var(--w-border);
+}
+
+.title {
+  font-size: var(--w-font-lg);
+  font-weight: 600;
+}
+
+.closeBtn {
+  background: none;
+  border: none;
+  color: var(--w-text-dim);
+  font-size: var(--w-font-lg);
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px var(--w-space-2);
+  border-radius: var(--w-radius-sm);
+}
+
+.closeBtn:hover {
+  background: var(--w-bg-hover);
+  color: var(--w-text);
+}
+
+.section {
+  padding: var(--w-space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--w-space-3);
+}
+
+.sectionTitle {
+  margin: 0;
+  font-size: var(--w-font-md);
+  font-weight: 600;
+  color: var(--w-text-dim);
+}
+
+/* 三列网格：区域名 / 档位下拉 / 实时预览，行间距统一，视觉上就是 IDEA 设置表。 */
+.grid {
+  display: flex;
+  flex-direction: column;
+  gap: var(--w-space-2);
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 180px 1fr 110px;
+  align-items: center;
+  gap: var(--w-space-3);
+}
+
+.rowLabel {
+  font-size: var(--w-font-sm);
+  color: var(--w-text);
+  white-space: nowrap;
+}
+
+.select {
+  width: 100%;
+  background: var(--w-bg-panel);
+  border: 1px solid var(--w-border-strong);
+  border-radius: var(--w-radius-sm);
+  color: var(--w-text);
+  font-size: var(--w-font-sm);
+  padding: 6px var(--w-space-2);
+  cursor: pointer;
+}
+
+.select:focus {
+  outline: 1px solid var(--w-accent);
+  outline-offset: 0;
+}
+
+/* 下拉的 option 列表由操作系统绘制，暗色下显式给底色避免白底白字。 */
+.select option {
+  background: var(--w-bg-panel);
+  color: var(--w-text);
+}
+
+.preview {
+  color: var(--w-text-dim);
+  font-family: var(--w-font-sans);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.hint {
+  margin: 0;
+  font-size: var(--w-font-xs);
+  color: var(--w-text-faint);
+  line-height: 1.6;
+}
+
+.footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: var(--w-space-3) var(--w-space-4);
+  border-top: 1px solid var(--w-border);
+}
+
+.ghostBtn,
+.primaryBtn {
+  border-radius: var(--w-radius-sm);
+  padding: 6px 14px;
+  cursor: pointer;
+  border: 1px solid var(--w-border-strong);
+  background: var(--w-bg-panel);
+  color: var(--w-text);
+}
+
+.ghostBtn:hover,
+.primaryBtn:hover {
+  background: var(--w-bg-hover);
+}
+
+.primaryBtn {
+  border-color: var(--w-accent);
+  color: var(--w-accent);
+}

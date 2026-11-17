@@ -20,7 +20,7 @@ import type {
   LlmToolCallContent,
   LlmUsage,
 } from "../../../src/llm/provider.js";
-import type { Kernel, Plugin, ServiceFactory } from "../../../src/v2/kernel/index.js";
+import type { Kernel, Plugin, ServiceFactory, TurnState } from "../../../src/v2/kernel/index.js";
 import { TypedEventBus } from "../../../src/v2/kernel/index.js";
 import type { LlmZang } from "../../../src/v2/plugins/core-zang/llm.js";
 import type { SessionsZang } from "../../../src/v2/plugins/core-zang/sessions.js";
@@ -31,7 +31,9 @@ import type {
 } from "../../../src/v2/plugins/core-zang/shell.js";
 import {
   createV2Runtime,
+  PROJECTION_EVENT_NAMES,
   type PermissionRequester,
+  type ProjectionBus,
   type ProjectionEvents,
   type V2Runtime,
 } from "../../../src/v2/runtime/index.js";
@@ -50,26 +52,8 @@ import {
 
 const USAGE: LlmUsage = { inputTokens: 10, outputTokens: 5, totalTokens: 15 };
 
-/** 全量投影事件订阅面：与 runtime.e2e.test.ts 同一张表，按 event 名筛断言。 */
-const PROJECTION_NAMES = [
-  "turnStarted",
-  "statusChanged",
-  "textDelta",
-  "usage",
-  "turnComplete",
-  "turnAborted",
-  "turnError",
-  "toolCallStarted",
-  "toolCallFinished",
-  "permissionRequested",
-  "pluginLoaded",
-  "pluginUnloaded",
-  "pluginLoadError",
-  "pluginTrustDenied",
-  "pluginList",
-  "configChanged",
-  "configResult",
-] as const;
+// 事件名统一引用契约层冻结常量 PROJECTION_EVENT_NAMES（β2 起单一事实源），
+// 与 runtime.e2e.test.ts 共用同一张表，不再手抄副本。
 
 interface CollectedEvent {
   event: string;
@@ -174,7 +158,7 @@ function fakeShell(initial: Partial<ShellExecResult> = {}) {
 }
 
 /**
- * 在 makeFakeBuiltins 生产六件套外面再套一层同名 core-zang 壳：
+ * 在 makeFakeBuiltins 生产七件套外面再套一层同名 core-zang 壳：
  * 先跑原 setup（含假 llm 同属主替换），再以同属主身份把 shell 重注成记录型假脏腑。
  * inject 与生产注册一致（["workspace"]），构造拓扑不被破坏。
  */
@@ -183,13 +167,13 @@ function builtinsWithFakeShell(
   llmFactory: ServiceFactory<LlmZang>,
   shell: ShellZang,
   permission?: PermissionRequester,
-): (kernel: Kernel) => Map<string, () => Promise<Plugin>> {
-  return (kernel) => {
+): (kernel: Kernel, projection: ProjectionBus) => Map<string, () => Promise<Plugin>> {
+  return (kernel, projection) => {
     const map = makeFakeBuiltins({
       root: tmp.dir,
       llmFactory,
       ...(permission ? { permission } : {}),
-    })(kernel);
+    })(kernel, projection);
     const coreZangThunk = map.get("builtin:core-zang");
     if (!coreZangThunk) throw new Error("测试支架缺件：builtin:core-zang");
     map.set("builtin:core-zang", async () => {
@@ -220,7 +204,10 @@ async function startRuntime(
     llmFactory: ServiceFactory<LlmZang>;
     permission?: PermissionRequester;
     assemblyPath?: string;
-    builtins?: (kernel: Kernel) => Map<string, () => Promise<Plugin>>;
+    builtins?: (
+      kernel: Kernel,
+      projection: ProjectionBus,
+    ) => Map<string, () => Promise<Plugin>>;
   },
 ): Promise<StartedRuntime> {
   const runtime = await createV2Runtime({
@@ -236,7 +223,7 @@ async function startRuntime(
       }),
   });
   // 订阅在启动之后：装载期事件不在本文件断言面（DIY 场景改由信任记录与副作用侧证）。
-  const events = collectProjection(runtime.carrier, PROJECTION_NAMES);
+  const events = collectProjection(runtime.carrier, PROJECTION_EVENT_NAMES);
   return { runtime, tmp, events };
 }
 
@@ -363,15 +350,48 @@ describe("v2 工具脉 runtime 端到端（规格 §14.2 六 scenario）", () =>
       await runtime.carrier.send({ kind: "sendUserMessage", text: "读一下 notes.txt 并总结" });
 
       // 事件序严格断言：一轮工具 + 一轮总结，usage 只在带 usage 的第二轮发声一次。
+      // β2 起观测帧插入同一序列：六槽 segment 进出包裹业务帧，工具脉以 depth-2 嵌套
+      // 在 central 槽内（自有 segment 对 + meridianRun），每个 step 的根收口补发
+      // meridianRun + 累计 turnTimeline，均先于终态 statusChanged/turnComplete。
       expect(eventNames(events)).toEqual([
+        "userMessageStarted",
         "turnStarted",
         "statusChanged",
+        // —— step 1（工具轮）的 central 槽位 ——
+        "segmentEnter", "segmentLeave",
+        "segmentEnter", "segmentLeave",
+        "segmentEnter",
         "textDelta",
+        "segmentLeave",
+        // 工具脉 depth-2 嵌套：外层 central 槽先 enter，工具脉自己的段在其内。
+        "segmentEnter",
+        "segmentEnter",
         "toolCallStarted",
+        "segmentLeave",
+        "segmentEnter", "segmentLeave",
+        "segmentEnter",
         "toolCallFinished",
+        "segmentLeave",
+        "meridianRun", // 工具脉根收口（depth 2，不发 turnTimeline）
+        "segmentLeave", // 包住工具脉的 central 槽离开
+        "segmentEnter", "segmentLeave",
+        "segmentEnter", "segmentLeave",
+        "meridianRun", // central 根收口（depth 1）→ 第一版累计时间线
+        "turnTimeline",
+        // —— step 2（总结轮）——
+        "segmentEnter", "segmentLeave",
+        "segmentEnter", "segmentLeave",
+        "segmentEnter",
         "textDelta",
         "textDelta",
+        "segmentLeave",
+        "segmentEnter", "segmentLeave",
+        "segmentEnter", "segmentLeave",
+        "segmentEnter",
         "usage",
+        "segmentLeave",
+        "meridianRun",
+        "turnTimeline",
         "statusChanged",
         "turnComplete",
       ]);
@@ -466,13 +486,42 @@ describe("v2 工具脉 runtime 端到端（规格 §14.2 六 scenario）", () =>
       // 硬拒绝是工具结果而非 turn 失败：send 正常 resolve，turn 走进第二轮总结。
       await runtime.carrier.send({ kind: "sendUserMessage", text: "删库" });
 
+      // 严格序列（β2 观测帧版）：硬拒绝在工具脉内部 short-circuit——toolCallFinished
+      // 后工具脉立即 meridianRun 收口，没有正常路径里 finish 前后的段对；central 槽与
+      // 根中脉的观测节奏与场景1 同构，业务帧相对次序（started→finished→text→usage）不变。
       expect(eventNames(events)).toEqual([
+        "userMessageStarted",
         "turnStarted",
         "statusChanged",
+        // —— step 1（工具轮，硬拒绝）——
+        "segmentEnter", "segmentLeave",
+        "segmentEnter", "segmentLeave",
+        "segmentEnter", "segmentLeave",
+        // 工具脉 depth-2：拒绝路径只有一对段，started/finished 都在这对段内。
+        "segmentEnter",
+        "segmentEnter",
         "toolCallStarted",
+        "segmentLeave",
         "toolCallFinished",
+        "meridianRun", // 工具脉提前收口（无 turnTimeline：depth 2）
+        "segmentLeave",
+        "segmentEnter", "segmentLeave",
+        "segmentEnter", "segmentLeave",
+        "meridianRun", // central 根收口 → 第一版累计时间线
+        "turnTimeline",
+        // —— step 2（总结轮）——
+        "segmentEnter", "segmentLeave",
+        "segmentEnter", "segmentLeave",
+        "segmentEnter",
         "textDelta",
+        "segmentLeave",
+        "segmentEnter", "segmentLeave",
+        "segmentEnter", "segmentLeave",
+        "segmentEnter",
         "usage",
+        "segmentLeave",
+        "meridianRun",
+        "turnTimeline",
         "statusChanged",
         "turnComplete",
       ]);
@@ -825,10 +874,126 @@ describe("v2 工具脉 runtime 端到端（规格 §14.2 六 scenario）", () =>
         payload: { turnId: "turn-2", reason: "normal" },
       });
       expect(gate.pendingCount).toBe(0);
+
+      // β2 waiting_permission 接线：挂起期间状态机进入 waiting，abort 后不伪恢复
+      // running，终态由 turn-runner 收口为 aborting。只截到 turnAborted 为止——
+      // 本场景随后还跑了第二个正常 turn，它的 done 不属于中断 turn 的状态序列。
+      const abortIdx = events.findIndex((e) => e.event === "turnAborted");
+      const statuses = events
+        .slice(0, abortIdx + 1)
+        .filter((e) => e.event === "statusChanged")
+        .map((e) => (e.payload as { state: TurnState }).state);
+      expect(statuses).toContain("waiting_permission");
+      expect(statuses[statuses.length - 1]).toBe("aborting");
+      expect(statuses).not.toContain("done");
+
       await runtime.dispose();
     } finally {
       await started?.runtime.dispose().catch(() => {});
       // gateBus 是测试自建总线，PermissionGate 只 emit 不 subscribe，无监听器需要回收。
+      tmp.cleanup();
+    }
+  });
+
+  it("场景6c：真实询问 allow-once——waiting_permission→running 完整往返后工具照常执行、turn 正常收尾", async () => {
+    const tmp = makeTmpWorkspace();
+    const shell = fakeShell();
+    // 脚本化放行：workspace_write 级 bash 会真实发起一次询问并被 allow-once 应答。
+    const permission = new ScriptedPermission(["allow-once"]);
+    const writeCall: LlmToolCallContent = {
+      type: "tool_call",
+      id: "tc-allow-1",
+      name: "bash",
+      input: { command: "touch foo.txt" },
+    };
+    const { factory } = queueLlmFactory([
+      toolCallScript(writeCall),
+      // 第三参数 chunks 决定流式 textDelta；不传则只回 usage 不发文本块。
+      textAnswerScript("msg-allow-1", "文件已建好。", ["文件已建好。"]),
+    ]);
+    let started: StartedRuntime | undefined;
+    try {
+      started = await startRuntime(tmp, {
+        llmFactory: factory,
+        permission,
+        builtins: builtinsWithFakeShell(tmp, factory, shell.shell, permission),
+      });
+      const { runtime, events } = started;
+
+      await runtime.carrier.send({ kind: "sendUserMessage", text: "建个文件" });
+
+      // 严格事件序（β2 观测帧版）：waiting/running 两条状态迁移仍精确嵌在工具卡片
+      // 开合之间，且都落在工具脉 depth-2 段对内部——询问挂起不会破坏段栈配对。
+      expect(eventNames(events)).toEqual([
+        "userMessageStarted",
+        "turnStarted",
+        "statusChanged", // running（turn 启动）
+        // —— step 1（工具轮，真实询问）——
+        "segmentEnter", "segmentLeave",
+        "segmentEnter", "segmentLeave",
+        "segmentEnter", "segmentLeave",
+        // 工具脉 depth-2 嵌套：started 后挂起询问，settle 回来才继续 finish。
+        "segmentEnter",
+        "segmentEnter",
+        "toolCallStarted",
+        "segmentLeave",
+        "statusChanged", // waiting_permission（询问前）
+        "statusChanged", // running（settle 后）
+        "segmentEnter", "segmentLeave",
+        "segmentEnter",
+        "toolCallFinished",
+        "segmentLeave",
+        "meridianRun", // 工具脉根收口（depth 2，不发 turnTimeline）
+        "segmentLeave", // 包住工具脉的 central 槽离开
+        "segmentEnter", "segmentLeave",
+        "segmentEnter", "segmentLeave",
+        "meridianRun", // central 根收口 → 第一版累计时间线
+        "turnTimeline",
+        // —— step 2（总结轮）——
+        "segmentEnter", "segmentLeave",
+        "segmentEnter", "segmentLeave",
+        "segmentEnter",
+        "textDelta",
+        "segmentLeave",
+        "segmentEnter", "segmentLeave",
+        "segmentEnter", "segmentLeave",
+        "segmentEnter",
+        "usage",
+        "segmentLeave",
+        "meridianRun",
+        "turnTimeline",
+        "statusChanged", // done（终态仍归 turn-runner）
+        "turnComplete",
+      ]);
+      const statuses = events
+        .filter((e) => e.event === "statusChanged")
+        .map((e) => (e.payload as { state: TurnState }).state);
+      expect(statuses).toEqual([
+        "running",
+        "waiting_permission",
+        "running",
+        "done",
+      ]);
+
+      // 询问真实发生且只有一次；放行后 shell 被触达，工具结果不是错误。
+      expect(permission.calls).toHaveLength(1);
+      expect(permission.calls[0]).toMatchObject({ kind: "tool_confirm", tool: "bash" });
+      expect(shell.calls).toHaveLength(1);
+      expect(payloadOf(events, "toolCallFinished")).toMatchObject({
+        toolCallId: "tc-allow-1",
+        name: "bash",
+        isError: false,
+      });
+
+      const messages = await readSessionMessages(runtime.kernel, "turn-1");
+      const blocks = toolResultBlocks(messages);
+      expect(blocks).toHaveLength(1);
+      // 消息轨约定：成功的 tool_result 省略 isError（只有失败写 true），
+      // 与场景1 的成功块断言同型；显式布尔只存在于 toolCallFinished 投影事件。
+      expect(blocks[0].isError).toBeUndefined();
+      await runtime.dispose();
+    } finally {
+      await started?.runtime.dispose().catch(() => {});
       tmp.cleanup();
     }
   });

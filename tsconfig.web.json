@@ -1,0 +1,32 @@
+{
+  // 浏览器半独立工程（β2 M3）：DOM lib、bundler 解析、只 typecheck 不产出。
+  // 与主 Node 工程物理隔离——client 代码用全局 fetch/WebSocket，不允许出现
+  // Node 类型（process、Buffer 等），边界规则五 b 再从 import 方向兜第二道底。
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+    "useDefineForClassFields": true,
+    // 不挂任何 @types：浏览器全局由 DOM lib 提供，vitest 走显式 import 不用 globals。
+    "types": []
+  },
+  "include": [
+    "src/entrypoints/web/client/**/*.ts",
+    "src/entrypoints/web/client/**/*.tsx",
+    "test/entrypoints/web/client/**/*.ts",
+    "test/entrypoints/web/client/**/*.tsx"
+  ],
+  "exclude": [
+    "node_modules",
+    // vite.config.ts 在 Node 侧执行（import.meta.url/fileURLToPath），
+    // 不属于浏览器类型面；Vite 运行时自行转译，不需要本工程检查。
+    "src/entrypoints/web/client/vite.config.ts"
+  ]
+}

@@ -15,7 +15,11 @@ import type { Kernel, ServiceFactory } from "../../../src/v2/kernel/index.js";
 import type { ConfigZang } from "../../../src/v2/plugins/core-zang/config.js";
 import type { LlmZang } from "../../../src/v2/plugins/core-zang/llm.js";
 import type { SessionsZang } from "../../../src/v2/plugins/core-zang/sessions.js";
-import { createV2Runtime, type V2Runtime } from "../../../src/v2/runtime/index.js";
+import {
+  createV2Runtime,
+  PROJECTION_EVENT_NAMES,
+  type V2Runtime,
+} from "../../../src/v2/runtime/index.js";
 import { ScriptedPermission } from "../support/loader-harness.js";
 import {
   collectProjection,
@@ -32,27 +36,8 @@ import {
 
 const USAGE: LlmUsage = { inputTokens: 1, outputTokens: 2, totalTokens: 3 };
 
-/** 全部投影事件名：e2e 统一订阅，断言时按 event 名筛。 */
-const PROJECTION_NAMES = [
-  "turnStarted",
-  "statusChanged",
-  "textDelta",
-  "usage",
-  "turnComplete",
-  "turnAborted",
-  "turnError",
-  // α3 工具脉事件：默认装配 M6b 才会真实发射，先订阅以便工具 e2e 场景断言事件序。
-  "toolCallStarted",
-  "toolCallFinished",
-  "permissionRequested",
-  "pluginLoaded",
-  "pluginUnloaded",
-  "pluginLoadError",
-  "pluginTrustDenied",
-  "pluginList",
-  "configChanged",
-  "configResult",
-] as const;
+// 事件名统一引用契约层冻结常量 PROJECTION_EVENT_NAMES（β2 起单一事实源），
+// 不再手抄副本：目录增员时本文件零改动，漏订事件由契约快照测试兜底。
 
 function assistantMessage(text: string): LlmMessage {
   return { id: "msg-a", role: "assistant", content: [{ type: "text", text }] };
@@ -155,7 +140,7 @@ async function startRuntime(
       : {}),
   });
   // 订阅在启动之后：装载期事件不在本断言面内（DIY 场景改由信任记录与针效果侧证）。
-  const events = collectProjection(runtime.carrier, PROJECTION_NAMES);
+  const events = collectProjection(runtime.carrier, PROJECTION_EVENT_NAMES);
   return { runtime, tmp, events };
 }
 
@@ -176,27 +161,37 @@ describe("v2 createV2Runtime 端到端场景", () => {
       await runtime.carrier.send({ kind: "sendUserMessage", text: "第二句" });
 
       // 两个 turn 各自一套完整生命周期，textDelta 两条对应两个分片。
-      expect(namesOf(events)).toEqual([
+      // β2 起每个 turn 外层包着观测帧：base 六槽各一对 segment 进出（textDelta/usage
+      // 嵌在所属槽的进出之间），根中脉收口的 meridianRun/turnTimeline 先于 done/turnComplete。
+      // dogfood 增补：userMessageStarted 是每 turn 第一帧，携带用户文本，先于 turnStarted。
+      const textTurnNames = [
+        "userMessageStarted",
         "turnStarted",
         "statusChanged",
-        "textDelta",
-        "textDelta",
+        "segmentEnter", "segmentLeave",
+        "segmentEnter", "segmentLeave",
+        "segmentEnter",
+        "textDelta", "textDelta",
+        "segmentLeave",
+        "segmentEnter", "segmentLeave",
+        "segmentEnter", "segmentLeave",
+        "segmentEnter",
         "usage",
+        "segmentLeave",
+        "meridianRun",
+        "turnTimeline",
         "statusChanged",
         "turnComplete",
-        "turnStarted",
-        "statusChanged",
-        "textDelta",
-        "textDelta",
-        "usage",
-        "statusChanged",
-        "turnComplete",
-      ]);
-      expect(events[0].payload).toEqual({ turnId: "turn-1" });
-      expect(events[1].payload).toEqual({ state: "running" });
-      expect(events[5].payload).toEqual({ state: "done" });
-      expect(events[6].payload).toEqual({ turnId: "turn-1", reason: "normal" });
-      expect(events[7].payload).toEqual({ turnId: "turn-2" });
+      ] as const;
+      expect(namesOf(events)).toEqual([...textTurnNames, ...textTurnNames]);
+      expect(events[0].payload).toEqual({ turnId: "turn-1", text: "第一句" });
+      expect(events[1].payload).toEqual({ turnId: "turn-1" });
+      expect(events[2].payload).toEqual({ state: "running" });
+      // 单 turn 22 帧：userMessageStarted 领头，done/complete 与下一 turn 起点整体后移一位。
+      expect(events[20].payload).toEqual({ state: "done" });
+      expect(events[21].payload).toEqual({ turnId: "turn-1", reason: "normal" });
+      expect(events[22].payload).toEqual({ turnId: "turn-2", text: "第二句" });
+      expect(events[23].payload).toEqual({ turnId: "turn-2" });
       // 分片按流顺序原样投递。
       expect(events.filter((e) => e.event === "textDelta").map((e) => (e.payload as { text: string }).text))
         .toEqual(["你", "好", "你", "好"]);
@@ -355,7 +350,7 @@ describe("v2 createV2Runtime 端到端场景", () => {
       const answeredNames = (
         answer!.payload as { plugins: Array<{ name: string }> }
       ).plugins.map((p) => p.name);
-      // 装载序：loader 宿主例外最先，随后清单六件套（mount 序即依赖序，驱动最后）。
+      // 装载序：loader 宿主例外最先，随后清单七件套（mount 序即依赖序，驱动最后）。
       expect(answeredNames).toEqual([
         "plugin-loader",
         "core-zang",
@@ -363,6 +358,7 @@ describe("v2 createV2Runtime 端到端场景", () => {
         "tool-meridian",
         "tool-read-file",
         "tool-bash",
+        "observability",
         "turn-runner",
       ]);
       expect(answeredNames).toEqual(runtime.kernel.listMounted().map((m) => m.name));

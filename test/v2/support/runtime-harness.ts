@@ -1,11 +1,12 @@
 /**
- * createV2Runtime 端到端测试支架：构造"内置六插件但 llm 脏腑可换"的 thunk 目录。
+ * createV2Runtime 端到端测试支架：构造"内置七插件但 llm 脏腑可换"的 thunk 目录。
  *
  * 难点：ServiceRegistry 规定同名脏腑异属主不能替换（直接抛错），所以测试不能挂
  * 第四个插件去抢注 llm。解法是包一个与真插件同名（"core-zang"）的壳：先跑真实
  * core-zang 的 setup 注册六个脏腑，再以同一属主身份重注 llm——内核的同属主替换
  * 语义会把真 llm 置 replacing 并退役（从未构造，retire 无副作用），快照从此读到假实现。
- * 其余五个脏腑、base 中脉、turn-runner 全部走生产代码路径，e2e 断言的是真装配。
+ * 其余脏腑、base 中脉、observability 观测件、turn-runner 全部走生产代码路径，
+ * e2e 断言的是真装配——观测插件在测试人体里是真身，环形/时间线断言可直接打。
  */
 import type {
   Kernel,
@@ -19,9 +20,11 @@ import { createTurnRunnerPlugin } from "../../../src/v2/plugins/turn-runner/inde
 import { createToolMeridianPlugin } from "../../../src/v2/plugins/tool-meridian/index.js";
 import { createReadFileToolPlugin } from "../../../src/v2/plugins/tools/read-file/index.js";
 import { createBashToolPlugin } from "../../../src/v2/plugins/tools/bash/index.js";
+import { createObservabilityPlugin } from "../../../src/v2/plugins/observability/index.js";
 import { DEFAULT_ASSEMBLY_REFS } from "../../../src/v2/plugins/loader/index.js";
 import type { PermissionRequester } from "../../../src/v2/plugins/loader/trust.js";
 import type { PermissionResponse } from "../../../src/v2/contract/commands.js";
+import type { ProjectionBus } from "../../../src/v2/contract/events.js";
 
 /**
  * 全放行权限替身：工具脉 thunk 的缺省询问回路。
@@ -50,15 +53,16 @@ export interface FakeBuiltinsOptions {
 }
 
 /**
- * 构造与 DEFAULT_ASSEMBLY_REFS 严格对齐的 thunk 目录工厂（kernel 由组合根回传），
- * 仅 core-zang 被包了一层同名壳用于 llm 换注。α3 起六件套：工具脉与两个参考工具
- * 走生产实现，工具脉的权限回路缺省接全放行替身，需要编排应答时由 options.permission 注入。
+ * 构造与 DEFAULT_ASSEMBLY_REFS 严格对齐的 thunk 目录工厂（kernel/projection 由组合根
+ * 回传），仅 core-zang 被包了一层同名壳用于 llm 换注。β2 起七件套：工具脉与两个
+ * 参考工具走生产实现，observability 也是生产真身，工具脉的权限回路缺省接全放行替身，
+ * 需要编排应答时由 options.permission 注入。
  */
 export function makeFakeBuiltins(
   options: FakeBuiltinsOptions,
-): (kernel: Kernel) => Map<string, () => Promise<Plugin>> {
-  // 工厂形态对齐 createV2Runtime 的 builtins 接缝：组合根把内部新建的 kernel 回传。
-  return (kernel) => {
+): (kernel: Kernel, projection: ProjectionBus) => Map<string, () => Promise<Plugin>> {
+  // 工厂形态对齐 createV2Runtime 的 builtins 接缝：组合根把内部新建的 kernel/总线回传。
+  return (kernel, projection) => {
     const thunks = new Map<string, () => Promise<Plugin>>();
     const permission = options.permission ?? allowAllPermission;
 
@@ -92,6 +96,11 @@ export function makeFakeBuiltins(
     // 两个参考工具是纯生产插件，无构造参数；挂 tool: 服务后即被工具脉注册表枚举。
     thunks.set("builtin:tool-read-file", async () => createReadFileToolPlugin());
     thunks.set("builtin:tool-bash", async () => createBashToolPlugin());
+
+    // 观测件走生产真身：测试人体因此携带完整环形/时间线/日志能力。
+    thunks.set("builtin:observability", async () =>
+      createObservabilityPlugin({ kernel, projection, root: options.root }),
+    );
 
     thunks.set("builtin:turn-runner", async () =>
       createTurnRunnerPlugin({ kernel }),

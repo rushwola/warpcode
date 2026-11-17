@@ -25,6 +25,7 @@ import type { NeedleHandler } from "../../../kernel/index.js";
 import type { PermissionPrompt, PermissionRequester } from "../../loader/trust.js";
 import { resolveToolRisk } from "../risk.js";
 import { commitToolOutcome } from "../segments/record.js";
+import { enterWaitingPermission, leaveWaitingPermission } from "./status.js";
 import {
   TOOL_MERIDIAN,
   type ToolDefinition,
@@ -177,12 +178,19 @@ export function createPermissionNeedle(options: PermissionNeedleOptions): Needle
       detail,
     };
     const startedAt = now();
+    // β2：真实询问前后投影 waiting_permission → running 往返（status.ts 收口）。
+    // 启动期插件信任询问不经过工具脉针，天然不会触发这个迁移。
+    enterWaitingPermission(qi);
     const response = await permission.request(prompt, qi.turn.abort);
 
     // 关键复查：网关把 abort 收敛成 deny，这里把"中断"与"拒绝"重新分开。
+    // abort 路径刻意不调 leaveWaitingPermission：状态直接交给 turn-runner 收口 aborting。
     if (qi.turn.abort.aborted) {
       throw new MeridianAbortError(TOOL_MERIDIAN);
     }
+    // 允许/拒绝/超时都先回 running——拒绝后 turn 仍要继续（short-circuit 写 outcome），
+    // 停在 waiting 会让后续工具调用与 turn 终态的状态机语义失真。
+    leaveWaitingPermission(qi);
 
     if (response === "allow-once") {
       await next();

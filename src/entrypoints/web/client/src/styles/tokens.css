@@ -1,0 +1,140 @@
+/**
+ * 设计 token 单点（β2 M3）。
+ *
+ * 所有组件的 CSS Module 只消费这里的自定义属性，不写死颜色/间距——
+ * β3 的 iframe 插件注入同一套 token 即可获得一致外观。六色 turn 状态灯与
+ * 三态连接灯的语义颜色也在这里定死，组件只按状态名取变量。
+ */
+:root {
+  /* 间距阶梯（4px 基线） */
+  --w-space-1: 4px;
+  --w-space-2: 8px;
+  --w-space-3: 12px;
+  --w-space-4: 16px;
+  --w-space-5: 24px;
+  --w-space-6: 32px;
+
+  /*
+   * 字号阶梯（dogfood 反馈整体上调）：本产品是长时间阅读的工作工具，事件流/
+   * 时间线/装配树与对话正文都以文本为主，14px 正文字号实测偏小。阶梯整体抬一档：
+   * 正文 15px、辅助 12-14px、标题 18/22px，各视图比例关系不变（组件只消费 token）。
+   *
+   * 这里是 scale=1 的静态基准，也是首帧（JS 尚未运行）的字号。系统设置的分区缩放
+   * 不采用"嵌套 var + 子元素覆写 scale 变量"的写法——自定义属性内的 var() 在声明元素
+   *  computed value 阶段就绑定替换，子元素覆写 scale 不会影响继承下来的 token
+   * （headless Chrome 实测，详见 lib/settings.ts 文件头注释）。正解是设置 effect
+   * 把整组 token 以字面 calc 直接写到 :root 或区域容器的 inline style 上，覆盖这里的基准。
+   * token 名与基准像素必须与 settings.ts 的 FONT_LADDER 逐字对应。
+   */
+  --w-font-2xs: 12px;
+  --w-font-xs: 13px;
+  --w-font-sm: 14px;
+  --w-font-md: 15px;
+  --w-font-lg: 18px;
+  --w-font-xl: 22px;
+
+  /* 布局常量（spec §8.3：离散两态，不做拖拽调宽） */
+  --w-rail-expanded: 240px;
+  --w-rail-collapsed: 56px;
+  --w-drawer-width: 420px;
+  --w-statusbar-height: 32px;
+
+  --w-radius: 6px;
+  --w-radius-sm: 4px;
+  --w-font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --w-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Microsoft YaHei", sans-serif;
+}
+
+/* 暗色（默认：程序员工具的长时间使用场景） */
+:root {
+  color-scheme: dark;
+  --w-bg-app: #14161a;
+  --w-bg-panel: #1b1e24;
+  --w-bg-raised: #23272f;
+  --w-bg-hover: #2a2f38;
+  --w-border: #31363f;
+  --w-border-strong: #454c58;
+  --w-text: #e6e9ee;
+  --w-text-dim: #9aa3b0;
+  --w-text-faint: #6b7280;
+  --w-accent: #7aa2f7;
+  --w-accent-dim: #3b4a6b;
+  --w-danger: #f07a7a;
+  --w-warning: #e0af68;
+  --w-success: #9ece6a;
+  --w-info: #7dcfff;
+
+  /* turn 六色状态灯（spec §8.3：idle/running/waiting_permission/aborting/error/done） */
+  --w-turn-idle: #6b7280;
+  --w-turn-running: #7aa2f7;
+  --w-turn-waiting: #e0af68;
+  --w-turn-aborting: #bb9af7;
+  --w-turn-error: #f07a7a;
+  --w-turn-done: #9ece6a;
+
+  /* 连接灯三态：open 绿 / connecting 黄 / closed 红，gap 重建期复用红。 */
+  --w-conn-open: #9ece6a;
+  --w-conn-connecting: #e0af68;
+  --w-conn-closed: #f07a7a;
+}
+
+/* 亮色：跟随系统偏好；token 名不变，组件零感知。 */
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --w-bg-app: #f5f6f8;
+    --w-bg-panel: #ffffff;
+    --w-bg-raised: #f0f2f5;
+    --w-bg-hover: #e7eaef;
+    --w-border: #d8dce3;
+    --w-border-strong: #b6bcc7;
+    --w-text: #1f2430;
+    --w-text-dim: #5b6472;
+    --w-text-faint: #8a93a1;
+    --w-accent: #3358d4;
+    --w-accent-dim: #c6d2f5;
+    --w-danger: #c0392b;
+    --w-warning: #b7791f;
+    --w-success: #2f855a;
+    --w-info: #0e7490;
+    --w-turn-idle: #8a93a1;
+    --w-turn-running: #3358d4;
+    --w-turn-waiting: #b7791f;
+    --w-turn-aborting: #7c3aed;
+    --w-turn-error: #c0392b;
+    --w-turn-done: #2f855a;
+    --w-conn-open: #2f855a;
+    --w-conn-connecting: #b7791f;
+    --w-conn-closed: #c0392b;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  height: 100%;
+}
+
+body {
+  font-family: var(--w-font-sans);
+  font-size: var(--w-font-md);
+  color: var(--w-text);
+  background: var(--w-bg-app);
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}

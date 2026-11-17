@@ -63,6 +63,8 @@ export const DEFAULT_ASSEMBLY_REFS = [
   "builtin:tool-meridian",
   "builtin:tool-read-file",
   "builtin:tool-bash",
+  // β2：观测在流外，排在做功工具之后、驱动之前；卸掉它不影响 turn 闭环。
+  "builtin:observability",
   "builtin:turn-runner",
 ] as const;
 

@@ -1,0 +1,115 @@
+.view {
+  height: 100%;
+  overflow-y: auto;
+  padding: var(--w-space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--w-space-3);
+}
+
+.card {
+  border: 1px solid var(--w-border);
+  border-radius: var(--w-radius);
+  background: var(--w-bg-raised);
+  padding: var(--w-space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--w-space-2);
+}
+
+.cardHeader {
+  font-size: var(--w-font-sm);
+  font-weight: 600;
+  color: var(--w-text-dim);
+}
+
+.cardHeader code {
+  font-family: var(--w-font-mono);
+  color: var(--w-info);
+}
+
+.sectionTitle {
+  margin-top: var(--w-space-1);
+  font-size: var(--w-font-xs);
+  color: var(--w-text-faint);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.barRow {
+  display: grid;
+  grid-template-columns: 96px 1fr 56px;
+  align-items: center;
+  gap: var(--w-space-2);
+  font-size: var(--w-font-xs);
+}
+
+.barLabel {
+  font-family: var(--w-font-mono);
+  color: var(--w-text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.barTrack {
+  height: 10px;
+  background: var(--w-bg-app);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.barFill {
+  display: block;
+  height: 100%;
+  background: var(--w-accent);
+  border-radius: 999px;
+}
+
+.barMs {
+  font-family: var(--w-font-mono);
+  color: var(--w-text-faint);
+  text-align: right;
+}
+
+.toolRow {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--w-font-xs);
+  font-family: var(--w-font-mono);
+}
+
+.toolName[data-error] {
+  color: var(--w-danger);
+}
+
+.toolMs {
+  color: var(--w-text-faint);
+}
+
+.usage {
+  margin-top: var(--w-space-1);
+  padding-top: var(--w-space-2);
+  border-top: 1px solid var(--w-border);
+  font-size: var(--w-font-xs);
+  color: var(--w-text-faint);
+  font-family: var(--w-font-mono);
+}
+
+.miniEmpty {
+  font-size: var(--w-font-xs);
+  color: var(--w-text-faint);
+}
+
+.empty {
+  margin: auto;
+  padding: var(--w-space-4);
+  color: var(--w-text-dim);
+  font-size: var(--w-font-sm);
+  text-align: center;
+}
+
+.empty p {
+  font-size: var(--w-font-xs);
+  color: var(--w-text-faint);
+}

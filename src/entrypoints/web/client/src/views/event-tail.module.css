@@ -1,0 +1,132 @@
+.view {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.toolbar {
+  display: flex;
+  gap: var(--w-space-2);
+  padding: var(--w-space-2);
+  border-bottom: 1px solid var(--w-border);
+}
+
+.filterInput {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--w-border-strong);
+  border-radius: var(--w-radius-sm);
+  background: var(--w-bg-app);
+  padding: 4px 8px;
+  font-size: var(--w-font-xs);
+}
+
+.levelSelect {
+  border: 1px solid var(--w-border-strong);
+  border-radius: var(--w-radius-sm);
+  background: var(--w-bg-app);
+  font-size: var(--w-font-xs);
+  padding: 4px;
+}
+
+.pauseBtn {
+  border: 1px solid var(--w-border-strong);
+  border-radius: var(--w-radius-sm);
+  background: var(--w-bg-app);
+  font-size: var(--w-font-xs);
+  padding: 4px 8px;
+  cursor: pointer;
+}
+
+.pauseBtn.paused {
+  border-color: var(--w-warning);
+  color: var(--w-warning);
+}
+
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--w-space-2);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.row {
+  font-size: var(--w-font-xs);
+}
+
+.row.segment {
+  opacity: 0.75;
+}
+
+.details {
+  border-left: 2px solid var(--w-border);
+  padding-left: var(--w-space-2);
+}
+
+.segment .details {
+  border-left-color: var(--w-accent-dim);
+}
+
+.summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--w-space-2);
+  cursor: pointer;
+  list-style: none;
+  font-family: var(--w-font-mono);
+}
+
+.summary::-webkit-details-marker {
+  display: none;
+}
+
+.seq {
+  color: var(--w-text-faint);
+  min-width: 42px;
+}
+
+.name {
+  color: var(--w-info);
+}
+
+.folded {
+  color: var(--w-text-faint);
+  font-size: var(--w-font-xs);
+}
+
+.payload {
+  margin: var(--w-space-1) 0 var(--w-space-2);
+  padding: var(--w-space-2);
+  background: var(--w-bg-app);
+  border-radius: var(--w-radius-sm);
+  font-family: var(--w-font-mono);
+  font-size: var(--w-font-xs);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 220px;
+  overflow: auto;
+}
+
+.footer {
+  border-top: 1px solid var(--w-border);
+  padding: var(--w-space-2);
+  font-size: var(--w-font-xs);
+  color: var(--w-text-faint);
+}
+
+.empty {
+  margin: auto;
+  padding: var(--w-space-4);
+  color: var(--w-text-dim);
+  font-size: var(--w-font-sm);
+  text-align: center;
+}
+
+.empty p {
+  font-size: var(--w-font-xs);
+  color: var(--w-text-faint);
+}

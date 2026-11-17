@@ -6,17 +6,21 @@
  * mountPlugin() 无感汇聚。specifier 显式写 .js——NodeNext 要求，且 tsx/vitest
  * 走 esbuild 转译时 .js 同样解析到 .ts 源，tsc 构建后 dist 里则是真实 .js。
  *
- * α3 起目录从三件套扩为六件套（与 loader 的 DEFAULT_ASSEMBLY_REFS 严格同序）：
- * 新增的 tool-meridian 需要权限询问网关——它是宿主设施（生产 PermissionGate /
- * 测试 ScriptedPermission），不能由插件自己 new，故经 BuiltinThunkOptions.permission
- * 显式下传；两个参考工具只挂 tool: 服务、无额外构造参数。
+ * α3 起目录从三件套扩为六件套、β2 扩为七件套（与 loader 的 DEFAULT_ASSEMBLY_REFS
+ * 严格同序）：新增的 tool-meridian 需要权限询问网关——它是宿主设施（生产
+ * PermissionGate / 测试 ScriptedPermission），不能由插件自己 new，故经
+ * BuiltinThunkOptions.permission 显式下传；observability 需要宿主单例投影总线，
+ * 经 BuiltinThunkOptions.projection 下传；两个参考工具只挂 tool: 服务、无额外构造参数。
  */
 import type { Kernel, Plugin } from "../kernel/index.js";
+import type { ProjectionBus } from "../contract/events.js";
 import { DEFAULT_ASSEMBLY_REFS } from "../plugins/loader/index.js";
 import type { PermissionRequester } from "../plugins/loader/trust.js";
 
 export interface BuiltinThunkOptions {
   kernel: Kernel;
+  /** 投影总线：observability 的桥接/环形/日志 sink 都挂它，由组合根单例下传。 */
+  projection: ProjectionBus;
   /** 工作区根：core-zang 的 config/workspace 定位在其下。 */
   root: string;
   /** 测试注入的 auth.json 路径；缺省走 core-zang 的 ~/.warpcode 兜底。 */
@@ -65,6 +69,16 @@ export function createBuiltinThunks(options: BuiltinThunkOptions): Map<string, (
   thunks.set("builtin:tool-bash", async () => {
     const { createBashToolPlugin } = await import("../plugins/tools/bash/index.js");
     return createBashToolPlugin();
+  });
+
+  thunks.set("builtin:observability", async () => {
+    const { createObservabilityPlugin } = await import("../plugins/observability/index.js");
+    // 观测是流外能力：kernel 供拓扑重建/错误回流，projection 供桥接与环形，root 定位日志目录。
+    return createObservabilityPlugin({
+      kernel: options.kernel,
+      projection: options.projection,
+      root: options.root,
+    });
   });
 
   thunks.set("builtin:turn-runner", async () => {

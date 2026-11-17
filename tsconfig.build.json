@@ -5,5 +5,13 @@
     "outDir": "dist"
   },
   "include": ["src/**/*.ts", "src/**/*.tsx"],
-  "exclude": ["node_modules", "dist", "test", "**/*.test.ts", "**/*.test.tsx"]
+  // 浏览器半由 Vite 单独打包进 client/dist，绝不进 npm 包的 tsc 产物。
+  "exclude": [
+    "node_modules",
+    "dist",
+    "test",
+    "**/*.test.ts",
+    "**/*.test.tsx",
+    "src/entrypoints/web/client"
+  ]
 }

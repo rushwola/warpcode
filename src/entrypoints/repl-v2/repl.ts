@@ -64,7 +64,11 @@ export interface RunReplV2Options {
   root?: string;
 }
 
-/** 除 permissionRequested 外的全部投影事件：信任提示语由 ReadlinePermissionRequester 独占发声。 */
+/**
+ * REPL 实际订阅渲染的投影事件（精选名单，不是全量目录——观控七事件与 userMessageStarted
+ * 都刻意不订阅）：permissionRequested 由 ReadlinePermissionRequester 独占发声；
+ * userMessageStarted 服务 web 环回放，readline 已在输入时原生回显用户原文，订阅即重复。
+ */
 const RENDERED_EVENTS = [
   "turnStarted",
   "statusChanged",
@@ -139,7 +143,7 @@ export async function runReplV2(options: RunReplV2Options = {}): Promise<number>
   });
 
   process.stdout.write(
-    `Warpcode v2 (α3) headless REPL\n工作区：${root}\n输入 /help 查看命令，/exit 或 Ctrl+D 退出。\n`,
+    `Warpcode v2 (β2) headless REPL\n工作区：${root}\n输入 /help 查看命令，/exit 或 Ctrl+D 退出。\n`,
   );
 
   let requestSeq = 0;

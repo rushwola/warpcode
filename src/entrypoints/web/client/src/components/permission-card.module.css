@@ -1,0 +1,73 @@
+.card {
+  border: 1px solid var(--w-turn-waiting);
+  border-radius: var(--w-radius);
+  background: var(--w-bg-raised);
+  padding: var(--w-space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--w-space-3);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: var(--w-space-2);
+  font-weight: 600;
+}
+
+.badge {
+  font-size: var(--w-font-xs);
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--w-border-strong);
+  color: var(--w-turn-waiting);
+}
+
+.badge.network {
+  color: var(--w-danger);
+  border-color: var(--w-danger);
+}
+
+.title {
+  font-size: var(--w-font-md);
+}
+
+.detail {
+  font-family: var(--w-font-mono);
+  font-size: var(--w-font-sm);
+  background: var(--w-bg-app);
+  border: 1px solid var(--w-border);
+  border-radius: var(--w-radius-sm);
+  padding: var(--w-space-2);
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 160px;
+  overflow: auto;
+}
+
+.buttons {
+  display: flex;
+  gap: var(--w-space-2);
+}
+
+.button {
+  border-radius: var(--w-radius-sm);
+  padding: 6px 14px;
+  cursor: pointer;
+  border: 1px solid var(--w-border-strong);
+  background: var(--w-bg-panel);
+}
+
+.button:hover {
+  background: var(--w-bg-hover);
+}
+
+.primary {
+  border-color: var(--w-success);
+  color: var(--w-success);
+}
+
+.danger {
+  border-color: var(--w-danger);
+  color: var(--w-danger);
+}

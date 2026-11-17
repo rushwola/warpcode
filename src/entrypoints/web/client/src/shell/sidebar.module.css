@@ -1,0 +1,288 @@
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  background: var(--w-bg-panel);
+  border-right: 1px solid var(--w-border);
+  min-height: 0;
+  overflow: hidden;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--w-space-2);
+  padding: var(--w-space-4);
+  border-bottom: 1px solid var(--w-border);
+  min-height: 56px;
+}
+
+.brandMark {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--w-radius);
+  background: var(--w-accent-dim);
+  color: var(--w-accent);
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  flex: none;
+}
+
+.brandText {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.brandName {
+  font-weight: 600;
+  font-size: var(--w-font-md);
+}
+
+.brandSub {
+  font-size: var(--w-font-xs);
+  color: var(--w-text-faint);
+}
+
+.collapseBtn {
+  margin-left: auto;
+  background: none;
+  border: 1px solid var(--w-border);
+  border-radius: var(--w-radius-sm);
+  color: var(--w-text-dim);
+  cursor: pointer;
+  padding: 2px 8px;
+}
+
+.collapseBtn:hover {
+  background: var(--w-bg-hover);
+}
+
+.nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--w-space-3);
+}
+
+.navItem {
+  display: flex;
+  align-items: center;
+  gap: var(--w-space-3);
+  background: none;
+  border: none;
+  border-radius: var(--w-radius);
+  padding: var(--w-space-2) var(--w-space-3);
+  color: var(--w-text-dim);
+  cursor: pointer;
+  text-align: left;
+  font-size: var(--w-font-md);
+  white-space: nowrap;
+}
+
+.navItem:hover {
+  background: var(--w-bg-hover);
+  color: var(--w-text);
+}
+
+.navItem.active {
+  background: var(--w-accent-dim);
+  color: var(--w-accent);
+}
+
+.navIcon {
+  width: 20px;
+  text-align: center;
+  flex: none;
+}
+
+/* 收缩态：文字隐藏，按钮居中，hover tooltip 靠原生 title 属性。 */
+.rail .navItem,
+.rail .brandText,
+.rail .bodyCard,
+.rail .actions,
+.rail .reload {
+  display: none;
+}
+
+.rail .nav {
+  align-items: stretch;
+}
+
+.rail .brand {
+  justify-content: center;
+  padding: var(--w-space-4) 0;
+}
+
+/* 系统设置入口：沉在侧栏最底，与人体状态卡成组，顶部分隔线划出"偏好区"。
+   展开态由 bodyCard 的 margin-top:auto 把整组推到底；rail 态 bodyCard 隐藏，
+   改由这里自己的 margin-top:auto 吸底（见下方 .rail .settings）。 */
+.settings {
+  border-top: 1px solid var(--w-border);
+  padding: var(--w-space-2) var(--w-space-3);
+}
+
+.settingsBtn {
+  display: flex;
+  align-items: center;
+  gap: var(--w-space-3);
+  width: 100%;
+  background: none;
+  border: none;
+  border-radius: var(--w-radius);
+  padding: var(--w-space-2) var(--w-space-3);
+  color: var(--w-text-dim);
+  cursor: pointer;
+  text-align: left;
+  font-size: var(--w-font-md);
+  white-space: nowrap;
+}
+
+.settingsBtn:hover {
+  background: var(--w-bg-hover);
+  color: var(--w-text);
+}
+
+/* 收缩态：只留齿轮居中，文字隐藏，hover 提示靠按钮原生 title；
+   bodyCard 隐藏后失去 auto margin，这里自己吸底。 */
+.rail .settings {
+  margin-top: auto;
+  padding: var(--w-space-2);
+}
+
+.rail .settingsBtn {
+  justify-content: center;
+  padding: var(--w-space-2);
+}
+
+.rail .settingsLabel {
+  display: none;
+}
+
+.bodyCard {
+  margin-top: auto;
+  padding: var(--w-space-3);
+  border-top: 1px solid var(--w-border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: var(--w-font-xs);
+  color: var(--w-text-dim);
+}
+
+.bodyCardTitle {
+  color: var(--w-text);
+  font-weight: 600;
+  font-size: var(--w-font-sm);
+}
+
+.metricRow {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--w-space-2);
+}
+
+.metricValue {
+  font-family: var(--w-font-mono);
+  color: var(--w-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 140px;
+}
+
+.workspacePath {
+  font-family: var(--w-font-mono);
+  /* 刻意比 --w-font-xs 再小一档：超长工作区绝对路径的弱信息，不与正文抢视线。
+     走 2xs token 而非写死 12px，保证系统设置调字号时这一处不逃出缩放体系。 */
+  font-size: var(--w-font-2xs);
+  color: var(--w-text-faint);
+  word-break: break-all;
+}
+
+.actions {
+  padding: var(--w-space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--w-space-2);
+}
+
+.abortBtn {
+  background: none;
+  border: 1px solid var(--w-danger);
+  color: var(--w-danger);
+  border-radius: var(--w-radius);
+  padding: 6px 10px;
+  cursor: pointer;
+}
+
+.abortBtn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.reload {
+  padding: 0 var(--w-space-3) var(--w-space-3);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.reloadInput {
+  background: var(--w-bg-raised);
+  border: 1px solid var(--w-border);
+  border-radius: var(--w-radius-sm);
+  padding: 6px 8px;
+}
+
+.reloadBtn {
+  background: var(--w-bg-raised);
+  border: 1px solid var(--w-border-strong);
+  border-radius: var(--w-radius-sm);
+  padding: 6px 8px;
+  cursor: pointer;
+}
+
+.reloadBtn:hover {
+  background: var(--w-bg-hover);
+}
+
+/* 状态灯通用：小圆点 + 语义色变量。 */
+.light {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--w-turn-idle);
+}
+
+.light.idle {
+  background: var(--w-turn-idle);
+}
+.light.running {
+  background: var(--w-turn-running);
+}
+.light.waiting_permission {
+  background: var(--w-turn-waiting);
+}
+.light.aborting {
+  background: var(--w-turn-aborting);
+}
+.light.error {
+  background: var(--w-turn-error);
+}
+.light.done {
+  background: var(--w-turn-done);
+}
+
+.light.connecting {
+  background: var(--w-conn-connecting);
+}
+.light.open {
+  background: var(--w-conn-open);
+}
+.light.closed {
+  background: var(--w-conn-closed);
+}

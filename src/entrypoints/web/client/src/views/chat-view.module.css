@@ -1,0 +1,228 @@
+.view {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--w-space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--w-space-4);
+}
+
+.empty {
+  margin: auto;
+  max-width: 460px;
+  text-align: center;
+  color: var(--w-text-dim);
+}
+
+.empty h2 {
+  color: var(--w-text);
+  font-weight: 600;
+}
+
+/*
+ * 单栏时间线（β2 dogfood 反馈）：早期仿 IM 的左右气泡迫使视线在两条垂直
+ * 边线间水平往返，连续阅读长对话需要"左右摇头"。改为全部锚定左边缘的垂直流，
+ * 角色差异交给角色标签与块样式表达，视线只需向下移动。
+ */
+.row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--w-space-1);
+}
+
+.roleLabel {
+  font-size: var(--w-font-xs);
+  color: var(--w-text-faint);
+  padding: 0 var(--w-space-1);
+  user-select: none;
+}
+
+/*
+ * 气泡上方的时间行（dogfood 反馈：消息需要可见的时间锚点）。刻意做成最低视觉权重——
+ * 2xs 字号 + faint 色 + 等宽数字，只在扫读时提供节奏定位，不与角色标签抢注意力。
+ * 与 roleLabel 同样左内边距对齐；.row 的 flex gap 负责和下方元素的间距。
+ */
+.timeRow {
+  padding: 0 var(--w-space-1);
+  font-size: var(--w-font-2xs);
+  line-height: 1.4;
+  color: var(--w-text-faint);
+  font-family: var(--w-font-mono);
+  user-select: none;
+}
+
+.roleLabelUser {
+  color: var(--w-accent);
+}
+
+.roleLabelAssistant {
+  color: var(--w-text-faint);
+}
+
+.bubble {
+  border-radius: var(--w-radius);
+  padding: var(--w-space-3) var(--w-space-4);
+}
+
+/*
+ * 用户块：强调色左缘 + 浅底，限宽 75% 保留"插话"的紧凑感——但只在左边缘
+ * 伸缩，绝不右摆，行首位置与助手块完全对齐。
+ */
+.userBubble {
+  max-width: 75%;
+  background: var(--w-accent-dim);
+  border: 1px solid var(--w-accent-dim);
+  border-left: 3px solid var(--w-accent);
+}
+
+/*
+ * 助手块：去框去底占满行宽。长 Markdown、代码块与工具卡获得最大可用宽度，
+ * 工具卡自身的边框足以承担视觉分隔，外层再套气泡框只会制造噪音与对齐跳动。
+ */
+.assistantBubble {
+  width: 100%;
+  max-width: 100%;
+  background: transparent;
+  border: none;
+  padding-left: var(--w-space-1);
+}
+
+.userText {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.markdown {
+  line-height: 1.55;
+  word-break: break-word;
+}
+
+/*
+ * 助手气泡的时间序块容器：text 块与工具卡按事件发生顺序垂直排列。
+ * gap 承接原 tool-card .list 的间距职责（.bubble 自身无 flex/gap）。
+ */
+.blocks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--w-space-2);
+}
+
+.markdown :global(p:first-child) {
+  margin-top: 0;
+}
+
+.markdown :global(p:last-child) {
+  margin-bottom: 0;
+}
+
+.markdown :global(code) {
+  font-family: var(--w-font-mono);
+  font-size: var(--w-font-sm);
+  background: var(--w-bg-app);
+  border-radius: var(--w-radius-sm);
+  padding: 1px 5px;
+}
+
+.markdown :global(pre) {
+  background: var(--w-bg-app);
+  border: 1px solid var(--w-border);
+  border-radius: var(--w-radius-sm);
+  padding: var(--w-space-3);
+  overflow: auto;
+}
+
+.markdown :global(pre code) {
+  background: none;
+  padding: 0;
+}
+
+.placeholder {
+  color: var(--w-text-faint);
+  font-size: var(--w-font-sm);
+}
+
+.usage {
+  margin-top: var(--w-space-2);
+  font-size: var(--w-font-xs);
+  color: var(--w-text-faint);
+  font-family: var(--w-font-mono);
+}
+
+.error {
+  margin-top: var(--w-space-2);
+  font-size: var(--w-font-sm);
+  color: var(--w-danger);
+  border: 1px solid var(--w-danger);
+  border-radius: var(--w-radius-sm);
+  padding: var(--w-space-2);
+}
+
+.aborted {
+  margin-top: var(--w-space-2);
+  font-size: var(--w-font-xs);
+  color: var(--w-text-faint);
+}
+
+.transportError {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--w-space-3);
+  margin: 0 var(--w-space-4);
+  padding: var(--w-space-2) var(--w-space-3);
+  border: 1px solid var(--w-danger);
+  border-radius: var(--w-radius-sm);
+  color: var(--w-danger);
+  font-size: var(--w-font-sm);
+}
+
+.composer {
+  display: flex;
+  gap: var(--w-space-2);
+  padding: var(--w-space-3) var(--w-space-4);
+  border-top: 1px solid var(--w-border);
+  background: var(--w-bg-panel);
+}
+
+.input {
+  flex: 1;
+  resize: none;
+  border: 1px solid var(--w-border-strong);
+  border-radius: var(--w-radius-sm);
+  background: var(--w-bg-app);
+  padding: var(--w-space-2) var(--w-space-3);
+  font-size: var(--w-font-md);
+}
+
+.input:focus {
+  outline: none;
+  border-color: var(--w-accent);
+}
+
+.input:disabled {
+  opacity: 0.6;
+}
+
+.sendBtn {
+  align-self: flex-end;
+  border: 1px solid var(--w-accent);
+  color: var(--w-accent);
+  border-radius: var(--w-radius-sm);
+  background: var(--w-bg-panel);
+  padding: 6px 18px;
+  cursor: pointer;
+}
+
+.sendBtn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}

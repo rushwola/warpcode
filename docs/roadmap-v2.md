@@ -288,6 +288,16 @@ v2.0 的可扩展性以 **C 级——全代码 DIY 装配**为底座，终极形
 
 ## β2 — 观测与调试（web 第一期）
 
+> **交付状态（2026-11）：✅ 已落地。** 阶段规格 [v2.0-beta2-observability.md](stages/v2.0-beta2-observability.md)，
+> 手工验收手册 [v2.0-beta2-observability.md（dogfood）](dogfood/v2.0-beta2-observability.md)。
+> 24 个投影事件目录冻结（dogfood 期按"只增不改"规则增补第 25 个 `userMessageStarted`，
+> 用户消息获得环回放存活窗口）、observability 七件套进默认装配、loopback HTTP/WS 第二载体经双载体
+> conformance 正门验证"换壳不换核"、React 19 + Vite web 最小壳交付观测三面与断线重连；
+> dogfood 期再增补纯客户端系统设置弹窗（全局 + 侧栏/主区/输入区/抽屉五作用域分区字号，
+> 整组字号 token 字面 calc 覆写 + DOM 继承（嵌套 var 写法经 headless Chrome 证伪）、
+> localStorage 持久化，规格 §8.7）；
+> 阶段内 `src/v2/kernel/` 零改动（β4 入门闸门彩排通过），web 自本期起成为 dogfood 主界面。
+
 ### 定位：界面支柱开局，交付"观测、调试"两个动词
 
 α3 之后人体已经能做功，β2 让它变得**可观察、可调试**，并把 dogfood 主界面从终端搬到浏览器。

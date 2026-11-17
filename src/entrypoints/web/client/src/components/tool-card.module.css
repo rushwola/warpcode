@@ -1,0 +1,72 @@
+/* 工具卡：整块是按钮（点击懒展开正文），视觉上保持卡片而非默认按钮样式。 */
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--w-space-2);
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--w-border);
+  border-radius: var(--w-radius-sm);
+  background: var(--w-bg-panel);
+  padding: var(--w-space-2) var(--w-space-3);
+  cursor: pointer;
+  font-size: var(--w-font-sm);
+}
+
+.card:hover {
+  border-color: var(--w-border-strong);
+  background: var(--w-bg-hover);
+}
+
+.summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--w-space-2);
+  flex-wrap: wrap;
+}
+
+.status {
+  color: var(--w-text-dim);
+  font-size: var(--w-font-xs);
+}
+
+.status[data-error] {
+  color: var(--w-danger);
+}
+
+.bytes {
+  color: var(--w-text-faint);
+  font-size: var(--w-font-xs);
+  font-family: var(--w-font-mono);
+}
+
+.flag {
+  font-size: var(--w-font-xs);
+  color: var(--w-warning);
+  border: 1px solid var(--w-warning);
+  border-radius: 999px;
+  padding: 0 6px;
+}
+
+.expandHint {
+  font-size: var(--w-font-xs);
+  color: var(--w-text-faint);
+}
+
+.detail {
+  margin: 0;
+  max-height: 280px;
+  overflow: auto;
+  font-family: var(--w-font-mono);
+  font-size: var(--w-font-xs);
+  background: var(--w-bg-app);
+  border: 1px solid var(--w-border);
+  border-radius: var(--w-radius-sm);
+  padding: var(--w-space-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.detail[data-error] {
+  border-color: var(--w-danger);
+}

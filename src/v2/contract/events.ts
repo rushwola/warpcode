@@ -14,6 +14,20 @@ import type { ToolRiskLevel } from "./qi.js";
 /** turn 正常收尾的原因；step-limit 表示触发空转保护。 */
 export type TurnCompleteReason = "normal" | "step-limit";
 
+/** 单个段的计时记录；多 step turn 内同一 meridian+slot 重入保留多条。 */
+export interface TimelineSegment {
+  meridian: string;
+  slot: string;
+  durationMs: number;
+}
+
+/** 单次工具调用的计时记录，isError 与工具卡片的成败标志同源。 */
+export interface TimelineToolRun {
+  name: string;
+  durationMs: number;
+  isError: boolean;
+}
+
 /**
  * 权限询问的投影载荷（判别联合）。
  * α2 只有插件信任一类；α3 工具脉加入 tool_confirm，两者共用同一个 PermissionGate
@@ -43,17 +57,43 @@ export type PermissionRequestedPayload =
     };
 
 /**
- * α2 最小投影事件集（β2 观控目录定稿时可能改名，测试断言集中在本包）。
- * payload 一律用对象形态（区别于 v1 部分元组形态），便于 β2 HTTP/WS 序列化演进。
+ * 运行日志级别（β2 logger 脏腑与 logEntry 投影共用）。
+ * 与内核 KernelLogger 的 debug/info/warn/error 四档对齐，定义在契约层是因为
+ * logEntry 要经 HTTP/WS 跨进程投递，级别词汇属于冻结的导线协议而非插件内部细节。
+ */
+export type LogLevel = "debug" | "info" | "warn" | "error";
+
+/**
+ * 投影事件目录（β2 定稿 17 → 24；β2 dogfood 增补 24 → 25）。
+ *
+ * 冻结语义（jingluo §11.2 "全量目录"纪律）：自 β2 起，本表既有成员**只允许增补
+ * 可选字段，不允许改名、改语义或删除**；新事件随时可增，事件名一经发布即导线协议。
+ * 读类型即知系统能向外投影什么；契约快照测试（test/v2/contract/projection-catalog.test.ts）
+ * 把全量名单钉死，任何漂移都会红盘。
+ *
+ * payload 一律用 JSON 安全的对象形态（区别于 v1 部分元组形态）：时间戳用 number、
+ * Error 在发射点归一化为 {name,message}，保证 HTTP/WS 序列化无语义漂移。
  */
 export interface ProjectionEvents extends Record<string, unknown> {
   // —— turn 生命周期 ——
+  /**
+   * 用户文本上总线（β2 dogfood 增补）：turn-runner 在 turnStarted 之前发射，
+   * 发射序即对话序，环回放时客户端按序重建出"先用户、后助手"的完整时间线。
+   * 此前用户气泡只存在于客户端本地乐观态，一刷新就只剩助手消息；本帧让用户文本
+   * 获得与助手消息完全对称的环内存活窗口（仍受环容量约束，磁盘持久化是 RC1 的事）。
+   */
+  userMessageStarted: { turnId: string; text: string };
   turnStarted: { turnId: string };
   textDelta: { text: string };
   usage: { usage: LlmUsage };
   turnComplete: { turnId: string; reason: TurnCompleteReason };
   turnAborted: { turnId: string };
-  turnError: { turnId: string; error: unknown };
+  /**
+   * turn 异常收口。error 在发射点即归一化为 {name,message}：投影载荷要过
+   * HTTP/WS 导线，Error 实例经 JSON.stringify 会丢成 `{}`，双载体逐事件相等
+   * 要求两载体在这一帧拿到同形数据；原始 Error 只走 carrier.send 的 rejection 通道。
+   */
+  turnError: { turnId: string; error: { name: string; message: string } };
   statusChanged: { state: TurnState };
   // —— 工具脉（α3）——
   /** 工具脉 claim 段认领到工具、即将进入 guardedExecute 时投影。 */
@@ -84,7 +124,91 @@ export interface ProjectionEvents extends Record<string, unknown> {
   configChanged: { namespace: string };
   /** 查询类指令的应答：与 configGet 指令的 requestId 配对。 */
   configResult: { requestId: string; values: Record<string, unknown> };
+  // —— 观控（β2）——
+  /** 段体进入：bridge 转译内核 meridian:segment:enter，补当前 turnId 与墙钟戳。 */
+  segmentEnter: { turnId: string; meridian: string; slot: string; ts: number };
+  /** 段体离开：与 segmentEnter 配对，timing 聚合据此算段耗时。 */
+  segmentLeave: { turnId: string; meridian: string; slot: string; ts: number };
+  /** 一次经络运行收口：转译 meridian:run:end，嵌套深度与耗时同帧给出。 */
+  meridianRun: {
+    turnId: string;
+    meridian: string;
+    depth: number;
+    durationMs: number;
+    aborted: boolean;
+  };
+  /**
+   * 整 turn 时间线聚合：timing 聚合器在 turnComplete 之前发射（发射时机由根中脉
+   * depth-1 的 meridian:run:end 调用栈保证，不依赖订阅者投递次序）。
+   * usage 缺省表示该 turn 没有模型调用（如纯工具短路）。
+   */
+  turnTimeline: {
+    turnId: string;
+    segments: TimelineSegment[];
+    toolRuns: TimelineToolRun[];
+    usage?: LlmUsage;
+  };
+  /** 运行日志一条：logger 脏腑的 projection-sink 经级别门限/节流后投递。 */
+  logEntry: {
+    level: LogLevel;
+    message: string;
+    /** 结构化上下文（可选），只允许 JSON 安全形状。 */
+    context?: Record<string, unknown>;
+    ts: number;
+  };
+  /**
+   * 插件自定义 UI 数据的唯一扩展通道（β2 只开缝、不装门）：插件想让 client 半
+   * 画东西只能发这个信封，不许私开投影事件名，闭合类型表纪律不破坏。
+   */
+  pluginEvent: { plugin: string; kind: string; payload: unknown };
+  /**
+   * 观控查询回程：与 debugQuery 指令的 requestId 配对。data 形状由 query kind 决定，
+   * 契约层保持 unknown 信封，具体判别联合在 observability 插件内收窄。
+   */
+  debugResult: { requestId: string; data: unknown };
 }
+
+/**
+ * 投影事件名全量目录（β2 冻结名单）。
+ *
+ * 单一事实源：server fan-out 订阅、node 侧测试统一从这里取名，消灭手抄副本漂移；
+ * web client 受边界规则五 b 限制不能做值导入，在 client 内维护一份 satisfies 锁定的
+ * 字面量副本。as const + satisfies 让漏写/改名在编译期红盘，运行时又是普通字符串数组。
+ */
+export const PROJECTION_EVENT_NAMES = [
+  // turn 生命周期（userMessageStarted 必须排在 turnStarted 前：名单顺序也是
+  // 订阅/fan-out 的枚举序，虽投递次序最终由发射点决定，顺序对齐语义可避免读码误解）
+  "userMessageStarted",
+  "turnStarted",
+  "textDelta",
+  "usage",
+  "turnComplete",
+  "turnAborted",
+  "turnError",
+  "statusChanged",
+  // 工具脉
+  "toolCallStarted",
+  "toolCallFinished",
+  // 权限回路
+  "permissionRequested",
+  // 装配
+  "pluginLoaded",
+  "pluginUnloaded",
+  "pluginLoadError",
+  "pluginTrustDenied",
+  "pluginList",
+  // 配置
+  "configChanged",
+  "configResult",
+  // 观控（β2 新增的 7 个）
+  "segmentEnter",
+  "segmentLeave",
+  "meridianRun",
+  "turnTimeline",
+  "logEntry",
+  "pluginEvent",
+  "debugResult",
+] as const satisfies readonly (keyof ProjectionEvents)[];
 
 /**
  * 投影总线实例类型。

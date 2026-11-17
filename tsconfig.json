@@ -19,5 +19,12 @@
     }
   },
   "include": ["src/**/*.ts", "src/**/*.tsx", "test/**/*.ts", "test/**/*.tsx"],
-  "exclude": ["node_modules", "dist"]
+  // 浏览器半归 tsconfig.web.json 独占：DOM lib 与 Node 工程不混编，
+  // tsc 会沿 import 穿透 include 边界，故必须在两侧同时显式 exclude。
+  "exclude": [
+    "node_modules",
+    "dist",
+    "src/entrypoints/web/client",
+    "test/entrypoints/web/client"
+  ]
 }

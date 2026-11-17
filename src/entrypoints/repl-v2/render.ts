@@ -35,9 +35,19 @@ function asNumber(value: unknown): number {
   return typeof value === "number" ? value : 0;
 }
 
-/** 未知错误的文本化：Error 取 message，其余退回 String()。 */
+/**
+ * 未知错误的文本化。三种入参形态：
+ * - Error 实例（in-process 历史路径/单测直传）取 message；
+ * - β2 起 turnError 投影载荷是归一化后的 {name,message} 普通对象（要过 WS 导线），
+ *   识别 message 字符串字段，避免 String(object) 退化成 "[object Object]"；
+ * - 其余退回 String()。
+ */
 export function describeError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  if (error instanceof Error) return error.message;
+  if (error && typeof error === "object" && typeof (error as { message?: unknown }).message === "string") {
+    return (error as { message: string }).message;
+  }
+  return String(error);
 }
 
 /**
@@ -96,7 +106,8 @@ export function renderEvent(
       return [line(`✗ ${asString(p.turnId)} 出错：${describeError(p.error)}`)];
 
     case "statusChanged": {
-      // running/done 等常态已有专门事件发声，这里只提示中断进行中，避免重复噪音。
+      // running/done/waiting_permission 等常态已有专门事件发声（询问态由
+      // permissionRequested 发声），这里只提示中断进行中，避免重复噪音。
       if (p.state === "aborting") return [line("⏳ 正在中断当前 turn…")];
       return [];
     }
@@ -166,6 +177,9 @@ export function renderEvent(
 
     default:
       // 前向兼容：β2 事件目录定稿后新增的事件到达旧 REPL 时静默跳过，而不是刷屏或报错。
+      // userMessageStarted 是刻意的静默成员（REPL 订阅名单 RENDERED_EVENTS 根本不含它，
+      // 这里是双保险）：readline 已在输入时原生回显用户原文，再渲染会双显；该帧的消费者
+      // 是 web 客户端的环回放（刷新重建用户气泡）。
       return [];
   }
 }

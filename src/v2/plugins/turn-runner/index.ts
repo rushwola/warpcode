@@ -1,10 +1,14 @@
 /**
- * turn-runner 插件：中脉的驱动者，turn 状态机的唯一维护者。
+ * turn-runner 插件：中脉的驱动者，turn **终态**状态机的唯一维护者。
  *
  * 内核只负责"跑一遍经络"，一个 turn 跑几遍、何时收 turn 是装配层的事——本插件
  * 把 §8.1 生命周期落成 turnRunner 脏腑：互斥 → 快照 → 预热 → 造气 → while 跑中脉
  * → 三分流收尾 → release。段体（base 插件）不做循环判断、不写 turn.state，
- * 全部状态迁移收口在这里，避免状态机出现两个真相源。
+ * 终态迁移收口在这里，避免状态机出现两个真相源。
+ *
+ * β2 分工例外（waiting_permission 挂账关闭）：工具脉权限针拥有询问期间的
+ * waiting_permission ↔ running 往返中间态（收口在 tool-meridian/needles/status.ts），
+ * 因为询问的唯一真实发起者就是那根针；本插件仍独占 done/error/aborting 三个终态。
  *
  * 它本身是普通插件：替换循环策略走同一套 mount/unmount（§8.3），
  * kernel 经工厂入参显式注入，不经脏腑查找（驱动是内核的直接使用者，不是被依赖项）。
@@ -14,6 +18,21 @@ import type { Kernel, Plugin, TurnState } from "../../kernel/index.js";
 import type { ProjectionBus } from "../../contract/events.js";
 import { RuntimeBusyError, StepLimitError } from "../../contract/errors.js";
 import type { TurnQi } from "../../contract/qi.js";
+
+/**
+ * 把 turn 错误归一化为 JSON 安全形状。
+ *
+ * 为什么必须在发射点归一化：投影载荷要过 HTTP/WS 导线（β2 第二载体），
+ * Error 实例经 JSON.stringify 会丢成 `{}`——in-process 载体拿到的是类实例、
+ * WS 载体拿到的是空对象，双载体符合性在这一帧必然裂开。与 debug 脏腑
+ * normalizeError、HTTP 边界 sendError 同纪律：堆栈不离开进程，名称与消息可过导线。
+ * rejection 通道仍回抛原始 Error 实例（程序化 await 的 instanceof/.name 判断不变），
+ * 只有投影事件走归一化副本。
+ */
+function normalizeTurnError(error: unknown): { name: string; message: string } {
+  if (error instanceof Error) return { name: error.name, message: error.message };
+  return { name: "Error", message: String(error) };
+}
 
 /** 空转保护：单 turn 最多跑多少遍中脉（§8.3，防 tool loop 失控）。 */
 export const DEFAULT_MAX_STEPS = 20;
@@ -86,6 +105,12 @@ export function createTurnRunnerPlugin(options: TurnRunnerOptions): Plugin {
               results: [],
             };
 
+            // 用户文本先于 turnStarted 上总线：环回放按发射序到达客户端，用户气泡
+            // 天然排在助手"思考中"气泡之前，与真实对话时序一致。β2 dogfood 前用户
+            // 文本只存在于客户端本地乐观态，刷新即失忆；本帧让它进入环形缓冲，获得与
+            // 助手消息对称的存活窗口。text 直接取 runTurn 入参——同一份 userText 随后
+            // 由 ru 段折进消息轨，这里不回头读 qi，避免驱动与段体之间出现第二个真相源。
+            projection.emit("userMessageStarted", { turnId, text: userText });
             projection.emit("turnStarted", { turnId });
             projection.emit("statusChanged", { state: "running" });
 
@@ -118,7 +143,8 @@ export function createTurnRunnerPlugin(options: TurnRunnerOptions): Plugin {
                 return;
               }
               finish(qi.turn, "error", projection);
-              projection.emit("turnError", { turnId, error });
+              // 投影走 JSON 安全副本（见 normalizeTurnError 头注），rejection 仍带原 Error。
+              projection.emit("turnError", { turnId, error: normalizeTurnError(error) });
               // 事件与异常双路投递：UI 走 turnError 投影，程序化 await 调用方
               // （carrier dispatcher、测试）也能靠 rejection 感知失败。finally 仍保证 release。
               throw error;
@@ -143,7 +169,11 @@ export function createTurnRunnerPlugin(options: TurnRunnerOptions): Plugin {
 
 /**
  * 终态迁移的唯一写入口：同步气上的状态机字段并投影 statusChanged。
- * 段体不许碰 turn.state，全部迁移收口于此，保证状态机只有一个维护者。
+ * 段体不许碰 turn.state，终态全部迁移收口于此，保证状态机只有一个维护者。
+ *
+ * 不变量：state 只可能是 done/error/aborting——waiting_permission/running 的往返
+ * 归工具脉权限针（needles/status.ts），finish 永不接收 waiting_permission；
+ * qi 初始即为 running，故 running 也不经本函数投影。
  */
 function finish(turn: { state: TurnState }, state: TurnState, projection: ProjectionBus): void {
   turn.state = state;

@@ -17,6 +17,7 @@ import type {
   ProjectionEvents,
 } from "../../../src/v2/contract/events.js";
 import type { ToolOutcome, ToolRiskLevel } from "../../../src/v2/contract/qi.js";
+import type { TurnState } from "../../../src/v2/kernel/index.js";
 import {
   PERMISSION_NEEDLE_TIMEOUT_MS,
   createPermissionNeedle,
@@ -90,10 +91,13 @@ async function runNeedle(
     now?: () => number;
     detailMaxChars?: number;
   } = {},
-): Promise<{ nextCount: number; thrown: unknown; finished: ProjectionEvents["toolCallFinished"][]; prompts: ScriptedPermission["calls"] }> {
+): Promise<{ nextCount: number; thrown: unknown; finished: ProjectionEvents["toolCallFinished"][]; prompts: ScriptedPermission["calls"]; status: TurnState[] }> {
   const bus = qi.zang.projection as ProjectionBus;
   const finished: ProjectionEvents["toolCallFinished"][] = [];
   bus.subscribe("toolCallFinished", (p) => finished.push(p));
+  // β2：留痕 statusChanged 迁移序列，锁 waiting_permission 往返纪律。
+  const status: TurnState[] = [];
+  bus.subscribe("statusChanged", (p) => status.push(p.state));
 
   const next = vi.fn(async () => {});
   const handler = createPermissionNeedle({
@@ -111,7 +115,7 @@ async function runNeedle(
   } catch (error) {
     thrown = error;
   }
-  return { nextCount: next.mock.calls.length, thrown, finished, prompts: permission.calls };
+  return { nextCount: next.mock.calls.length, thrown, finished, prompts: permission.calls, status };
 }
 
 describe("v2 工具脉 权限经 short-circuit 针", () => {
@@ -406,5 +410,81 @@ describe("v2 工具脉 权限经 short-circuit 针", () => {
     } finally {
       await kernel.unmount(host).catch(() => {});
     }
+  });
+
+  // ── β2 waiting_permission 状态往返（关闭 α3 挂账）──────────────────────
+  it("状态迁移：真实询问 → allow-once 投影 waiting_permission→running，气状态同步回 running", async () => {
+    const bus = new TypedEventBus<ProjectionEvents>();
+    const qi = makeNeedleQi(bus, {
+      tool: makeTool({ classify: () => "workspace_write" }),
+    });
+    const r = await runNeedle(qi, new ScriptedPermission(["allow-once"]));
+
+    expect(r.status).toEqual(["waiting_permission", "running"]);
+    expect(qi.turn.state).toBe("running");
+    expect(r.nextCount).toBe(1);
+  });
+
+  it("状态迁移：deny/超时同样先回 running 再 short-circuit（拒绝不是 turn 失败）", async () => {
+    const bus = new TypedEventBus<ProjectionEvents>();
+    const qi = makeNeedleQi(bus, {
+      tool: makeTool({ classify: () => "workspace_write" }),
+    });
+    const r = await runNeedle(qi, new ScriptedPermission(["deny"]));
+
+    expect(r.status).toEqual(["waiting_permission", "running"]);
+    expect(qi.turn.state).toBe("running");
+    expect(r.nextCount).toBe(0);
+    expect(qi.toolExecution.outcome?.metadata?.reason).toBe("user_denied");
+  });
+
+  it("状态迁移：询问挂起时 abort 只发 waiting_permission、绝不伪恢复 running，转抛中断", async () => {
+    const bus = new TypedEventBus<ProjectionEvents>();
+    const ac = new AbortController();
+    ac.abort();
+    const qi = makeNeedleQi(bus, {
+      tool: makeTool({ classify: () => "workspace_write" }),
+      signal: ac.signal,
+    });
+    const r = await runNeedle(qi, new ScriptedPermission(["deny"]));
+
+    // 序列停在 waiting：终态 aborting 由 turn-runner 的 finish() 收口，不经过权限针。
+    expect(r.status).toEqual(["waiting_permission"]);
+    expect(qi.turn.state).toBe("waiting_permission");
+    expect(r.thrown).toBeInstanceOf(MeridianAbortError);
+    expect(r.nextCount).toBe(0);
+  });
+
+  it("状态迁移：自动放行路径（只读/read_only/dangerous/allow-always 记忆）零状态事件", async () => {
+    const bus = new TypedEventBus<ProjectionEvents>();
+
+    const readOnly = makeNeedleQi(bus, {
+      tool: makeTool({ name: "read_file", readOnly: true }),
+      call: toolCall({ name: "read_file" }),
+    });
+    expect((await runNeedle(readOnly, new ScriptedPermission())).status).toEqual([]);
+
+    const dangerous = makeNeedleQi(bus, {
+      tool: makeTool({ classify: () => "dangerous" }),
+      call: toolCall({ id: "tc-2" }),
+    });
+    expect((await runNeedle(dangerous, new ScriptedPermission())).status).toEqual([]);
+
+    // allow-always 记忆命中后不再询问，也不产生状态往返。
+    const permission = new ScriptedPermission(["allow-always"]);
+    const handler = createPermissionNeedle({ permission });
+    const next = vi.fn(async () => {});
+    const tool = makeTool({ classify: () => "workspace_write" });
+    // 测试级订阅共享总线：runNeedle 内部会另造针实例（allowAlways 记忆不共享），
+    // 故这里两次调用都走同一个外部 handler，才能验证"第二次免问零事件"。
+    const statusAll: TurnState[] = [];
+    bus.subscribe("statusChanged", (p) => statusAll.push(p.state));
+    const qi1 = makeNeedleQi(bus, { tool, call: toolCall({ id: "tc-3" }) });
+    await handler(qi1, next);
+    const qi2 = makeNeedleQi(bus, { tool, call: toolCall({ id: "tc-4" }) });
+    await handler(qi2, next);
+    // 两次调用合计只有第一次询问的一对迁移，第二次免问零事件。
+    expect(statusAll).toEqual(["waiting_permission", "running"]);
+    expect(next).toHaveBeenCalledTimes(2);
   });
 });

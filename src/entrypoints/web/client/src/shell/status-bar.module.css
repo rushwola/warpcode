@@ -1,0 +1,73 @@
+.bar {
+  display: flex;
+  align-items: center;
+  gap: var(--w-space-5);
+  padding: 0 var(--w-space-4);
+  height: var(--w-statusbar-height);
+  background: var(--w-bg-panel);
+  border-top: 1px solid var(--w-border);
+  font-size: var(--w-font-xs);
+  color: var(--w-text-dim);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.light {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--w-text-faint);
+}
+
+/* 连接三态 */
+.open {
+  background: var(--w-conn-open);
+}
+.connecting {
+  background: var(--w-conn-connecting);
+}
+.closed {
+  background: var(--w-conn-closed);
+}
+
+/* turn 六态（unknown 回落灰色，不单独建类） */
+.turn.idle {
+  background: var(--w-turn-idle);
+}
+.turn.running {
+  background: var(--w-turn-running);
+}
+.turn.waiting_permission {
+  background: var(--w-turn-waiting);
+}
+.turn.aborting {
+  background: var(--w-turn-aborting);
+}
+.turn.error {
+  background: var(--w-turn-error);
+}
+.turn.done {
+  background: var(--w-turn-done);
+}
+
+.gap {
+  color: var(--w-danger);
+  font-weight: 600;
+}
+
+.error {
+  color: var(--w-danger);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.amnesia {
+  margin-left: auto;
+  color: var(--w-text-faint);
+}

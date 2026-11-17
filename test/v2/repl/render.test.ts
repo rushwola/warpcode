@@ -28,8 +28,14 @@ describe("v2 repl renderEvent 投影事件渲染", () => {
       "✓ turn-3 完成（达到步数上限，harness 截断）",
     ]);
     expect(lines(renderEvent("turnAborted", { turnId: "turn-2" }))).toEqual(["⊘ turn-2 已中断"]);
+    // β2 起 error 是发射点归一化后的 {name,message}（WS 导线 JSON 安全形状）。
     expect(
-      lines(renderEvent("turnError", { turnId: "turn-1", error: new Error("炸了") })),
+      lines(
+        renderEvent("turnError", {
+          turnId: "turn-1",
+          error: { name: "Error", message: "炸了" },
+        }),
+      ),
     ).toEqual(["✗ turn-1 出错：炸了"]);
   });
 
@@ -82,6 +88,9 @@ describe("v2 repl renderEvent 投影事件渲染", () => {
   it("statusChanged：只有 aborting 发声，其余状态静默避免与专门事件重复", () => {
     expect(renderEvent("statusChanged", { state: "running" })).toEqual([]);
     expect(renderEvent("statusChanged", { state: "done" })).toEqual([]);
+    // β2：waiting_permission 也走静默——权限问句本身由 permissionRequested 事件发声，
+    // REPL 的 SIGINT 只认 running，挂起态 Ctrl+C 走退出路径而不是 abortTurn。
+    expect(renderEvent("statusChanged", { state: "waiting_permission" })).toEqual([]);
     expect(lines(renderEvent("statusChanged", { state: "aborting" }))).toEqual([
       "⏳ 正在中断当前 turn…",
     ]);
@@ -173,6 +182,10 @@ describe("v2 repl renderEvent 投影事件渲染", () => {
     expect(lines(renderEvent("configChanged", { namespace: "llm" }))).toEqual([
       "• 配置变更：namespace=llm",
     ]);
+  });
+
+  it("userMessageStarted 静默不渲染：用户原文已由 readline 输入时回显，重复渲染会双显", () => {
+    expect(renderEvent("userMessageStarted", { turnId: "turn-1", text: "你好" })).toEqual([]);
   });
 
   it("未知事件与畸形 payload 不抛错（UI 边界容忍，前向兼容）", () => {

@@ -1,0 +1,36 @@
+/* 三栏骨架（spec §8.3）：侧栏离散两态 + 主区 + 右抽屉，无拖拽调宽。 */
+.shell {
+  display: grid;
+  grid-template-rows: 1fr var(--w-statusbar-height);
+  height: 100vh;
+  overflow: hidden;
+}
+
+.body {
+  display: grid;
+  grid-template-columns: var(--w-rail-expanded) 1fr;
+  min-height: 0;
+  transition: grid-template-columns 120ms ease;
+}
+
+.body.rail {
+  grid-template-columns: var(--w-rail-collapsed) 1fr;
+}
+
+/* 抽屉展开时主区让出固定 420px；关闭时不渲染抽屉列。 */
+.body.withDrawer {
+  grid-template-columns: var(--w-rail-expanded) 1fr var(--w-drawer-width);
+}
+
+.body.rail.withDrawer {
+  grid-template-columns: var(--w-rail-collapsed) 1fr var(--w-drawer-width);
+}
+
+.main {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: var(--w-bg-app);
+}
