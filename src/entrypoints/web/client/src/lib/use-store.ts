@@ -42,7 +42,10 @@ export function loadStoredView(): ViewState | undefined {
     // 只接受枚举字面量，拒绝任何外部注入的形状。
     const rail = parsed.rail === "rail" ? "rail" : parsed.rail === "expanded" ? "expanded" : undefined;
     const main =
-      parsed.main === "assembly" || parsed.main === "studio" || parsed.main === "chat"
+      parsed.main === "assembly" ||
+      parsed.main === "studio" ||
+      parsed.main === "canvas" ||
+      parsed.main === "chat"
         ? parsed.main
         : undefined;
     const drawer =

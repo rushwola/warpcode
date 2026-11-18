@@ -11,6 +11,7 @@ import type {
   BuildDiagnostic,
   DebugSnapshot,
   HelloPayload,
+  MaterialEntry,
   TimelineRecord,
   WireTurnState,
   WireUsage,
@@ -18,8 +19,8 @@ import type {
 
 /** 侧栏两态：展开 240px / 收缩 56px 图标轨。 */
 export type RailMode = "expanded" | "rail";
-/** 主区三态互斥：对话常驻，装配树与部件工作室各自全屏独占。 */
-export type MainView = "chat" | "assembly" | "studio";
+/** 主区四态互斥：对话常驻，装配树、部件工作室、装配画布各自全屏独占。 */
+export type MainView = "chat" | "assembly" | "studio" | "canvas";
 /** 右抽屉四态：关闭 / 事件流 / 时间线 / 插件挂卡（后三者互斥 tab）。 */
 export type DrawerView = "closed" | "events" | "timeline" | "plugins";
 
@@ -194,6 +195,8 @@ export interface ClientState {
   /** 各插件最近一次构建结果，按插件名覆盖；构建面板的唯一数据源。 */
   buildResults: Record<string, BuildResultView>;
   assembly: AssemblySnapshot | null;
+  /** β4 素材目录（materialsResult 折叠，按 plugin+export 幂等）。 */
+  materials: MaterialEntry[];
   timelines: TimelineRecord[];
   /** 观测人体是否在场（hello.ringSize !== null）；缺席时三个观测面显空态。 */
   observabilityAvailable: boolean;
@@ -226,6 +229,7 @@ export const INITIAL_STATE: ClientState = {
   clientPlugins: {},
   buildResults: {},
   assembly: null,
+  materials: [],
   timelines: [],
   observabilityAvailable: false,
   lastSeq: 0,
@@ -254,4 +258,6 @@ export type ClientAction =
   | { type: "setView"; view: Partial<ViewState> }
   | { type: "gapResolved" }
   | { type: "transportError"; message: string }
-  | { type: "transportErrorCleared" };
+  | { type: "transportErrorCleared" }
+  /** β4 素材目录回程折叠（整体替换为最新一次 materialsResult）。 */
+  | { type: "materialsReceived"; items: MaterialEntry[] };

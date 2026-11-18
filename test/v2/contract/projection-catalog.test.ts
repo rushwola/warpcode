@@ -59,6 +59,9 @@ const DOGFOOD_NAMES = ["userMessageStarted"] as const;
  */
 const BETA3_NAMES = ["pluginBuildResult"] as const;
 
+/** β4 装配工作台增补：素材回程、画布保存广播、模板列表（第 27/28/29 个）。 */
+const BETA4_NAMES = ["materialsResult", "assemblySaved", "templateListResult"] as const;
+
 /**
  * 全量期望名单（顺序即 events.ts 常量顺序，逐字快照）。
  * 与 LEGACY_NAMES/BETA2_NAMES/DOGFOOD_NAMES/BETA3_NAMES 内容有意重复：
@@ -87,6 +90,10 @@ const EXPECTED_ALL_NAMES = [
   "pluginBuildResult",
   "configChanged",
   "configResult",
+  // β4 素材查询回程、画布保存广播、模板列表
+  "materialsResult",
+  "assemblySaved",
+  "templateListResult",
   // β2 观控 7 名
   "segmentEnter",
   "segmentLeave",
@@ -98,8 +105,8 @@ const EXPECTED_ALL_NAMES = [
 ] as const;
 
 describe("v2 投影事件目录冻结", () => {
-  it("目录定稿为 26 个事件、无重复、与期望名单逐字逐序相等", () => {
-    expect(PROJECTION_EVENT_NAMES).toHaveLength(26);
+  it("目录定稿为 29 个事件、无重复、与期望名单逐字逐序相等", () => {
+    expect(PROJECTION_EVENT_NAMES).toHaveLength(29);
     expect(new Set(PROJECTION_EVENT_NAMES).size).toBe(PROJECTION_EVENT_NAMES.length);
     expect([...PROJECTION_EVENT_NAMES]).toEqual([...EXPECTED_ALL_NAMES]);
   });
@@ -139,7 +146,7 @@ describe("v2 投影事件目录冻结", () => {
 });
 
 describe("v2 指令联合目录", () => {
-  it("RuntimeCommand 的 kind 全量名单稳定（β3 扩到 13 个，新增需显式更新本断言）", () => {
+  it("RuntimeCommand 的 kind 全量名单稳定（β4 扩到 19 个，新增需显式更新本断言）", () => {
     // 与事件目录同构的防漂移基线：kind 是 HTTP 路由白名单的判别键，
     // 拼写错误会让指令在 dispatcher 静默落空，必须有编译期外的第二道锁。
     // 顺序与 commands.ts 判别联合的声明顺序逐字对齐。
@@ -153,6 +160,14 @@ describe("v2 指令联合目录", () => {
       "pluginsMount",
       "pluginsUnmount",
       "pluginsBuild",
+      // β4.0 创作/编排分离新增两成员
+      "pluginsJoin",
+      "pluginsLeave",
+      // β4 素材查询、画布保存、模板两条
+      "materialsQuery",
+      "assemblySave",
+      "assemblyTemplateList",
+      "assemblyTemplateApply",
       "configNamespaces",
       "configGet",
       "configSet",
@@ -160,7 +175,7 @@ describe("v2 指令联合目录", () => {
       "eventsReplay",
     ] as const satisfies readonly RuntimeCommand["kind"][];
 
-    expect(commandKinds).toHaveLength(13);
+    expect(commandKinds).toHaveLength(19);
     expect(new Set(commandKinds).size).toBe(commandKinds.length);
   });
 });

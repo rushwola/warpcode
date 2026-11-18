@@ -11,6 +11,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   AssemblyEntryView,
+  DraftPluginView,
   PluginFileNode,
   ScaffoldTemplateId,
 } from "../../../lib/plugin-files-client.js";
@@ -58,6 +59,8 @@ export function StudioView() {
 
   // ── 本地临时 UI 态（不上总线、不入草稿 store、刷新即丢）──
   const [entries, setEntries] = useState<AssemblyEntryView[] | null>(null);
+  // β4.0：磁盘草稿（未登记）与名录并行加载，文件树据此渲染「草稿 · 未登记」分组。
+  const [drafts, setDrafts] = useState<DraftPluginView[]>([]);
   const [trees, setTrees] = useState<Record<string, PluginFileNode[] | undefined>>({});
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [loadingNames, setLoadingNames] = useState<ReadonlySet<string>>(() => new Set());
@@ -69,13 +72,19 @@ export function StudioView() {
   const [jump, setJump] = useState<EditorJump | null>(null);
   const jumpNonce = useRef(0);
 
-  // 首挂载拉装配名录；StrictMode 双调用下 cancelled 标志保证后到的旧请求不覆盖新状态。
+  // 首挂载拉装配名录与磁盘草稿；StrictMode 双调用下 cancelled 标志保证旧请求不覆盖新状态。
   useEffect(() => {
     let cancelled = false;
     void (async () => {
       try {
-        const list = await client.listEffectiveAssembly();
-        if (!cancelled) setEntries(list);
+        const [list, draftList] = await Promise.all([
+          client.listEffectiveAssembly(),
+          client.listDraftPlugins(),
+        ]);
+        if (!cancelled) {
+          setEntries(list);
+          setDrafts(draftList);
+        }
       } catch (caught) {
         if (!cancelled) setNotice({ kind: "error", text: errorText(caught) });
       }
@@ -232,11 +241,44 @@ export function StudioView() {
    * 手动刷新（spec §8.2：外部变更不静默合并）：重拉名录、全部已展开树与激活文档；
    * 激活文档是未落盘新文件时跳过读盘（必然 404），store 对它本也是 no-op。
    */
+  /** 同时刷新名录与磁盘草稿（join/leave/scaffold 后调用，保持两个真相源同步）。 */
+  async function refreshDirectory(): Promise<void> {
+    const [list, draftList] = await Promise.all([
+      client.listEffectiveAssembly(),
+      client.listDraftPlugins(),
+    ]);
+    setEntries(list);
+    setDrafts(draftList);
+  }
+
+  /** β4.0：把草稿登记进清单（只登记，不挂载；要运行再点装载）。 */
+  async function handleJoin(name: string): Promise<void> {
+    try {
+      await withFlight(`加入装配 ${name}`, async () => {
+        await store.joinAssembly(name);
+        await refreshDirectory();
+      });
+    } catch {
+      // 状态条已显错。
+    }
+  }
+
+  /** β4.0：移出清单但保留磁盘目录，插件回到草稿分组。 */
+  async function handleLeave(name: string): Promise<void> {
+    try {
+      await withFlight(`移出清单 ${name}`, async () => {
+        await store.leaveAssembly(name);
+        await refreshDirectory();
+      });
+    } catch {
+      // 状态条已显错。
+    }
+  }
+
   async function handleRefresh(): Promise<void> {
     try {
       await withFlight("刷新", async () => {
-        const list = await client.listEffectiveAssembly();
-        setEntries(list);
+        await refreshDirectory();
         const names = [...expanded];
         const pairs = await Promise.all(
           names.map(async (name) => [name, await client.listFiles(name)] as const),
@@ -256,13 +298,13 @@ export function StudioView() {
     }
   }
 
-  /** 脚手架成功后刷新名录/树并自动打开 index.ts，形成零终端闭环。 */
+  /** 脚手架成功后刷新名录/草稿并自动打开 index.ts，形成零终端闭环。 */
   async function handleScaffold(name: string, template: ScaffoldTemplateId): Promise<void> {
     // 不在此吞错：向导需要 catch 后在弹窗内显服务端消息（withFlight 会 re-throw）。
     await withFlight(`创建 ${name}`, async () => {
       const result = await client.scaffold(name, template);
-      const list = await client.listEffectiveAssembly();
-      setEntries(list);
+      // β4.0：scaffold 只创作，新插件出现在草稿组而非名录；两个真相源都刷新。
+      await refreshDirectory();
       setExpanded((prev) => new Set(prev).add(name));
       const files = await client.listFiles(name);
       setTrees((prev) => ({ ...prev, [name]: files }));
@@ -404,6 +446,9 @@ export function StudioView() {
             }
             onDeletePlugin={(plugin) => setPendingDelete({ kind: "plugin", plugin })}
             onScaffold={() => setScaffoldOpen(true)}
+            drafts={drafts}
+            onJoin={(plugin) => void handleJoin(plugin)}
+            onLeave={(plugin) => void handleLeave(plugin)}
           />
         </div>
 

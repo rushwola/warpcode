@@ -59,6 +59,14 @@ const NAV_ITEMS: Array<{
     apply: (store) => store.setView({ main: "studio" }),
     isActive: (view) => view.main === "studio",
   },
+  {
+    key: "canvas",
+    icon: "🎛",
+    label: "画布",
+    title: "装配画布：拖素材、接经络、保存 bindings",
+    apply: (store) => store.setView({ main: "canvas", drawer: "closed" }),
+    isActive: (view) => view.main === "canvas",
+  },
 ];
 
 export function Sidebar({ onOpenSettings }: { onOpenSettings: () => void }) {

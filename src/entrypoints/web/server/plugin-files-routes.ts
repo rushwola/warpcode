@@ -247,6 +247,32 @@ export function createPluginFilesRouter(deps: PluginFilesRouterDeps) {
       });
     }
 
+    // —— 草稿枚举（β4.0）：GET /api/plugins/drafts ——
+    if (pathname === "/api/plugins/drafts") {
+      if (req.method !== "GET") {
+        sendError(res, 405, new Error("仅支持 GET"));
+        return true;
+      }
+      if (rejectIfBadOrigin(req, res)) return true;
+      return guard(res, async () => {
+        const drafts = await pluginWorkspace.listDraftPlugins();
+        sendJson(res, 200, { drafts });
+      });
+    }
+
+    // —— 原始清单三段（β4 画布回填）：GET /api/plugins/manifest ——
+    if (pathname === "/api/plugins/manifest") {
+      if (req.method !== "GET") {
+        sendError(res, 405, new Error("仅支持 GET"));
+        return true;
+      }
+      if (rejectIfBadOrigin(req, res)) return true;
+      return guard(res, async () => {
+        const manifest = await pluginWorkspace.readAssemblyManifest();
+        sendJson(res, 200, { manifest });
+      });
+    }
+
     // —— 删整个插件：DELETE /api/plugins/<name> ——
     if (pathname.startsWith("/api/plugins/")) {
       if (req.method !== "DELETE") {

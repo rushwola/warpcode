@@ -27,7 +27,13 @@ import {
 } from "./state.js";
 import { reduce } from "./reducer.js";
 import { backoffDelayMs } from "./reconnect.js";
-import type { DebugSnapshot, HelloPayload, PluginBuildResult } from "./contract.js";
+import type {
+  DebugSnapshot,
+  HelloPayload,
+  MaterialEntry,
+  PluginBuildResult,
+  SaveAssemblyCommand,
+} from "./contract.js";
 import type { BridgeCommand } from "./bridge-protocol.js";
 
 /** store 眼中的载体：只列折叠与挂载真正用到的成员，假载体实现这个结构即可注入。 */
@@ -148,6 +154,17 @@ export class ClientStore {
     this.disposers.push(
       carrier.on("configResult", (payload) => {
         this.drainWaiter("configResult", payload.requestId, payload);
+      }),
+    );
+    // β4 素材查询走 waiter 配对；assemblySaved 是写后广播，由 reducer 折叠。
+    this.disposers.push(
+      carrier.on("materialsResult", (payload) => {
+        this.drainWaiter("materialsResult", payload.requestId, payload);
+      }),
+    );
+    this.disposers.push(
+      carrier.on("templateListResult", (payload) => {
+        this.drainWaiter("templateListResult", payload.requestId, payload);
       }),
     );
   }
@@ -384,10 +401,78 @@ export class ClientStore {
     }
   }
 
+  /** β4 拉取素材目录：materialsResult 按 requestId 配对，失败抛给画布自行提示。 */
+  async queryMaterials(requestId: string): Promise<MaterialEntry[]> {
+    const done = new Promise<{ items: MaterialEntry[] }>((resolve) => {
+      this.registerWaiter("materialsResult", requestId, (payload) =>
+        resolve(payload as { items: MaterialEntry[] }),
+      );
+    });
+    try {
+      await this.carrier.send({ kind: "materialsQuery", requestId });
+      const result = await done;
+      this.dispatch({ type: "materialsReceived", items: result.items });
+      return result.items;
+    } catch (error) {
+      this.waiters.delete(this.waiterKey("materialsResult", requestId));
+      throw error;
+    }
+  }
+
+  /** β4 画布整体保存：服务端权威校验失败会 reject（BindingTargetError → 4xx）。 */
+  async saveAssembly(draft: SaveAssemblyCommand): Promise<void> {
+    await this.carrier.send({ kind: "assemblySave", ...draft });
+  }
+
+  /** β4 查装配模板列表，按 requestId 与 templateListResult 配对。 */
+  async queryTemplates(requestId: string): Promise<Array<{ id: string; label: string }>> {
+    const done = new Promise<{ templates: Array<{ id: string; label: string }> }>((resolve) => {
+      this.registerWaiter("templateListResult", requestId, (payload) =>
+        resolve(payload as { templates: Array<{ id: string; label: string }> }),
+      );
+    });
+    try {
+      await this.carrier.send({ kind: "assemblyTemplateList", requestId });
+      return (await done).templates;
+    } catch (error) {
+      this.waiters.delete(this.waiterKey("templateListResult", requestId));
+      throw error;
+    }
+  }
+
+  /** β4 应用装配模板（破坏性整体替换，UI 负责二次确认）。 */
+  async applyTemplate(template: string): Promise<void> {
+    await this.carrier.send({ kind: "assemblyTemplateApply", template });
+  }
+
   /** 卸载插件：无应答事件，效果看 pluginUnloaded 帧折叠进 clientPlugins 与装配快照。 */
   async unmountPlugin(name: string): Promise<void> {
     try {
       await this.carrier.send({ kind: "pluginsUnmount", name });
+    } catch (error) {
+      this.dispatch({
+        type: "transportError",
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  /** β4.0 加入装配：把磁盘草稿登记进 assembly.jsonc（只登记，不挂载）。 */
+  async joinAssembly(name: string): Promise<void> {
+    try {
+      await this.carrier.send({ kind: "pluginsJoin", name });
+    } catch (error) {
+      this.dispatch({
+        type: "transportError",
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  /** β4.0 移出清单：删 assembly 条目但保留磁盘目录，插件回到草稿分组。 */
+  async leaveAssembly(name: string): Promise<void> {
+    try {
+      await this.carrier.send({ kind: "pluginsLeave", name });
     } catch (error) {
       this.dispatch({
         type: "transportError",

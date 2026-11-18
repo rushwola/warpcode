@@ -1,0 +1,6 @@
+{
+  "name": "context-trim",
+  "version": "0.0.1",
+  "entry": "index.ts",
+  "description": "DIY dogfood 部件：before:mou wrap 针，超阈值裁剪早期历史，验证横切拓扑可改写 qi.messages"
+}

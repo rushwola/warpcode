@@ -106,7 +106,6 @@ describe("v2 web client PluginFilesClient：七路由请求组装", () => {
       name: "new-part",
       template: "needle-client",
       files: ["plugin.json", "index.ts"],
-      assemblyAppended: true,
     };
     const { fetchImpl, calls } = fakeFetch(jsonResponse(201, scaffoldBody));
     const client = new PluginFilesClient(BASE, { fetchImpl });
@@ -240,11 +239,6 @@ describe("v2 web client PluginFilesClient：错误与坏响应", () => {
         label: "删除回程缺 ok:true",
         body: { ok: false },
         call: (c) => c.deleteFile("demo", "x.ts"),
-      },
-      {
-        label: "脚手架回程缺 assemblyAppended",
-        body: { name: "p", template: "needle", files: [] },
-        call: (c) => c.scaffold("p", "needle"),
       },
       {
         label: "名录缺 plugins 数组",

@@ -25,8 +25,30 @@ export type RuntimeCommand =
   | { kind: "pluginsUnmount"; name: string }
   /** 只构建不装载的检查；回程走 pluginBuildResult 事件按 requestId 配对。 */
   | { kind: "pluginsBuild"; requestId: string; name: string }
+  // —— β4.0 创作/编排分离（与 runtime/index.ts 的 dispatch case 同提交）——
+  /** 把磁盘上已存在的草稿插件登记进 assembly.jsonc（显式编排，幂等）。 */
+  | { kind: "pluginsJoin"; name: string }
+  /** 只移除清单条目、保留磁盘目录；挂载态由脏腑拒绝（409）。 */
+  | { kind: "pluginsLeave"; name: string }
   /** 枚举 config 脏腑的 namespace；回程复用 configResult（namespaces 字段）配对。 */
   | { kind: "configNamespaces"; requestId: string }
+  // —— β4 装配工作台（与 runtime/index.ts 的 dispatch case 同提交）——
+  /** 查询可拖拽素材目录；回程走 materialsResult 事件按 requestId 配对。 */
+  | { kind: "materialsQuery"; requestId: string }
+  /**
+   * 画布整体保存：携带完整三段，服务端权威校验后 AST 写盘并全量重装载，
+   * 成功广播 assemblySaved；校验失败整单拒绝并回带 JSON path 错误。
+   */
+  | {
+      kind: "assemblySave";
+      plugins: Array<{ ref: string; enabled?: boolean }>;
+      meridians: unknown[];
+      bindings: unknown[];
+    }
+  /** 列出可用装配模板（empty / builtin-body）；回程走 templateListResult 配对。 */
+  | { kind: "assemblyTemplateList"; requestId: string }
+  /** 应用模板：整体替换清单，随后调用方触发全量重装载。 */
+  | { kind: "assemblyTemplateApply"; template: string }
   | { kind: "configGet"; requestId: string; namespace: string }
   | { kind: "configSet"; namespace: string; key: string; value: unknown }
   // —— β2 观控（与 runtime/index.ts 的 dispatch case 同提交，switch 无 default，

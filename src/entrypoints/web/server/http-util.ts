@@ -111,13 +111,16 @@ export function readLimitedBody(
 const WORKSPACE_ERROR_STATUS: Record<string, number> = {
   // 形状类：坏清单、非法名字/模板、删受保护文件。
   PluginFileShapeError: 400,
+  // β4 接线跨引用错误（导出缺失、穴道非法等），画布据此定位节点。
+  BindingTargetError: 400,
   // 穿越类：路径逃出插件目录、symlink、扩展名白名单外。
   PathEscapeError: 403,
   // 插件或文件不存在。
   PluginNotFoundError: 404,
-  // 状态冲突：同名已存在 / 挂载态删除。
+  // 状态冲突：同名已存在 / 挂载态删除 / 未登记就 mount（β4.0）。
   PluginExistsError: 409,
   PluginStateError: 409,
+  PluginNotListedError: 409,
   // 文件面独立的 1 MiB 上限（与指令通道 1MB 是两个常量）。
   PluginPayloadTooLargeError: 413,
 };

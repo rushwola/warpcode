@@ -205,6 +205,42 @@ export async function runReplV2(options: RunReplV2Options = {}): Promise<number>
             emit({ text: `✗ unmount 失败：${describeError(error)}`, trailingNewline: true });
           }
           break;
+        // β4.0：登记动作走与工作室相同的 runtime 指令。
+        case "pluginsJoin":
+          try {
+            await carrier.send({ kind: "pluginsJoin", name: slash.name });
+            emit({ text: `✓ 已把 ${slash.name} 加入装配清单（未挂载，需要再 mount）`, trailingNewline: true });
+          } catch (error) {
+            emit({ text: `✗ join 失败：${describeError(error)}`, trailingNewline: true });
+          }
+          break;
+        case "pluginsLeave":
+          try {
+            await carrier.send({ kind: "pluginsLeave", name: slash.name });
+            emit({ text: `✓ 已把 ${slash.name} 移出清单（磁盘文件保留）`, trailingNewline: true });
+          } catch (error) {
+            emit({ text: `✗ leave 失败：${describeError(error)}`, trailingNewline: true });
+          }
+          break;
+        case "assemblyValidate":
+          // 权威跨引用校验在 assemblySave 内由 loader.validateProspective 执行，
+          // 拒绝时回带 JSON path；REPL 无 loader 直引，这里说明入口而非伪造结果。
+          emit({
+            text: "bindings 的权威校验在画布保存（assemblySave）时执行；坏接线会整单拒绝并回带 bindings[i].字段 路径。",
+            trailingNewline: true,
+          });
+          break;
+        case "assemblyTemplates":
+          emit({ text: "可用模板：empty（空装配）/ builtin-body（内置七件套）", trailingNewline: true });
+          break;
+        case "assemblyApply":
+          try {
+            await carrier.send({ kind: "assemblyTemplateApply", template: slash.template });
+            emit({ text: `✓ 已应用模板 ${slash.template} 并全量重装载`, trailingNewline: true });
+          } catch (error) {
+            emit({ text: `✗ apply 失败：${describeError(error)}`, trailingNewline: true });
+          }
+          break;
         case "usageError":
           process.stdout.write(`${slash.message}\n`);
           break;

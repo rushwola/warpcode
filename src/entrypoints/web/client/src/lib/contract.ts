@@ -8,7 +8,7 @@
  */
 import type { ProjectionEvents } from "../../../../../v2/contract/events.js";
 
-/** 26 个投影事件名的客户端副本；顺序与 contract/events.ts 的 PROJECTION_EVENT_NAMES 对齐。 */
+/** 29 个投影事件名的客户端副本；顺序与 contract/events.ts 的 PROJECTION_EVENT_NAMES 对齐。 */
 export const CLIENT_EVENT_NAMES = [
   // turn 生命周期
   "userMessageStarted",
@@ -35,6 +35,10 @@ export const CLIENT_EVENT_NAMES = [
   // 配置
   "configChanged",
   "configResult",
+  // β4 装配工作台：素材目录查询回程、画布保存广播、模板列表
+  "materialsResult",
+  "assemblySaved",
+  "templateListResult",
   // 观控
   "segmentEnter",
   "segmentLeave",
@@ -136,4 +140,22 @@ export interface PluginBuildResult {
   diagnostics: BuildDiagnostic[];
   targets: Array<"host" | "client">;
   bundleBytes?: { host: number; client?: number };
+}
+
+/** β4 素材目录条目副本（真身见 loader/assembly-materials.ts 的 MaterialEntry）。 */
+export interface MaterialEntry {
+  plugin: string;
+  export: string;
+  kind: "needle" | "segment" | "service";
+  title: string;
+  description?: string;
+  needleKind?: "observe" | "wrap" | "short-circuit" | "insert";
+  suggest?: { meridian: string; point: string };
+}
+
+/** β4 assemblySave 指令载荷副本（真身见 contract/commands.ts）。 */
+export interface SaveAssemblyCommand {
+  plugins: Array<{ ref: string; enabled?: boolean }>;
+  meridians: unknown[];
+  bindings: unknown[];
 }

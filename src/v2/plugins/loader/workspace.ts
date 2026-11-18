@@ -28,6 +28,7 @@ import {
   parseRef,
   type AssemblyManifest,
 } from "./manifest.js";
+import { DEFAULT_ASSEMBLY_REFS } from "./index.js";
 import {
   PathEscapeError,
   assertWritablePath,
@@ -58,6 +59,14 @@ export class PluginStateError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "PluginStateError";
+  }
+}
+
+/** 未登记装配清单（路由映 409，β4.0）：mount 一个没进 assembly.jsonc 的插件。 */
+export class PluginNotListedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PluginNotListedError";
   }
 }
 
@@ -100,12 +109,21 @@ export interface PluginFileContent {
   mtimeMs: number;
 }
 
-/** 脚手架结果：files 是实际落盘的插件相对路径，assemblyAppended 标记清单是否真追加。 */
+/** 脚手架结果：files 是实际落盘的插件相对路径。β4.0 起 scaffold 只创作、不登记清单。 */
 export interface ScaffoldResult {
   name: string;
   template: ScaffoldTemplateId;
   files: string[];
-  assemblyAppended: boolean;
+}
+
+/** 磁盘上的草稿插件：扫描 plugins 目录下各插件的 plugin.json 得到，与清单登记状态解耦。 */
+export interface DraftPluginEntry {
+  /** 插件目录名（= plugin.json 的 name，扫描时做一致性校验）。 */
+  name: string;
+  /** 是否已登记进 assembly.jsonc（true=已登记，false=纯草稿）。 */
+  listed: boolean;
+  /** 解析后的 plugin.json 内容。 */
+  manifest: { name: string; version?: string; entry?: string; clientEntry?: string; description?: string };
 }
 
 /** client 构件查询命中：绝对路径供路由做流响应，artifactHash 是联合 hash 供缓存破坏。 */
@@ -113,6 +131,17 @@ export interface ClientArtifact {
   absolutePath: string;
   artifactHash: string;
 }
+
+/** β4 画布保存载荷：装配清单的完整三段（整体替换，不做局部 patch）。 */
+export interface SavedAssembly {
+  plugins: AssemblyManifest["plugins"];
+  meridians: AssemblyManifest["meridians"];
+  bindings: AssemblyManifest["bindings"];
+}
+
+/** β4 装配模板 id：empty 从零开始，builtin-body 回到默认七件套。 */
+export type AssemblyTemplateId = "empty" | "builtin-body";
+
 
 /**
  * 装配名录条目（β3 偏差 5）：工作室文件树的插件目录。
@@ -147,6 +176,25 @@ export interface PluginWorkspaceZang {
    * 把隐式默认件显形，避免"运行时挂着八件、部件页却空无一物"的认知断裂。
    */
   listEffectiveAssembly(): AssemblyDirectoryEntry[];
+  /**
+   * 扫描磁盘上全部插件目录并标注登记状态（β4.0 创作/编排分离）。
+   * 与 listEffectiveAssembly 的合并由纯函数 partitionDraftPlugins 完成，
+   * 工作室据此渲染「草稿 · 未登记」分组。
+   */
+  listDraftPlugins(): DraftPluginEntry[];
+  /** 把已存在的磁盘插件登记进 assembly.jsonc（显式编排动作，幂等）。 */
+  joinAssembly(name: string): { ok: true };
+  /** 只移除清单条目、保留磁盘目录；挂载态拒绝（先 unmount）。 */
+  leaveAssembly(name: string): { ok: true };
+  /**
+   * β4 画布保存：整体替换 plugins/meridians/bindings 三段（jsonc-parser AST 编辑，
+   * 段外注释保留）。写前过 parser 权威校验，坏形状直接抛 ManifestValidationError。
+   */
+  saveAssembly(sections: SavedAssembly): { ok: true };
+  /** β4 画布回填：读原始清单三段（无清单时回退默认人体，meridians/bindings 为空数组）。 */
+  readAssemblyManifest(): AssemblyManifest;
+  /** β4 应用装配模板：整体替换清单（破坏性动作，调用方负责二次确认）。 */
+  applyTemplate(id: string): { ok: true };
   listFiles(name: string): PluginFileNode[];
   readFile(name: string, rel: string): PluginFileContent;
   writeFile(name: string, rel: string, content: string): { path: string; bytes: number };
@@ -154,6 +202,26 @@ export interface PluginWorkspaceZang {
   scaffold(name: string, template: string): ScaffoldResult;
   removePlugin(name: string): { ok: true };
   getClientArtifact(name: string): ClientArtifact | undefined;
+}
+
+/**
+ * 草稿/已登记分组纯函数（β4.0）：输入有效装配名录与磁盘草稿扫描结果，
+ * 按"是否已在清单"切两组。builtin 条目不出现在草稿组（草稿只可能是 file 插件）。
+ * 抽出为纯函数是为了 node 环境零 IO 单测，合并键为插件名。
+ */
+export function partitionDraftPlugins(
+  directory: AssemblyDirectoryEntry[],
+  drafts: DraftPluginEntry[],
+): { declared: DraftPluginEntry[]; unlisted: DraftPluginEntry[] } {
+  const listedNames = new Set(
+    directory.filter((entry) => entry.kind === "file").map((entry) => entry.name),
+  );
+  const declared: DraftPluginEntry[] = [];
+  const unlisted: DraftPluginEntry[] = [];
+  for (const draft of drafts) {
+    (listedNames.has(draft.name) ? declared : unlisted).push(draft);
+  }
+  return { declared, unlisted };
 }
 
 export interface PluginWorkspaceOptions {
@@ -333,6 +401,98 @@ export function createPluginWorkspace(options: PluginWorkspaceOptions): PluginWo
       return toDirectoryEntries(manifest, implicit);
     },
 
+    listDraftPlugins() {
+      // 目录缺失（全新工作区）= 没有任何草稿，合法空态。
+      if (!existsSync(pluginsRoot)) return [];
+      const listed = new Set(
+        toDirectoryEntries(options.readEffectiveAssembly().manifest, false)
+          .filter((entry) => entry.kind === "file")
+          .map((entry) => entry.name),
+      );
+      const drafts: DraftPluginEntry[] = [];
+      for (const dirent of readdirSync(pluginsRoot, { withFileTypes: true })) {
+        // 与 walk 同款 symlink 拒绝：lstat 判定，符号链接不进草稿枚举。
+        if (!dirent.isDirectory()) continue;
+        const name = dirent.name;
+        const pluginDir = resolvePluginFile(pluginsRoot, name, "");
+        if (statSync(pluginDir).isSymbolicLink?.() ?? false) continue;
+        const manifestPath = join(pluginDir, "plugin.json");
+        if (!existsSync(manifestPath)) continue; // 没有身份件的目录不是插件草稿。
+        const manifest = parsePluginManifest(readFileSync(manifestPath, "utf8"));
+        if (manifest.name !== name) {
+          throw new PluginFileShapeError(
+            `插件 "${name}" 的 plugin.json name（"${manifest.name}"）与目录名不一致`,
+          );
+        }
+        drafts.push({ name, listed: listed.has(name), manifest });
+      }
+      return drafts;
+    },
+
+    joinAssembly(name) {
+      // 编排动作只对已存在的磁盘插件开放：目录缺失给 404，不凭空造条目。
+      resolveExistingPluginDir(name);
+      appendAssemblyEntry(name);
+      return { ok: true as const };
+    },
+
+    leaveAssembly(name) {
+      if (options.isMounted(name)) {
+        // 挂载中先 unmount：避免清单与运行态出现"已移出但还在跑"的悬空窗口。
+        throw new PluginStateError(`插件 "${name}" 仍处于挂载态，请先 unmount 再移出清单`);
+      }
+      // 仅删清单条目，磁盘目录原样保留——插件回到草稿分组，可再次 joinAssembly。
+      removeAssemblyEntry(name);
+      return { ok: true as const };
+    },
+
+    saveAssembly(sections) {
+      // 写前权威校验：三段整体过 parser，坏形状直接抛（含 JSON path 的 ManifestValidationError）。
+      parseAssemblyManifest(JSON.stringify(sections, null, 2), "assembly.jsonc");
+      const formatting = { formattingOptions: { insertSpaces: true, tabSize: 2, eol: "\n" as const } };
+      let text = existsSync(options.assemblyPath)
+        ? readFileSync(options.assemblyPath, "utf8")
+        : `{\n  "plugins": [],\n  "meridians": [],\n  "bindings": []\n}\n`;
+      // 三段各自 AST 替换，段外（文件头/段间）注释保留；段内被删条目的随行注释无法保全。
+      for (const key of ["plugins", "meridians", "bindings"] as const) {
+        const edits = modify(text, [key], sections[key], formatting);
+        text = applyEdits(text, edits);
+      }
+      // 写后再验：绝不留半坏清单。
+      parseAssemblyManifest(text, options.assemblyPath);
+      mkdirSync(dirname(options.assemblyPath), { recursive: true });
+      writeFileSync(options.assemblyPath, text, "utf8");
+      return { ok: true as const };
+    },
+
+    readAssemblyManifest() {
+      // 复用 readEffectiveAssembly 的同一份真相：无清单时拿到默认人体（三段齐整）。
+      return options.readEffectiveAssembly().manifest;
+    },
+
+    applyTemplate(id) {
+      if (id !== "empty" && id !== "builtin-body") {
+        throw new PluginFileShapeError(
+          `未知装配模板："${id}"（可选：empty / builtin-body）`,
+        );
+      }
+      const template: SavedAssembly =
+        id === "empty"
+          ? { plugins: [], meridians: [], bindings: [] }
+          : {
+              // 内置人体七件套，与加载器默认装配严格同源，无自定义经络/接线。
+              plugins: DEFAULT_ASSEMBLY_REFS.map((ref) => ({ ref })),
+              meridians: [],
+              bindings: [],
+            };
+      // 模板是整文件替换：直接写规范 JSONC（无既有注释需要保留——语义即"重置"）。
+      const text = JSON.stringify(template, null, 2) + "\n";
+      parseAssemblyManifest(text, "assembly.jsonc"); // 写前校验，坏模板是编程错误。
+      mkdirSync(dirname(options.assemblyPath), { recursive: true });
+      writeFileSync(options.assemblyPath, text, "utf8");
+      return { ok: true as const };
+    },
+
     listFiles(name) {
       const pluginDir = resolveExistingPluginDir(name);
       const nodes: PluginFileNode[] = [];
@@ -433,9 +593,9 @@ export function createPluginWorkspace(options: PluginWorkspaceOptions): PluginWo
         writeFileSync(absolutePath, content, "utf8");
       }
 
-      // 唯一越过 plugins 目录的写：内容是受控 ref 字符串，不接受外部传入文本。
-      const assemblyAppended = appendAssemblyEntry(name);
-      return { name, template: template as ScaffoldTemplateId, files: Object.keys(files).sort(), assemblyAppended };
+      // β4.0 创作/编排分离：scaffold 只落盘文件，不碰 assembly.jsonc。
+      // 登记是显式的 joinAssembly 动作（工作室「加入装配」按钮），草稿先入未登记分组。
+      return { name, template: template as ScaffoldTemplateId, files: Object.keys(files).sort() };
     },
 
     removePlugin(name) {

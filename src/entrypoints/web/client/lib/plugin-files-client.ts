@@ -34,12 +34,24 @@ export interface PluginFileContent {
 /** 脚手架模板 id 的客户端副本（真身是 loader/templates.ts 的 ScaffoldTemplateId）。 */
 export type ScaffoldTemplateId = "needle" | "needle-client";
 
-/** 脚手架结果（结构副本）。 */
+/** 脚手架结果（结构副本）。β4.0 起只含创作产物，不再有清单登记字段。 */
 export interface ScaffoldResult {
   name: string;
   template: ScaffoldTemplateId;
   files: string[];
-  assemblyAppended: boolean;
+}
+
+/** 磁盘草稿插件条目（结构副本，真身是 loader/workspace.ts 的 DraftPluginEntry）。 */
+export interface DraftPluginView {
+  name: string;
+  listed: boolean;
+  manifest: {
+    name: string;
+    version?: string;
+    entry?: string;
+    clientEntry?: string;
+    description?: string;
+  };
 }
 
 /** 写文件回程。 */
@@ -178,6 +190,59 @@ export class PluginFilesClient {
     return this.fetchDirectory("?effective=1");
   }
 
+  /**
+   * 草稿枚举（β4.0）：GET /api/plugins/drafts，返回磁盘上全部插件及登记状态。
+   * 与 listEffectiveAssembly（清单真相）合并由 UI 侧纯函数完成，传输层只负责取数。
+   */
+  async listDraftPlugins(): Promise<DraftPluginView[]> {
+    const data = await this.requestJson(`${this.baseUrl}/api/plugins/drafts`, {
+      method: "GET",
+    });
+    const record = asRecord(data);
+    if (!record || !Array.isArray(record.drafts)) {
+      throw new Error("响应形状非法：plugins 草稿枚举缺少 drafts 数组");
+    }
+    return record.drafts.map((raw): DraftPluginView => {
+      const entry = asRecord(raw);
+      const manifest = asRecord(entry?.manifest);
+      if (
+        !entry ||
+        typeof entry.name !== "string" ||
+        typeof entry.listed !== "boolean" ||
+        !manifest ||
+        typeof manifest.name !== "string"
+      ) {
+        throw new Error("响应形状非法：草稿条目缺少合法字段");
+      }
+      return {
+        name: entry.name,
+        listed: entry.listed,
+        manifest: manifest as DraftPluginView["manifest"],
+      };
+    });
+  }
+
+  /** β4 画布回填：读原始清单三段（GET /api/plugins/manifest）。 */
+  async readAssemblyManifest(): Promise<{
+    plugins: AssemblyEntryView[];
+    meridians: unknown[];
+    bindings: unknown[];
+  }> {
+    const data = await this.requestJson(`${this.baseUrl}/api/plugins/manifest`, {
+      method: "GET",
+    });
+    const record = asRecord(data);
+    const manifest = asRecord(record?.manifest);
+    if (!manifest || !Array.isArray(manifest.plugins)) {
+      throw new Error("响应形状非法：manifest 缺少 plugins 数组");
+    }
+    return {
+      plugins: manifest.plugins as AssemblyEntryView[],
+      meridians: Array.isArray(manifest.meridians) ? manifest.meridians : [],
+      bindings: Array.isArray(manifest.bindings) ? manifest.bindings : [],
+    };
+  }
+
   /** 名录拉取与逐条窄化的共享实现，两个公开方法只差查询参数。 */
   private async fetchDirectory(query: string): Promise<AssemblyEntryView[]> {
     const data = await this.requestJson(`${this.baseUrl}/api/plugins${query}`, {
@@ -268,8 +333,7 @@ export class PluginFilesClient {
       !record ||
       typeof record.name !== "string" ||
       typeof record.template !== "string" ||
-      !Array.isArray(record.files) ||
-      typeof record.assemblyAppended !== "boolean"
+      !Array.isArray(record.files)
     ) {
       throw new Error("响应形状非法：plugins 脚手架回程缺少合法字段");
     }
@@ -277,7 +341,6 @@ export class PluginFilesClient {
       name: record.name,
       template: record.template as ScaffoldTemplateId,
       files: record.files as string[],
-      assemblyAppended: record.assemblyAppended,
     };
   }
 

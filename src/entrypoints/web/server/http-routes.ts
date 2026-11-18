@@ -59,6 +59,15 @@ const COMMAND_SHAPES: Record<string, Record<string, "string" | "number">> = {
   pluginsMount: { name: "string" },
   pluginsUnmount: { name: "string" },
   pluginsBuild: { requestId: "string", name: "string" },
+  // —— β4.0 清单登记两条：与 runtime dispatch case 同提交 ——
+  pluginsJoin: { name: "string" },
+  pluginsLeave: { name: "string" },
+  // —— β4 装配工作台素材查询 ——
+  materialsQuery: { requestId: "string" },
+  // 三段数组不做形状层校验：saveAssembly 内的 parser 是权威，坏形状映 ManifestValidationError。
+  assemblySave: {},
+  assemblyTemplateList: { requestId: "string" },
+  assemblyTemplateApply: { template: "string" },
   configNamespaces: { requestId: "string" },
   configGet: { requestId: "string", namespace: "string" },
   configSet: { namespace: "string", key: "string" },
@@ -77,7 +86,7 @@ const ENUM_FIELDS: Record<string, Record<string, readonly string[]>> = {
 };
 
 /**
- * 白名单校验：不让任意 JSON 进 dispatcher。手写而非引校验库——指令联合只有 13 个成员，
+ * 白名单校验：不让任意 JSON 进 dispatcher。手写而非引校验库——指令联合只有 19 个成员，
  * 表驱动已覆盖；通过窄化为 RuntimeCommand（非法路径全部抛错，不会有逃逸的 any 进 carrier）。
  */
 export function validateCommand(raw: unknown): RuntimeCommand {

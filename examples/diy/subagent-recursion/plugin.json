@@ -1,0 +1,6 @@
+{
+  "name": "subagent-recursion",
+  "version": "0.0.1",
+  "entry": "index.ts",
+  "description": "DIY dogfood 部件：自定义 recurse 中脉段内同名自递归，压测经络递归深度上限"
+}

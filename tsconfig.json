@@ -14,8 +14,8 @@
     "paths": {
       // 用户插件以 import type { ... } from "warpcode/kernel-types" 引用内核类型。
       // 纯 type-only 导入会被 esbuild 擦除、vitest 走 esbuild 转译，运行时零解析；
-      // 这里的 paths 只服务仓库内类型检查与文档示例，无 baseUrl 时相对本 tsconfig 解析。
-      "warpcode/kernel-types": ["./src/v2/kernel/index.ts"]
+      // β4 起指向内核目录外的纯类型桶，保证 src/v2/kernel 在 β4 周期零 diff。
+      "warpcode/kernel-types": ["./src/v2/kernel-types.ts"]
     }
   },
   "include": ["src/**/*.ts", "src/**/*.tsx", "test/**/*.ts", "test/**/*.tsx"],

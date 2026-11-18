@@ -23,9 +23,11 @@ import {
   createLoaderPlugin,
   type PluginLoaderZang,
 } from "../plugins/loader/index.js";
+import { SYNTH_PLUGIN_NAME, BindingTargetError } from "../plugins/loader/binding-synth.js";
 import type {
   AssemblyDirectoryEntry,
   ClientArtifact,
+  DraftPluginEntry,
   PluginFileContent,
   PluginFileNode,
   PluginWorkspaceZang,
@@ -59,6 +61,7 @@ export type { TurnState } from "../kernel/index.js";
 export type {
   PluginWorkspaceZang,
   AssemblyDirectoryEntry,
+  DraftPluginEntry,
   PluginFileNode,
   PluginFileContent,
   ScaffoldResult,
@@ -138,6 +141,20 @@ export type V2PluginWorkspace = {
   listAssembly(): Promise<AssemblyDirectoryEntry[]>;
   /** 有效装配名录：清单缺失时回退默认人体并标 implicit，工作室文件树用它显形内置件。 */
   listEffectiveAssembly(): Promise<AssemblyDirectoryEntry[]>;
+  /** 磁盘草稿扫描（β4.0）：列出全部插件目录并标注是否已登记。 */
+  listDraftPlugins(): Promise<DraftPluginEntry[]>;
+  /** 登记磁盘插件进清单（β4.0 显式编排）。 */
+  joinAssembly(name: string): Promise<{ ok: true }>;
+  /** 移出清单但保留磁盘目录（β4.0）。 */
+  leaveAssembly(name: string): Promise<{ ok: true }>;
+  /** β4 画布整体保存三段（AST 写盘，段外注释保留）。 */
+  saveAssembly(sections: import("../plugins/loader/workspace.js").SavedAssembly): Promise<{ ok: true }>;
+  /** β4 画布回填：读原始清单三段。 */
+  readAssemblyManifest(): Promise<
+    import("../plugins/loader/manifest.js").AssemblyManifest
+  >;
+  /** β4 应用装配模板（整体替换清单）。 */
+  applyTemplate(id: string): Promise<{ ok: true }>;
   listFiles(name: string): Promise<PluginFileNode[]>;
   readFile(name: string, rel: string): Promise<PluginFileContent>;
   writeFile(
@@ -255,6 +272,12 @@ export async function createV2Runtime(options: CreateV2RuntimeOptions = {}): Pro
   const pluginWorkspace: V2PluginWorkspace = {
     listAssembly: async () => workspaceZang.listAssembly(),
     listEffectiveAssembly: async () => workspaceZang.listEffectiveAssembly(),
+    listDraftPlugins: async () => workspaceZang.listDraftPlugins(),
+    joinAssembly: async (name) => workspaceZang.joinAssembly(name),
+    leaveAssembly: async (name) => workspaceZang.leaveAssembly(name),
+    saveAssembly: async (sections) => workspaceZang.saveAssembly(sections),
+    readAssemblyManifest: async () => workspaceZang.readAssemblyManifest(),
+    applyTemplate: async (id) => workspaceZang.applyTemplate(id),
     listFiles: async (name) => workspaceZang.listFiles(name),
     readFile: async (name, rel) => workspaceZang.readFile(name, rel),
     writeFile: async (name, rel, content) => workspaceZang.writeFile(name, rel, content),
@@ -327,7 +350,8 @@ export async function createV2Runtime(options: CreateV2RuntimeOptions = {}): Pro
         projection.emit("pluginList", {
           requestId: command.requestId,
           // listMounted 返回 readonly 视图；事件契约是可序列化的普通数组，发射点展开拷贝。
-          plugins: [...kernel.listMounted()],
+          // β4：合成插件 $assembly-bindings 是加载器内部机制，不进用户可见的插件名录。
+          plugins: [...kernel.listMounted()].filter((m) => m.name !== SYNTH_PLUGIN_NAME),
         });
         return;
       case "pluginsReload":
@@ -345,6 +369,61 @@ export async function createV2Runtime(options: CreateV2RuntimeOptions = {}): Pro
         // checkBuild 自身不抛——诊断全部收敛进 pluginBuildResult 事件按 requestId 回程。
         await pluginLoader.checkBuild(command.name, command.requestId);
         return;
+      // —— β4.0 创作/编排分离：清单登记动作走文件面脏腑，不经内核挂载 ——
+      case "pluginsJoin":
+        await pluginWorkspace.joinAssembly(command.name);
+        return;
+      case "pluginsLeave":
+        await pluginWorkspace.leaveAssembly(command.name);
+        return;
+      case "materialsQuery":
+        projection.emit("materialsResult", {
+          requestId: command.requestId,
+          items: pluginLoader.listMaterials(),
+        });
+        return;
+      case "assemblySave": {
+        const prospective = {
+          plugins: command.plugins,
+          meridians: command.meridians as never,
+          bindings: command.bindings as never,
+        };
+        // 写盘前跨引用预检：有问题整单拒绝（reject 成 4xx），绝不落一份加载即坏的清单。
+        const issues = pluginLoader.validateProspective(prospective);
+        if (issues.length > 0) {
+          const first = issues[0];
+          throw new BindingTargetError(first.path, first.code, first.message);
+        }
+        // 写盘（内含 parser 形状权威校验）→ 全量重装载 → 广播指纹。
+        await pluginWorkspace.saveAssembly(prospective);
+        await pluginLoader.reloadAssembly();
+        projection.emit("assemblySaved", {
+          pluginCount: command.plugins.length,
+          meridianCount: command.meridians.length,
+          bindingCount: command.bindings.length,
+        });
+        return;
+      }
+      case "assemblyTemplateList":
+        projection.emit("templateListResult", {
+          requestId: command.requestId,
+          templates: [
+            { id: "empty", label: "空装配（从零开始）" },
+            { id: "builtin-body", label: "内置人体（默认七件套）" },
+          ],
+        });
+        return;
+      case "assemblyTemplateApply": {
+        await pluginWorkspace.applyTemplate(command.template);
+        await pluginLoader.reloadAssembly();
+        const after = await pluginWorkspace.readAssemblyManifest();
+        projection.emit("assemblySaved", {
+          pluginCount: after.plugins.length,
+          meridianCount: after.meridians.length,
+          bindingCount: after.bindings.length,
+        });
+        return;
+      }
       case "configNamespaces": {
         await kernel.preheat("config");
         const snap = kernel.snapshot();

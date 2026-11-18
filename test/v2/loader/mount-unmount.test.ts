@@ -118,7 +118,7 @@ describe("v2 loader β3 mount/unmount 生命周期", () => {
       await harness.loader.loadAssembly();
 
       await expect(harness.loader.mount("ok-plugin")).rejects.toThrow(/已装载/);
-      await expect(harness.loader.mount("ghost")).rejects.toThrow(/不在装配清单/);
+      await expect(harness.loader.mount("ghost")).rejects.toThrow(/未登记/);
       await expect(harness.loader.unmount("ghost")).rejects.toThrow(/未经 loader 登记/);
 
       await harness.loader.unmount("ok-plugin");

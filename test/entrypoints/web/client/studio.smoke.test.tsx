@@ -122,11 +122,7 @@ class FakeFilesServer {
           name: string;
           template: "needle" | "needle-client";
         };
-        this.hasManifest = true;
-        this.pluginsSeed = [
-          ...this.pluginsSeed,
-          { ref: `file:${body.name}`, kind: "file" as const, name: body.name, enabled: true },
-        ];
+        // β4.0：scaffold 只创作，不登记进 pluginsSeed（清单）；新插件以草稿形态存在。
         const files =
           body.template === "needle-client"
             ? ["plugin.json", "index.ts", "client/index.tsx", "client/bridge.ts", "client/styles.css"]
@@ -140,9 +136,19 @@ class FakeFilesServer {
           name: body.name,
           template: body.template,
           files,
-          assemblyAppended: true,
         });
       }
+    }
+
+    // β4.0 草稿枚举：磁盘插件（fileMap 的 key）+ 是否在清单（pluginsSeed）。
+    if (url.pathname === "/api/plugins/drafts" && method === "GET") {
+      const listedNames = new Set(this.pluginsSeed.map((plugin) => plugin.name));
+      const drafts = [...this.fileMap.keys()].map((name) => ({
+        name,
+        listed: listedNames.has(name),
+        manifest: { name },
+      }));
+      return this.json(200, { drafts });
     }
 
     // 列树：GET /api/plugin-files?plugin=<name>。
@@ -389,7 +395,7 @@ describe("v2 web client 工作室冒烟：构建面板与跳位", () => {
 describe("v2 web client 工作室冒烟：脚手架向导", () => {
   it("坏名字实时校验并禁用提交，合法提交后向导关闭、新插件进树且自动打开 index.ts", async () => {
     const { server } = renderStudio();
-    fireEvent.click(screen.getByTitle("经模板新建插件（零终端起步）"));
+    fireEvent.click(screen.getByTitle(/经模板新建插件/));
     const dialog = await screen.findByRole("dialog", { name: "新建部件插件" });
 
     const nameInput = within(dialog).getByLabelText(/插件名/);
@@ -409,5 +415,28 @@ describe("v2 web client 工作室冒烟：脚手架向导", () => {
 
     const post = server.calls.find((call) => call.method === "POST");
     expect(post?.body).toMatchObject({ name: "my-needle", template: "needle-client" });
+  });
+
+  it("β4.0：scaffold 的新插件落在「草稿 · 未登记」组并提供「加入装配」，不自动登记", async () => {
+    const { server } = renderStudio();
+    fireEvent.click(screen.getByTitle(/经模板新建插件/));
+    const dialog = await screen.findByRole("dialog", { name: "新建部件插件" });
+    fireEvent.change(within(dialog).getByLabelText(/插件名/), {
+      target: { value: "draft-part" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "创建" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // 草稿组标题与未登记标签出现，且有「加入装配」动作。
+    expect(await screen.findByText(/草稿 · 未登记/)).toBeTruthy();
+    expect(screen.getAllByText("draft-part").length).toBeGreaterThan(0);
+    const joinButton = screen.getByRole("button", { name: "加入装配" });
+    expect(joinButton).toBeTruthy();
+
+    // 点击「加入装配」发出 pluginsJoin 指令（fake carrier 记录，文件面不联动是预期）。
+    fireEvent.click(joinButton);
+    await waitFor(() =>
+      expect(server.calls.some((c) => c.url.includes("/api/plugins"))).toBe(true),
+    );
   });
 });

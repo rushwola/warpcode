@@ -120,9 +120,81 @@ describe("v2 loader manifest assembly.jsonc 校验", () => {
     expect(() => parseAssemblyManifest(text)).toThrow(/plugins\[0\]\.enabld.*未知字段/);
   });
 
-  it("顶层未知字段报错（α2 只允许 plugins）", () => {
-    const text = JSON.stringify({ plugins: [], meridians: {} });
-    expect(() => parseAssemblyManifest(text)).toThrow(/meridians.*未知字段/);
+  it("β4：meridians/bindings 是合法顶层段，其余未知字段仍报错", () => {
+    // 两段合法，缺省解析为空数组（β3 清单零迁移）。
+    const ok = parseAssemblyManifest(JSON.stringify({ plugins: [] }));
+    expect(ok.meridians).toEqual([]);
+    expect(ok.bindings).toEqual([]);
+    const withSections = parseAssemblyManifest(
+      JSON.stringify({
+        plugins: [],
+        meridians: [{ name: "review", slots: ["gate"] }],
+        bindings: [],
+      }),
+    );
+    expect(withSections.meridians[0].name).toBe("review");
+    // 真正的未知字段仍被根白名单拒绝。
+    expect(() =>
+      parseAssemblyManifest(JSON.stringify({ plugins: [], rogue: 1 })),
+    ).toThrow(/rogue.*未知字段/);
+  });
+
+  it("β4：meridians 形状校验——重名、重定义 central、空/重复槽位", () => {
+    expect(() =>
+      parseAssemblyManifest(
+        JSON.stringify({ plugins: [], meridians: [{ name: "central", slots: ["a"] }] }),
+      ),
+    ).toThrow(/central_redefined/);
+    expect(() =>
+      parseAssemblyManifest(
+        JSON.stringify({ plugins: [], meridians: [{ name: "m" }, { name: "m", slots: ["a"] }] }),
+      ),
+    ).toThrow(/slots 必须是非空/);
+    expect(() =>
+      parseAssemblyManifest(
+        JSON.stringify({
+          plugins: [],
+          meridians: [
+            { name: "m", slots: ["a"] },
+            { name: "m", slots: ["b"] },
+          ],
+        }),
+      ),
+    ).toThrow(/duplicate_meridian/);
+    expect(() =>
+      parseAssemblyManifest(
+        JSON.stringify({ plugins: [], meridians: [{ name: "m", slots: ["a", "a"] }] }),
+      ),
+    ).toThrow(/duplicate_slot/);
+  });
+
+  it("β4：bindings 判别联合形状校验——坏 type、坏 kind、未知字段", () => {
+    const base = (binding: unknown) => JSON.stringify({ plugins: [], bindings: [binding] });
+    expect(() => parseAssemblyManifest(base({ type: "nope", plugin: "p", export: "e" }))).toThrow(
+      /bad_type/,
+    );
+    expect(() =>
+      parseAssemblyManifest(
+        base({ type: "needle", plugin: "p", export: "e", meridian: "central", point: "before:mou", kind: "weird" }),
+      ),
+    ).toThrow(/bad_kind/);
+    expect(() =>
+      parseAssemblyManifest(
+        base({ type: "service", plugin: "p", export: "e", key: "k", extra: 1 }),
+      ),
+    ).toThrow(/未知字段/);
+    // 三类合法 binding 形状通过。
+    const parsed = parseAssemblyManifest(
+      JSON.stringify({
+        plugins: [],
+        bindings: [
+          { type: "needle", plugin: "p", export: "n", meridian: "central", point: "before:mou", kind: "wrap" },
+          { type: "segment", plugin: "p", export: "s", meridian: "review", slot: "gate" },
+          { type: "service", plugin: "p", export: "f", key: "scratch" },
+        ],
+      }),
+    );
+    expect(parsed.bindings.map((b) => b.type)).toEqual(["needle", "segment", "service"]);
   });
 
   it("enabled 非布尔、config 非对象、ref 非法分别报错", () => {

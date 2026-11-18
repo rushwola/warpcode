@@ -17,6 +17,7 @@ import { StatusBar } from "./shell/status-bar.js";
 import { ChatView } from "./views/chat-view.js";
 import { AssemblyView } from "./views/assembly-view.js";
 import { StudioView } from "./views/studio/studio-view.js";
+import { CanvasView } from "./views/canvas/canvas-view.js";
 import { SettingsModal } from "./components/settings-modal.js";
 import styles from "./styles/app.module.css";
 
@@ -69,6 +70,8 @@ export function App({ store }: { store: ClientStore }) {
                 <AssemblyView />
               ) : view.main === "studio" ? (
                 <StudioView />
+              ) : view.main === "canvas" ? (
+                <CanvasView />
               ) : (
                 <ChatView />
               )}

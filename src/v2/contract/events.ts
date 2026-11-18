@@ -183,6 +183,36 @@ export interface ProjectionEvents extends Record<string, unknown> {
     values: Record<string, unknown>;
     namespaces?: string[];
   };
+  /**
+   * β4 素材目录查询应答：与 materialsQuery 指令按 requestId 配对。
+   * 条目是已挂载插件命名原语的纯数据视图，供画布素材面板渲染。
+   */
+  materialsResult: {
+    requestId: string;
+    items: Array<{
+      plugin: string;
+      export: string;
+      kind: "needle" | "segment" | "service";
+      title: string;
+      description?: string;
+      needleKind?: "observe" | "wrap" | "short-circuit" | "insert";
+      suggest?: { meridian: string; point: string };
+    }>;
+  };
+  /**
+   * β4 画布保存成功广播：携带三段指纹，多标签页/REPL 据此重拉装配。
+   * 无 requestId——assemblySave 是写指令，本事件是写后的状态广播而非查询回程。
+   */
+  assemblySaved: {
+    pluginCount: number;
+    meridianCount: number;
+    bindingCount: number;
+  };
+  /** β4 装配模板列表查询回程，与 assemblyTemplateList 指令按 requestId 配对。 */
+  templateListResult: {
+    requestId: string;
+    templates: Array<{ id: string; label: string }>;
+  };
   // —— 观控（β2）——
   /** 段体进入：bridge 转译内核 meridian:segment:enter，补当前 turnId 与墙钟戳。 */
   segmentEnter: { turnId: string; meridian: string; slot: string; ts: number };
@@ -261,6 +291,10 @@ export const PROJECTION_EVENT_NAMES = [
   // 配置
   "configChanged",
   "configResult",
+  // β4 装配工作台：素材目录查询回程、画布保存广播、模板列表
+  "materialsResult",
+  "assemblySaved",
+  "templateListResult",
   // 观控（β2 新增的 7 个）
   "segmentEnter",
   "segmentLeave",

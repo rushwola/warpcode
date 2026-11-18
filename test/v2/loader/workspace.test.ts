@@ -59,14 +59,13 @@ function thrownNameOf(action: () => unknown): string {
 }
 
 describe("v2 pluginWorkspace 脚手架", () => {
-  it("needle：落盘两文件、清单缺失时创建最小装配单并追加 file 条目", async () => {
+  it("needle：只落盘两文件、不碰装配清单（β4.0 创作/编排分离）", async () => {
     const tmp = makeTmpWorkspace();
     try {
       const harness = await makeLoaderHarness({ root: tmp.dir });
       const result = harness.workspace.scaffold("my-needle", "needle");
 
       expect(result.template).toBe("needle");
-      expect(result.assemblyAppended).toBe(true);
       expect(result.files).toEqual(["index.ts", "plugin.json"]);
       expect(existsSync(tmp.path(".warpcode", "plugins", "my-needle", "index.ts"))).toBe(true);
 
@@ -76,10 +75,19 @@ describe("v2 pluginWorkspace 脚手架", () => {
       expect(manifest.name).toBe("my-needle");
       expect(manifest.clientEntry).toBeUndefined();
 
-      // 清单缺失：脏腑创建的最小清单必须是严格合法 JSONC 且只含新条目。
-      const assembly = tmp.read(".warpcode/assembly.jsonc");
+      // β4.0：scaffold 是纯创作，assembly.jsonc 不应被创建。
+      expect(existsSync(tmp.path(".warpcode", "assembly.jsonc"))).toBe(false);
+      // 草稿扫描能发现它，且标记为未登记。
+      const drafts = harness.workspace.listDraftPlugins();
+      expect(drafts.map((d) => d.name)).toContain("my-needle");
+      expect(drafts.find((d) => d.name === "my-needle")?.listed).toBe(false);
+
+      // 显式「加入装配」后清单才诞生且只含新条目。
+      harness.workspace.joinAssembly("my-needle");
+      const assembly = tmp.read(join(".warpcode", "assembly.jsonc"));
       expect(assembly).toContain("file:my-needle");
       expect(JSON.parse(assembly).plugins).toHaveLength(1);
+      expect(harness.workspace.listDraftPlugins().find((d) => d.name === "my-needle")?.listed).toBe(true);
       await harness.cleanup();
     } finally {
       tmp.cleanup();
@@ -132,7 +140,7 @@ describe("v2 pluginWorkspace 脚手架", () => {
     }
   });
 
-  it("追加到带注释的既有清单：AST 编辑保注释，旧条目与新条目共存", async () => {
+  it("joinAssembly 追加到带注释的既有清单：AST 编辑保注释，旧条目与新条目共存", async () => {
     const tmp = makeTmpWorkspace();
     try {
       tmp.write(
@@ -144,10 +152,10 @@ describe("v2 pluginWorkspace 脚手架", () => {
 `,
       );
       const harness = await makeLoaderHarness({ root: tmp.dir });
+      harness.workspace.scaffold("second-needle", "needle");
 
-      const result = harness.workspace.scaffold("second-needle", "needle");
-
-      expect(result.assemblyAppended).toBe(true);
+      // scaffold 不动清单；joinAssembly 才追加且保留注释。
+      harness.workspace.joinAssembly("second-needle");
       const raw = tmp.read(".warpcode/assembly.jsonc");
       expect(raw).toContain("装配顺序即 mount 顺序");
       // 带注释文件不能用 JSON.parse：jsonc-parser 与生产解析器同源。
@@ -162,19 +170,24 @@ describe("v2 pluginWorkspace 脚手架", () => {
     }
   });
 
-  it("清单已列同名条目但目录缺失：幂等不重复追加，assemblyAppended=false", async () => {
+  it("joinAssembly 对已登记插件幂等，不重复追加", async () => {
     const tmp = makeTmpWorkspace();
     try {
       writeAssembly(tmp, [{ ref: "file:ghost-needle" }]);
+      // 补齐磁盘目录，让 join 的目录存在性检查通过。
+      tmp.writePlugin("ghost-needle", { "plugin.json": JSON.stringify({ name: "ghost-needle" }), "index.ts": "export default { name: 'ghost-needle', setup() {} };" });
       const harness = await makeLoaderHarness({ root: tmp.dir });
 
-      const result = harness.workspace.scaffold("ghost-needle", "needle");
-
-      expect(result.assemblyAppended).toBe(false);
+      harness.workspace.joinAssembly("ghost-needle");
       const parsed = JSON.parse(tmp.read(".warpcode/assembly.jsonc")) as {
         plugins: unknown[];
       };
       expect(parsed.plugins).toHaveLength(1);
+
+      // leaveAssembly 只删清单条目、保留磁盘目录，插件回到草稿分组。
+      harness.workspace.leaveAssembly("ghost-needle");
+      expect(existsSync(tmp.path(".warpcode", "plugins", "ghost-needle", "plugin.json"))).toBe(true);
+      expect(JSON.parse(tmp.read(".warpcode/assembly.jsonc")).plugins).toHaveLength(0);
       await harness.cleanup();
     } finally {
       tmp.cleanup();
@@ -586,9 +599,12 @@ describe("v2 pluginWorkspace 工作室主路径端到端", () => {
       await harness.loader.loadAssembly();
 
       const scaffolded = harness.workspace.scaffold("studio-needle", "needle");
-      expect(scaffolded.assemblyAppended).toBe(true);
+      expect(scaffolded.files).toContain("index.ts");
 
-      // β3 主路径：浏览器里新建的插件，不重启进程、不经过 loadAssembly，直接 mount。
+      // β4.0：scaffold 只创作，未登记前 mount 被 PluginNotListedError 拒绝。
+      await expect(harness.loader.mount("studio-needle")).rejects.toThrow(/未登记/);
+      // 显式「加入装配」后，不重启进程、不经过 loadAssembly，直接 mount。
+      harness.workspace.joinAssembly("studio-needle");
       await harness.loader.mount("studio-needle");
       expect(harness.kernel.listMounted().some((m) => m.name === "studio-needle")).toBe(true);
 
@@ -657,19 +673,28 @@ describe("v2 pluginWorkspace listAssembly 装配名录（偏差 5）", () => {
     }
   });
 
-  it("脚手架后名录立刻包含新 file 条目，删除后同步消失", async () => {
+  it("β4.0：scaffold 不入名录，joinAssembly 后包含、leaveAssembly 后消失", async () => {
     const tmp = makeTmpWorkspace();
     try {
       const harness = await makeLoaderHarness({ root: tmp.dir });
       harness.workspace.scaffold("dir-needle", "needle");
 
-      const afterScaffold = harness.workspace.listAssembly();
-      expect(afterScaffold).toEqual([
+      // 纯创作：裸名录仍为空，插件只在草稿扫描里。
+      expect(harness.workspace.listAssembly()).toEqual([]);
+      expect(harness.workspace.listDraftPlugins().map((d) => d.name)).toContain("dir-needle");
+
+      // 显式加入装配后才进名录。
+      harness.workspace.joinAssembly("dir-needle");
+      expect(harness.workspace.listAssembly()).toEqual([
         { ref: "file:dir-needle", kind: "file", name: "dir-needle", enabled: true },
       ]);
 
-      harness.workspace.removePlugin("dir-needle");
+      // leave 只移除清单条目、保留目录；removePlugin 才删目录。
+      harness.workspace.leaveAssembly("dir-needle");
       expect(harness.workspace.listAssembly()).toEqual([]);
+      expect(existsSync(tmp.path(".warpcode", "plugins", "dir-needle", "plugin.json"))).toBe(true);
+      harness.workspace.removePlugin("dir-needle");
+      expect(existsSync(tmp.path(".warpcode", "plugins", "dir-needle"))).toBe(false);
       await harness.cleanup();
     } finally {
       tmp.cleanup();
@@ -717,12 +742,17 @@ describe("v2 pluginWorkspace listEffectiveAssembly 有效装配（隐式默认�
     }
   });
 
-  it("脚手架创建清单后：implicit 标记整体消失，有效视图与裸名录一致", async () => {
+  it("β4.0：scaffold 不创建清单（implicit 默认人体保留），joinAssembly 后 implicit 消失", async () => {
     const tmp = makeTmpWorkspace();
     try {
       const harness = await makeLoaderHarness({ root: tmp.dir });
       harness.workspace.scaffold("first-needle", "needle");
 
+      // 纯创作不产生清单：有效视图仍是隐式默认人体（无清单回退）。
+      expect(existsSync(tmp.path(".warpcode", "assembly.jsonc"))).toBe(false);
+
+      // 显式加入装配后清单诞生，implicit 标记整体消失，有效视图与裸名录一致。
+      harness.workspace.joinAssembly("first-needle");
       const effective = harness.workspace.listEffectiveAssembly();
       expect(effective).toEqual([
         {
@@ -760,6 +790,54 @@ describe("v2 pluginWorkspace listEffectiveAssembly 有效装配（隐式默认�
         },
       ]);
       expect(effective.every((entry) => entry.implicit === undefined)).toBe(true);
+      await harness.cleanup();
+    } finally {
+      tmp.cleanup();
+    }
+  });
+});
+
+describe("β4 applyTemplate 装配模板", () => {
+  it("empty 模板把清单重置为三段空数组；builtin-body 写回默认七件套", async () => {
+    const tmp = makeTmpWorkspace();
+    try {
+      tmp.write(".warpcode/assembly.jsonc", JSON.stringify({
+        plugins: [{ ref: "file:old" }],
+        meridians: [{ name: "review", slots: ["gate"] }],
+        bindings: [],
+      }));
+      const harness = await makeLoaderHarness({ root: tmp.dir });
+
+      harness.workspace.applyTemplate("empty");
+      const emptied = JSON.parse(tmp.read(".warpcode/assembly.jsonc")) as {
+        plugins: unknown[];
+        meridians: unknown[];
+        bindings: unknown[];
+      };
+      expect(emptied.plugins).toEqual([]);
+      expect(emptied.meridians).toEqual([]);
+      expect(emptied.bindings).toEqual([]);
+
+      harness.workspace.applyTemplate("builtin-body");
+      const body = JSON.parse(tmp.read(".warpcode/assembly.jsonc")) as {
+        plugins: Array<{ ref: string }>;
+        meridians: unknown[];
+        bindings: unknown[];
+      };
+      expect(body.plugins.map((p) => p.ref)).toEqual(DEFAULT_ASSEMBLY_REFS);
+      expect(body.meridians).toEqual([]);
+      expect(body.bindings).toEqual([]);
+      await harness.cleanup();
+    } finally {
+      tmp.cleanup();
+    }
+  });
+
+  it("未知模板按形状错误拒绝", async () => {
+    const tmp = makeTmpWorkspace();
+    try {
+      const harness = await makeLoaderHarness({ root: tmp.dir });
+      expect(() => harness.workspace.applyTemplate("nope")).toThrow(/未知装配模板/);
       await harness.cleanup();
     } finally {
       tmp.cleanup();

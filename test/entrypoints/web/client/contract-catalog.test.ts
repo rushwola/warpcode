@@ -10,7 +10,7 @@
 import { describe, expect, it } from "vitest";
 import { CLIENT_EVENT_NAMES } from "../../../../src/entrypoints/web/client/src/lib/contract.js";
 
-/** 26 名期望快照：与 contract/events.ts 的 PROJECTION_EVENT_NAMES 逐字逐序对齐。 */
+/** 29 名期望快照：与 contract/events.ts 的 PROJECTION_EVENT_NAMES 逐字逐序对齐。 */
 const EXPECTED_CLIENT_EVENT_NAMES = [
   "userMessageStarted",
   "turnStarted",
@@ -31,6 +31,9 @@ const EXPECTED_CLIENT_EVENT_NAMES = [
   "pluginBuildResult",
   "configChanged",
   "configResult",
+  "materialsResult",
+  "assemblySaved",
+  "templateListResult",
   "segmentEnter",
   "segmentLeave",
   "meridianRun",
@@ -41,8 +44,8 @@ const EXPECTED_CLIENT_EVENT_NAMES = [
 ] as const;
 
 describe("v2 web client 导线事件副本", () => {
-  it("CLIENT_EVENT_NAMES 定稿为 26 个、无重复、与期望快照逐字逐序相等", () => {
-    expect(CLIENT_EVENT_NAMES).toHaveLength(26);
+  it("CLIENT_EVENT_NAMES 定稿为 29 个、无重复、与期望快照逐字逐序相等", () => {
+    expect(CLIENT_EVENT_NAMES).toHaveLength(29);
     expect(new Set(CLIENT_EVENT_NAMES).size).toBe(CLIENT_EVENT_NAMES.length);
     expect([...CLIENT_EVENT_NAMES]).toEqual([...EXPECTED_CLIENT_EVENT_NAMES]);
   });
@@ -51,5 +54,13 @@ describe("v2 web client 导线事件副本", () => {
     const names = [...CLIENT_EVENT_NAMES];
     expect(names.indexOf("pluginBuildResult")).toBeGreaterThan(names.indexOf("pluginList"));
     expect(names.indexOf("pluginBuildResult")).toBeLessThan(names.indexOf("configChanged"));
+  });
+
+  it("β4 新增的三个装配事件位于配置段之后、观控段之前且顺序正确", () => {
+    const names = [...CLIENT_EVENT_NAMES];
+    expect(names.indexOf("materialsResult")).toBeGreaterThan(names.indexOf("configResult"));
+    expect(names.indexOf("assemblySaved")).toBeGreaterThan(names.indexOf("materialsResult"));
+    expect(names.indexOf("templateListResult")).toBeGreaterThan(names.indexOf("assemblySaved"));
+    expect(names.indexOf("templateListResult")).toBeLessThan(names.indexOf("segmentEnter"));
   });
 });

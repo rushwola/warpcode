@@ -562,6 +562,10 @@ export function reduce(state: ClientState = INITIAL_STATE, action: ClientAction)
         ? state
         : { ...state, transportError: undefined };
 
+    case "materialsReceived":
+      // 素材目录整体替换：查询是全量语义，最新一次 materialsResult 即当前真相。
+      return { ...state, materials: action.items };
+
     default:
       return state;
   }

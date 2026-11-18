@@ -87,34 +87,39 @@ function expectErrorEnvelope(res: RawResponse): { name: string; message: string 
   return parsed.error;
 }
 
-/** 经文件面脚手架一个插件，断言 201 与回程形状。 */
+/**
+ * 经文件面脚手架一个插件，断言 201 与回程形状。
+ * β4.0 起 scaffold 只创作不登记；本 helper 紧随其后发 pluginsJoin，复刻旧测试
+ * "创建即进名录"的组合前置，聚焦文件面 HTTP 语义的用例无需逐个改。分离语义有专项测试。
+ */
 async function scaffold(
   harness: WebHarness,
   name: string,
   template: "needle" | "needle-client",
-): Promise<{ name: string; template: string; files: string[]; assemblyAppended: boolean }> {
+): Promise<{ name: string; template: string; files: string[] }> {
   const res = await fetch(`${harness.baseUrl}/api/plugins`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ name, template }),
   });
   expect(res.status).toBe(201);
-  return (await res.json()) as {
+  const created = (await res.json()) as {
     name: string;
     template: string;
     files: string[];
-    assemblyAppended: boolean;
   };
+  const joinRes = await postCommand(harness.baseUrl, { kind: "pluginsJoin", name });
+  expect(joinRes.status).toBe(202);
+  return created;
 }
 
 describe("β3 插件文件面：脚手架 POST /api/plugins", () => {
-  it("needle 脚手架 201：回程带落盘清单与装配标记，列树随即可见", async () => {
+  it("needle 脚手架 201：纯创作落盘、不登记清单（β4.0），列树随即可见", async () => {
     const harness = await startWebHarness();
     try {
       const result = await scaffold(harness, "needle-one", "needle");
       expect(result.name).toBe("needle-one");
       expect(result.template).toBe("needle");
-      expect(result.assemblyAppended).toBe(true);
       expect(result.files).toContain("plugin.json");
       expect(result.files).toContain("index.ts");
 
@@ -864,6 +869,62 @@ describe("β3 插件文件面：装配名录 GET /api/plugins（偏差 5）", ()
       const body = await res.text();
       expect(body).toContain("装配清单 JSONC 语法错误");
       expect(body).not.toContain(harness.tmp.dir);
+    } finally {
+      await harness.cleanup();
+    }
+  });
+});
+
+describe("β4.0 创作/编排分离：草稿枚举与 join/leave 指令", () => {
+  it("纯 scaffold 不登记：名录为空、drafts 标 listed:false、清单文件不诞生", async () => {
+    const harness = await startWebHarness();
+    try {
+      const create = await fetch(`${harness.baseUrl}/api/plugins`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "draft-one", template: "needle" }),
+      });
+      expect(create.status).toBe(201);
+
+      const list = await (await fetch(`${harness.baseUrl}/api/plugins`)).json();
+      expect(list.plugins).toEqual([]);
+
+      const drafts = await (
+        await fetch(`${harness.baseUrl}/api/plugins/drafts`)
+      ).json();
+      expect(drafts.drafts).toHaveLength(1);
+      expect(drafts.drafts[0]).toMatchObject({ name: "draft-one", listed: false });
+
+      const { existsSync } = await import("node:fs");
+      // 纯创作不产生 assembly.jsonc（默认人体不被清单诞生挤掉）。
+      expect(existsSync(harness.tmp.path(".warpcode", "assembly.jsonc"))).toBe(false);
+    } finally {
+      await harness.cleanup();
+    }
+  });
+
+  it("pluginsJoin 登记后名录可见，pluginsLeave 移出但目录保留", async () => {
+    const harness = await startWebHarness();
+    try {
+      await fetch(`${harness.baseUrl}/api/plugins`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "join-me", template: "needle" }),
+      });
+
+      const join = await postCommand(harness.baseUrl, { kind: "pluginsJoin", name: "join-me" });
+      expect(join.status).toBe(202);
+      const afterJoin = await (await fetch(`${harness.baseUrl}/api/plugins`)).json();
+      expect(afterJoin.plugins.map((p: { name: string }) => p.name)).toContain("join-me");
+
+      const leave = await postCommand(harness.baseUrl, { kind: "pluginsLeave", name: "join-me" });
+      expect(leave.status).toBe(202);
+      const afterLeave = await (await fetch(`${harness.baseUrl}/api/plugins`)).json();
+      expect(afterLeave.plugins).toEqual([]);
+      const { existsSync } = await import("node:fs");
+      expect(
+        existsSync(harness.tmp.path(".warpcode", "plugins", "join-me", "plugin.json")),
+      ).toBe(true);
     } finally {
       await harness.cleanup();
     }

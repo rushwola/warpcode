@@ -249,6 +249,33 @@ describe("v2 repl parseSlashCommand 斜杠命令", () => {
     expect(parseSlashCommand("/plugins frobnicate")?.kind).toBe("usageError");
   });
 
+  it("β4：join/leave 带名解析，缺名给用法错误", () => {
+    expect(parseSlashCommand("/plugins join demo")).toEqual({
+      kind: "pluginsJoin",
+      name: "demo",
+    });
+    expect(parseSlashCommand("/plugins LEAVE Demo-Part")).toEqual({
+      kind: "pluginsLeave",
+      name: "Demo-Part",
+    });
+    expect(parseSlashCommand("/plugins join")?.kind).toBe("usageError");
+  });
+
+  it("β4：/assembly 三子命令与非法模板拒绝", () => {
+    expect(parseSlashCommand("/assembly validate")).toEqual({ kind: "assemblyValidate" });
+    expect(parseSlashCommand("/assembly templates")).toEqual({ kind: "assemblyTemplates" });
+    expect(parseSlashCommand("/assembly apply empty")).toEqual({
+      kind: "assemblyApply",
+      template: "empty",
+    });
+    expect(parseSlashCommand("/assembly apply builtin-body")).toEqual({
+      kind: "assemblyApply",
+      template: "builtin-body",
+    });
+    expect(parseSlashCommand("/assembly apply nope")?.kind).toBe("usageError");
+    expect(parseSlashCommand("/assembly")?.kind).toBe("usageError");
+  });
+
   it("未知斜杠命令保留原文，由 REPL 提示", () => {
     expect(parseSlashCommand("/frobnicate x y")).toEqual({ kind: "unknown", raw: "/frobnicate x y" });
   });
@@ -258,6 +285,9 @@ describe("v2 repl parseSlashCommand 斜杠命令", () => {
     expect(HELP_TEXT).toContain("/plugins reload");
     expect(HELP_TEXT).toContain("/plugins mount");
     expect(HELP_TEXT).toContain("/plugins unmount");
+    expect(HELP_TEXT).toContain("/plugins join");
+    expect(HELP_TEXT).toContain("/assembly validate");
+    expect(HELP_TEXT).toContain("/assembly apply");
     expect(HELP_TEXT).toContain("/exit");
     expect(HELP_TEXT).toContain("Ctrl+C");
   });

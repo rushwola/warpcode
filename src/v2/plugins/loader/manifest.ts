@@ -10,6 +10,7 @@
  */
 import { parse, printParseErrorCode } from "jsonc-parser";
 import type { ParseError } from "jsonc-parser";
+import type { NeedleKind } from "../../kernel/index.js";
 
 /** `.warpcode/plugins/<name>/plugin.json` 的形状。 */
 export interface PluginManifest {
@@ -36,13 +37,68 @@ export interface AssemblyEntry {
   config?: Record<string, unknown>;
 }
 
-/** 装配清单解析结果。 */
+/** β4 配置态经络声明：名字 + 槽位数组，由合成插件翻译为 ctx.defineMeridian。 */
+export interface MeridianDeclaration {
+  name: string;
+  slots: string[];
+}
+
+/** β4 接线记录判别联合；加载器把每条翻译为一个内核注册动词。 */
+export type AssemblyBinding =
+  | {
+      type: "needle";
+      plugin: string;
+      export: string;
+      meridian: string;
+      point: string;
+      kind: "observe" | "wrap" | "short-circuit" | "insert";
+    }
+  | {
+      type: "segment";
+      plugin: string;
+      export: string;
+      meridian: string;
+      slot: string;
+    }
+  | {
+      type: "service";
+      plugin: string;
+      export: string;
+      key: string;
+    };
+
+/** 装配清单解析结果；meridians/bindings 缺省等价空数组（β3 清单零迁移）。 */
 export interface AssemblyManifest {
   plugins: AssemblyEntry[];
+  meridians: MeridianDeclaration[];
+  bindings: AssemblyBinding[];
+}
+
+/**
+ * β4 装配校验错误：携带 JSON path 与机器可读 code，供画布定位到具体图节点。
+ * parser 形状错误沿用 throw-first（单条即拒），跨引用聚合由 binding-synth 收集。
+ */
+export class ManifestValidationError extends Error {
+  constructor(
+    readonly path: string,
+    readonly code: string,
+    message: string,
+  ) {
+    super(`${path} [${code}]：${message}`);
+    this.name = "ManifestValidationError";
+  }
 }
 
 const PLUGIN_MANIFEST_KEYS = new Set(["name", "version", "entry", "clientEntry", "description"]);
 const ASSEMBLY_ENTRY_KEYS = new Set(["ref", "enabled", "config"]);
+const ASSEMBLY_ROOT_KEYS = new Set(["plugins", "meridians", "bindings"]);
+const MERIDIAN_KEYS = new Set(["name", "slots"]);
+const NEEDLE_BINDING_KEYS = new Set(["type", "plugin", "export", "meridian", "point", "kind"]);
+const SEGMENT_BINDING_KEYS = new Set(["type", "plugin", "export", "meridian", "slot"]);
+const SERVICE_BINDING_KEYS = new Set(["type", "plugin", "export", "key"]);
+const NEEDLE_KINDS = new Set(["observe", "wrap", "short-circuit", "insert"]);
+/** central 由 builtin:base 代码定义，配置态声明不许重定义（两个定义源会冲突）。 */
+const RESERVED_MERIDIAN = "central";
 
 /** 插件名同时是目录名，必须封死路径穿越与分隔符。 */
 const SAFE_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]*$/i;
@@ -148,6 +204,8 @@ export function parseAssemblyManifest(text: string, sourceLabel = "assembly.json
   }
 
   const root = requireObject(parsed, sourceLabel);
+  // 顶层三段白名单（β4 扩 meridians/bindings），其余字段严格拒绝。
+  assertKnownKeys(root, ASSEMBLY_ROOT_KEYS, sourceLabel);
   if (!Array.isArray(root.plugins)) {
     throw new Error(`${sourceLabel}.plugins 必须是数组`);
   }
@@ -174,14 +232,100 @@ export function parseAssemblyManifest(text: string, sourceLabel = "assembly.json
     return result;
   });
 
-  // 顶层除 plugins 外的字段同样严格拒绝。
-  for (const key of Object.keys(root)) {
-    if (key !== "plugins") {
-      throw new Error(`${sourceLabel}.${key}：未知字段；装配清单 α2 只允许 plugins`);
-    }
-  }
+  const meridians = parseMeridians(root.meridians, sourceLabel);
+  const bindings = parseBindings(root.bindings, sourceLabel);
 
-  return { plugins };
+  return { plugins, meridians, bindings };
+}
+
+/** 解析配置态经络段：名字安全、不重名、不重定义 central、槽位非空且唯一。 */
+function parseMeridians(raw: unknown, sourceLabel: string): MeridianDeclaration[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) {
+    throw new ManifestValidationError("meridians", "shape", "必须是数组");
+  }
+  const seen = new Set<string>();
+  return raw.map((item, index) => {
+    const path = `${sourceLabel}.meridians[${index}]`;
+    const obj = requireObject(item, path);
+    assertKnownKeys(obj, MERIDIAN_KEYS, path);
+    const name = requireString(obj.name, `${path}.name`);
+    assertSafePluginName(name, `${path}.name`);
+    if (name === RESERVED_MERIDIAN) {
+      throw new ManifestValidationError(
+        `${path}.name`,
+        "central_redefined",
+        "central 由内置 base 插件代码定义，配置态不可重定义",
+      );
+    }
+    if (seen.has(name)) {
+      throw new ManifestValidationError(`${path}.name`, "duplicate_meridian", `经络名 "${name}" 重复`);
+    }
+    seen.add(name);
+    if (!Array.isArray(obj.slots) || obj.slots.length === 0) {
+      throw new ManifestValidationError(`${path}.slots`, "empty_slots", "slots 必须是非空字符串数组");
+    }
+    const slotSet = new Set<string>();
+    const slots = obj.slots.map((rawSlot, slotIndex) => {
+      const slot = requireString(rawSlot, `${path}.slots[${slotIndex}]`);
+      if (slotSet.has(slot)) {
+        throw new ManifestValidationError(
+          `${path}.slots[${slotIndex}]`,
+          "duplicate_slot",
+          `槽位 "${slot}" 重复`,
+        );
+      }
+      slotSet.add(slot);
+      return slot;
+    });
+    return { name, slots };
+  });
+}
+
+/** 解析 bindings 段：按 type 判别联合做形状校验；跨引用合法性留给 binding-synth。 */
+function parseBindings(raw: unknown, sourceLabel: string): AssemblyBinding[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) {
+    throw new ManifestValidationError("bindings", "shape", "必须是数组");
+  }
+  return raw.map((item, index) => {
+    const path = `${sourceLabel}.bindings[${index}]`;
+    const obj = requireObject(item, path);
+    const type = requireString(obj.type, `${path}.type`);
+    const plugin = requireString(obj.plugin, `${path}.plugin`);
+    const exported = requireString(obj.export, `${path}.export`);
+
+    if (type === "needle") {
+      assertKnownKeys(obj, NEEDLE_BINDING_KEYS, path);
+      const meridian = requireString(obj.meridian, `${path}.meridian`);
+      const point = requireString(obj.point, `${path}.point`);
+      const kind = requireString(obj.kind, `${path}.kind`);
+      if (!NEEDLE_KINDS.has(kind)) {
+        throw new ManifestValidationError(
+          `${path}.kind`,
+          "bad_kind",
+          `针 kind 只允许 [${[...NEEDLE_KINDS].join(", ")}]，收到 "${kind}"`,
+        );
+      }
+      return { type, plugin, export: exported, meridian, point, kind: kind as NeedleKind };
+    }
+    if (type === "segment") {
+      assertKnownKeys(obj, SEGMENT_BINDING_KEYS, path);
+      const meridian = requireString(obj.meridian, `${path}.meridian`);
+      const slot = requireString(obj.slot, `${path}.slot`);
+      return { type, plugin, export: exported, meridian, slot };
+    }
+    if (type === "service") {
+      assertKnownKeys(obj, SERVICE_BINDING_KEYS, path);
+      const key = requireString(obj.key, `${path}.key`);
+      return { type, plugin, export: exported, key };
+    }
+    throw new ManifestValidationError(
+      `${path}.type`,
+      "bad_type",
+      'binding type 只允许 needle/segment/service',
+    );
+  });
 }
 
 /** 纯 JSON 解析（plugin.json 不接受注释）；语法错误给行列号。 */

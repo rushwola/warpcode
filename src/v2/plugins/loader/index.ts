@@ -36,7 +36,14 @@ import {
 } from "./manifest.js";
 import { resolvePluginFile } from "./plugin-paths.js";
 import { TrustGate, type PermissionRequester } from "./trust.js";
-import { createPluginWorkspace, type PluginWorkspaceZang } from "./workspace.js";
+import { createPluginWorkspace, PluginNotListedError, type PluginWorkspaceZang } from "./workspace.js";
+import {
+  createAssemblyBindingsPlugin,
+  SYNTH_PLUGIN_NAME,
+  validateBindings,
+  type BindingIssue,
+} from "./binding-synth.js";
+import { collectMaterials, type MaterialEntry } from "./assembly-materials.js";
 
 /** pluginLoader 脏腑：装配编排的外部操作面（runtime 组合根与 REPL 指令经此驱动）。 */
 export interface PluginLoaderZang {
@@ -69,6 +76,20 @@ export interface PluginLoaderZang {
    * 本方法自身不抛——所有失败都收敛进事件载荷，调用方靠 requestId 配对即可。
    */
   checkBuild(name: string, requestId: string): Promise<void>;
+  /**
+   * β4：只读校验 bindings 的跨引用合法性（不挂载、不投影）。
+   * 返回问题数组，空数组即通过；parser 形状错误仍以 throw 形式由清单解析阶段报出。
+   */
+  validateAssembly(): BindingIssue[];
+  /** β4 素材目录：枚举已挂载插件的命名原语，供画布素材面板拖拽。 */
+  listMaterials(): import("./assembly-materials.js").MaterialEntry[];
+  /** β4 画布保存前的跨引用预检，返回问题数组（空=通过）。 */
+  validateProspective(manifest: AssemblyManifest): BindingIssue[];
+  /**
+   * β4 画布保存后的全量重装载：逆序卸载当前业务插件与合成插件，再从磁盘清单
+   * 重新跑 loadAssembly。file 插件 hash 不变时不重新询问信任。
+   */
+  reloadAssembly(): Promise<void>;
   /**
    * 关闭序列：逆序 unmount 全部经本 loader 装载的业务插件。
    * kernel.listMounted 只暴露只读诊断、不返回 Plugin 对象，而 unmount 按对象身份查表，
@@ -141,6 +162,8 @@ interface LoadedDescriptor {
 /** assembly.jsonc 缺失时的零配置默认人体：内置七件套，保证开箱能跑带工具的 turn。 */
 const DEFAULT_ASSEMBLY: AssemblyManifest = {
   plugins: DEFAULT_ASSEMBLY_REFS.map((ref) => ({ ref })),
+  meridians: [],
+  bindings: [],
 };
 
 export function createLoaderPlugin(deps: LoaderDeps): Plugin {
@@ -154,6 +177,13 @@ export function createLoaderPlugin(deps: LoaderDeps): Plugin {
   const mountedObjects = new Map<string, Plugin>();
   // name → 材质化描述，reload 靠它找回 ref 与来源。
   const descriptors = new Map<string, LoadedDescriptor>();
+  /**
+   * β4：name → 已 import 的模块命名空间。合成插件的 bindings 从这里取命名原语，
+   * 素材枚举也读它；unmount/reload 失败时清表，避免接线指向已卸载代码。
+   */
+  const moduleNamespaces = new Map<string, Record<string, unknown>>();
+  /** β4 合成插件（$assembly-bindings）的当前实例与指纹，未装载时为 null。 */
+  let synthState: { plugin: Plugin; fingerprint: string } | null = null;
   /**
    * allow-once 的本次进程信任：name → 已批准的产物 hash。
    * 绑定 hash 而非只记 name：同进程内产物变了也要重新询问；不落盘，进程退出即失效。
@@ -303,6 +333,8 @@ export function createLoaderPlugin(deps: LoaderDeps): Plugin {
     // outfile 带 mtime → 每次构建是新 file:// URL，天然绕开 ESM 模块缓存，无需 loader hook。
     const moduleUrl = pathToFileURL(hostArtifact.outfile).href;
     const imported = await import(moduleUrl);
+    // β4：缓存模块命名空间供合成插件的 bindings 与素材枚举取命名原语。
+    moduleNamespaces.set(manifest.name, imported);
     const plugin = assertPluginShape(imported, manifest.name);
     // client 半不进内核：只把入口相对路径与联合 hash 随事件透传，浏览器侧自行决定挂不挂 iframe。
     const clientPayload =
@@ -363,6 +395,9 @@ export function createLoaderPlugin(deps: LoaderDeps): Plugin {
     try {
       await remount(descriptor);
     } catch (error) {
+      // remount 失败（构建错/信任 deny）：插件已卸载，旧命名空间必须失效，
+      // 否则合成接线会继续引用一份内核里已不存在的代码。
+      moduleNamespaces.delete(name);
       // 与 loadAssembly 同源的单行诊断文案（PluginBuildError 的 message 已是归一化结果）；
       // cause 保留原始故障供日志与调试，REPL describeError 零改即可展示同一文本。
       throw new Error(formatLoadError(error), { cause: error });
@@ -396,8 +431,9 @@ export function createLoaderPlugin(deps: LoaderDeps): Plugin {
       }
     }
     if (!descriptor) {
-      throw new Error(
-        `插件 "${name}" 不在装配清单中且 loader 无登记地址，无法 mount（已登记：[${[...descriptors.keys()].join(", ")}]）`,
+      // β4.0：mount 前置收紧为"先登记"。未登记插件需先走 joinAssembly（加入清单）。
+      throw new PluginNotListedError(
+        `插件 "${name}" 未登记进装配清单，无法 mount；请先「加入装配」（已登记：[${[...descriptors.keys()].join(", ")}]）`,
       );
     }
     await remount(descriptor);
@@ -419,8 +455,59 @@ export function createLoaderPlugin(deps: LoaderDeps): Plugin {
     mountedObjects.delete(name);
     const current = descriptors.get(name);
     if (current) descriptors.set(name, { ...current, mounted: false });
+    moduleNamespaces.delete(name); // β4：命名空间随卸载失效，合成接线不能再引用它。
     await kernel.unmount(plugin);
     projection.emit("pluginUnloaded", { name, ref: descriptor.ref });
+  }
+
+  /**
+   * β4 合成插件对账：按当前清单与挂载态决定 $assembly-bindings 的装卸。
+   * 指纹含 meridians/bindings/已挂载插件名，任一变化才重建，纯查询快速返回。
+   * 走 per-name 变更链（与业务插件同名队列机制），并发对账自动串行。
+   */
+  async function reconcileSynth(): Promise<void> {
+    const manifest = readAssembly();
+    const fingerprint = JSON.stringify({
+      meridians: manifest.meridians,
+      bindings: manifest.bindings,
+      mounted: [...mountedObjects.keys()].sort(),
+    });
+    if (synthState && synthState.fingerprint === fingerprint) return;
+    if (synthState) {
+      // 一个 EffectScope 托管合成插件的全部经络/针/脏腑，单次 unmount 全撤。
+      await kernel.unmount(synthState.plugin);
+      synthState = null;
+    }
+    const hasWiring = manifest.meridians.length > 0 || manifest.bindings.length > 0;
+    if (!hasWiring) return;
+
+    const listedEnabled = new Set(
+      manifest.plugins
+        .filter((entry) => entry.enabled !== false)
+        .map((entry) => {
+          try {
+            return parseRef(entry.ref, "assembly.jsonc.plugins[].ref").name;
+          } catch {
+            return "";
+          }
+        })
+        .filter(Boolean),
+    );
+    const synth = createAssemblyBindingsPlugin({
+      kernel,
+      namespaces: moduleNamespaces,
+      listedEnabled,
+      manifest,
+      onBindingError: (issue) => {
+        // 单条接线失败不拖垮其余：与单插件失败同纪律，投影后继续。
+        projection.emit("pluginLoadError", {
+          name: SYNTH_PLUGIN_NAME,
+          message: `${issue.path} [${issue.code}]：${issue.message}`,
+        });
+      },
+    });
+    await kernel.mount(synth);
+    synthState = { plugin: synth, fingerprint };
   }
 
   /**
@@ -588,18 +675,30 @@ export function createLoaderPlugin(deps: LoaderDeps): Plugin {
           });
         }
       }
+      // β4：普通插件全部材质化后再对账合成插件，保证 bindings 引用的模块已在命名空间表。
+      await chainByName(SYNTH_PLUGIN_NAME, () => reconcileSynth());
     },
 
     reload(name) {
-      return chainByName(name, () => doReload(name));
+      return chainByName(name, async () => {
+        await doReload(name);
+        // 重跑可能换了模块（新 hash/新命名导出），合成接线随之重建。
+        await chainByName(SYNTH_PLUGIN_NAME, () => reconcileSynth());
+      });
     },
 
     mount(name) {
-      return chainByName(name, () => doMount(name));
+      return chainByName(name, async () => {
+        await doMount(name);
+        await chainByName(SYNTH_PLUGIN_NAME, () => reconcileSynth());
+      });
     },
 
     unmount(name) {
-      return chainByName(name, () => doUnmount(name));
+      return chainByName(name, async () => {
+        await doUnmount(name);
+        await chainByName(SYNTH_PLUGIN_NAME, () => reconcileSynth());
+      });
     },
 
     checkBuild(name, requestId) {
@@ -607,7 +706,70 @@ export function createLoaderPlugin(deps: LoaderDeps): Plugin {
       return doCheckBuild(name, requestId);
     },
 
+    validateAssembly() {
+      const manifest = readAssembly();
+      const listedEnabled = new Set(
+        manifest.plugins
+          .filter((entry) => entry.enabled !== false)
+          .map((entry) => {
+            try {
+              return parseRef(entry.ref, "assembly.jsonc.plugins[].ref").name;
+            } catch {
+              return "";
+            }
+          })
+          .filter(Boolean),
+      );
+      return validateBindings(manifest, {
+        kernel,
+        namespaces: moduleNamespaces,
+        listedEnabled,
+        meridians: manifest.meridians,
+      });
+    },
+
+    listMaterials(): MaterialEntry[] {
+      return collectMaterials(readAssembly(), moduleNamespaces);
+    },
+
+    /**
+     * 画布保存前的跨引用预检（β4）：对"将要写入"的清单跑 validateBindings，
+     * 用当前已挂载模块的命名空间。有问题即抛 BindingTargetError，调用方整单拒绝、
+     * 不写盘——保证 assemblySave 不会落一份加载即报错的清单。
+     */
+    validateProspective(manifest: AssemblyManifest): BindingIssue[] {
+      const listedEnabled = new Set(
+        manifest.plugins
+          .filter((entry) => entry.enabled !== false)
+          .map((entry) => {
+            try {
+              return parseRef(entry.ref, "assembly.jsonc.plugins[].ref").name;
+            } catch {
+              return "";
+            }
+          })
+          .filter(Boolean),
+      );
+      return validateBindings(manifest, {
+        kernel,
+        namespaces: moduleNamespaces,
+        listedEnabled,
+        meridians: manifest.meridians,
+      });
+    },
+
+    async reloadAssembly() {
+      // 全量替换语义：先拆干净（合成插件在 disposeAll 内最先卸载），再按新清单重跑。
+      await loader.disposeAll();
+      await loader.loadAssembly();
+    },
+
     async disposeAll() {
+      // 合成插件先拆：它消费业务插件的 handler，消费者必须先于提供者卸载。
+      if (synthState) {
+        await kernel.unmount(synthState.plugin);
+        synthState = null;
+      }
       // mount 序的逆序 = 依赖者先拆、被依赖者后拆（EffectScope 内部也按逆序撤注册）。
       for (const [name, plugin] of [...mountedObjects.entries()].reverse()) {
         const descriptor = descriptors.get(name);
@@ -618,6 +780,7 @@ export function createLoaderPlugin(deps: LoaderDeps): Plugin {
       }
       mountedObjects.clear();
       descriptors.clear();
+      moduleNamespaces.clear();
       reloadChains.clear();
       sessionTrust.clear();
     },
