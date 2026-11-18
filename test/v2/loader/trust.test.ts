@@ -77,6 +77,29 @@ describe("v2 loader TrustGate 信任判定", () => {
     }
   });
 
+  it("β3：插件目录删除后残留的陈旧信任记录不损坏存储，新 gate 照常加载且判定可预期", () => {
+    // 背景：pluginWorkspace.removePlugin 刻意不删 trust.json 记录（它绑 hash，
+    // 目录消失后自然不再命中）。这里钉住该决策对 TrustGate 的安全性：
+    // 陈旧条目必须被当成普通记录读取，而不是触发"信任记录损坏"。
+    const tmp = makeTmpWorkspace();
+    try {
+      const trustFile = tmp.path(".warpcode", "plugins", "trust.json");
+      const gate = new TrustGate(trustFile);
+      gate.recordTrust("removed-plugin", HASH_A);
+      gate.recordTrust("alive-plugin", HASH_B);
+
+      // 模拟 removed-plugin 目录已被删除但记录保留：新进程重建 gate 不报错。
+      const reopened = new TrustGate(trustFile);
+      expect(reopened.isTrusted("removed-plugin", HASH_A)).toBe(true);
+      expect(reopened.isTrusted("alive-plugin", HASH_B)).toBe(true);
+
+      // 同名插件以不同 hash 回来（新代码）：陈旧记录不命中，按漂移走重新询问。
+      expect(reopened.isTrusted("removed-plugin", HASH_B)).toBe(false);
+    } finally {
+      tmp.cleanup();
+    }
+  });
+
   it("空文件视为空存储；坏 JSON 与非对象顶层 loud fail（安全文件不静默忽略）", () => {
     const tmp = makeTmpWorkspace();
     try {

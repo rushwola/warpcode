@@ -162,3 +162,80 @@ h4 {
   font-size: var(--w-font-sm);
   color: var(--w-text-faint);
 }
+
+/* ── β3 三动作（Reload/Unmount/Mount）：飞行态只换 disabled，不改拓扑渲染 ── */
+
+.actionRow {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--w-space-2);
+  /* summary 是 flex 行，动作组推到右端，与插件名/元信息拉开。 */
+  margin-left: auto;
+}
+
+.actionBtn,
+.unmountBtn {
+  font: inherit;
+  font-size: var(--w-font-xs);
+  padding: 2px var(--w-space-2);
+  border-radius: var(--w-radius-sm);
+  border: 1px solid var(--w-border-strong);
+  background: var(--w-bg-raised);
+  color: var(--w-text-dim);
+  cursor: pointer;
+}
+
+.actionBtn:hover:not(:disabled),
+.unmountBtn:hover:not(:disabled) {
+  background: var(--w-bg-hover);
+  color: var(--w-text);
+}
+
+.unmountBtn {
+  color: var(--w-danger);
+  border-color: var(--w-danger);
+}
+
+.actionBtn:disabled,
+.unmountBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* 未挂载条目：名录有、快照无，整行降权灰态，唯一动作 Mount。 */
+.unmountedPlugin {
+  display: flex;
+  align-items: center;
+  gap: var(--w-space-3);
+  border: 1px dashed var(--w-border);
+  border-radius: var(--w-radius);
+  background: var(--w-bg-panel);
+  margin-bottom: var(--w-space-2);
+  padding: var(--w-space-2) var(--w-space-3);
+  opacity: 0.85;
+}
+
+/* 名录 REST 失败只影响未挂载区，已挂载拓扑继续可读。 */
+.directoryError {
+  margin: var(--w-space-2) 0;
+  padding: var(--w-space-2) var(--w-space-3);
+  border: 1px solid var(--w-danger);
+  border-radius: var(--w-radius-sm);
+  color: var(--w-danger);
+  font-size: var(--w-font-sm);
+}
+
+/* turn-runner 卸载确认条：机制不拦截，UI 给一次显式反悔机会。 */
+.confirmBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--w-space-3);
+  margin: var(--w-space-2) 0;
+  padding: var(--w-space-2) var(--w-space-3);
+  border: 1px solid var(--w-warning);
+  border-radius: var(--w-radius-sm);
+  background: var(--w-bg-raised);
+  color: var(--w-text);
+  font-size: var(--w-font-sm);
+}

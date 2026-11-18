@@ -1,9 +1,12 @@
 /**
- * 系统设置弹窗（IDEA Settings 的 web 形态；β2 dogfood：分区字号）。
+ * 系统设置弹窗（IDEA Settings 的 web 形态；β2 分区字号，β3 增运行时配置分区）。
  *
- * 纯客户端：所有改动经 settings store 即时生效并持久化，不发任何 carrier 指令，
- * 服务端对设置的存在零感知。交互对齐桌面习惯：Esc / 点遮罩 / 关闭按钮三种退出；
- * 改动即时应用——弹窗背后整个界面就是活预览，不需要"应用/保存"按钮。
+ * 两个分区的数据归属刻意不同：
+ *   - 外观·字号是纯客户端事实，经 settings store 即时生效并持久化在本机浏览器，
+ *     不发任何 carrier 指令，服务端对它的存在零感知；
+ *   - 运行时配置（RuntimeConfigSection）的真相在服务端 config 脏腑，读写都走指令通道。
+ * 交互对齐桌面习惯：Esc / 点遮罩 / 关闭按钮三种退出；改动即时应用——弹窗背后整个
+ * 界面就是活预览，不需要"应用/保存"按钮。
  *
  * 分区语义（与 lib/settings.ts 的继承链严格同构）：
  *   全局档写 :root；四个区域档写各自容器，选"跟随"则删 inline 变量回到 CSS 继承；
@@ -20,6 +23,7 @@ import {
   type RegionId,
 } from "../lib/settings.js";
 import { useSettings } from "../lib/use-settings.js";
+import { RuntimeConfigSection } from "./runtime-config-section.js";
 import styles from "./settings-modal.module.css";
 
 export interface SettingsModalProps {
@@ -163,6 +167,8 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
             本机浏览器，不产生网络请求、不影响服务端，刷新后保持。
           </p>
         </section>
+
+        <RuntimeConfigSection />
 
         <footer className={styles.footer}>
           <button

@@ -196,6 +196,17 @@ class WsFaithfulCarrier extends FakeCarrier {
   }
 }
 
+/**
+ * β3 测试专用：把 protected 的按名事件投递开一个测试入口。
+ * pluginBuildResult/configResult 没有自动配对逻辑，回程时机由用例自己控制，
+ * 才能验证"WS 回程到达前 Promise 保持悬挂"的真实导线语义。
+ */
+class ControllableCarrier extends FakeCarrier {
+  emitNamed(name: string, payload: unknown): void {
+    this.emitNamedEvent(name, payload);
+  }
+}
+
 describe("v2 web client store：挂载与帧闸门", () => {
   it("mount 先 open 等 _hello 再发三连快照（debugResult 只有 WS 回程）", async () => {
     const carrier = new FakeCarrier();
@@ -423,6 +434,144 @@ describe("v2 web client store：指令封装", () => {
     store.dispose();
     carrier.emitFrame(8, "logEntry", {});
     expect(store.getState().lastSeq).toBe(7);
+  });
+});
+
+describe("v2 web client store：β3 构建/装配/配置指令封装", () => {
+  it("buildPlugin 发 pluginsBuild 并按 requestId 等配对回程，ok:false 也 resolve", async () => {
+    const carrier = new ControllableCarrier();
+    const store = new ClientStore(carrier);
+
+    const pending = store.buildPlugin("demo");
+    const command = carrier.commands.at(-1) as RuntimeCommand & { requestId: string };
+    expect(command).toMatchObject({ kind: "pluginsBuild", name: "demo" });
+
+    // 回程只走 WS 下行：未投递前承诺保持悬挂，同步假回程掩盖不住这个时序。
+    let settled = false;
+    void pending.then(() => {
+      settled = true;
+    });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    const failedPayload = {
+      requestId: command.requestId,
+      name: "demo",
+      ok: false,
+      diagnostics: [{ file: "index.ts", line: 1, column: 1, text: "语法错", target: "host" }],
+      targets: ["host"],
+    };
+    // 真实载体里一条 WS 消息同时 fan-out 到 name 通道（唤醒等待者）与 frame 通道
+    //（seq 闸门 + reducer 折叠）；假载体两通道分立，测试各投一次复刻该事实。
+    carrier.emitNamed("pluginBuildResult", failedPayload);
+    carrier.emitFrame(1, "pluginBuildResult", failedPayload);
+    const result = await pending;
+    expect(result.ok).toBe(false);
+    expect(result.diagnostics[0].text).toBe("语法错");
+    // frame 通道把同一帧折叠进 reducer 表，构建面板（M3 后续）直接读这里。
+    expect(store.getState().buildResults.demo?.requestId).toBe(command.requestId);
+  });
+
+  it("buildPlugin 传输失败时 reject 并摘除等待者，后续构建可正常配对", async () => {
+    const carrier = new ControllableCarrier();
+    const store = new ClientStore(carrier);
+    carrier.failNext = true;
+    await expect(store.buildPlugin("demo")).rejects.toThrow("network down");
+
+    const second = store.buildPlugin("demo");
+    const command = carrier.commands.at(-1) as RuntimeCommand & { requestId: string };
+    carrier.emitNamed("pluginBuildResult", {
+      requestId: command.requestId,
+      name: "demo",
+      ok: true,
+      diagnostics: [],
+      targets: ["host"],
+      bundleBytes: { host: 42 },
+    });
+    await expect(second).resolves.toMatchObject({ ok: true, bundleBytes: { host: 42 } });
+  });
+
+  it("configNamespaces 与 getConfig 共用 configResult 通道，双键等待不互吞", async () => {
+    const carrier = new ControllableCarrier();
+    const store = new ClientStore(carrier);
+
+    const namespacesPromise = store.configNamespaces();
+    const valuesPromise = store.getConfig("observability");
+    const nsCommand = carrier.commands.find((c) => c.kind === "configNamespaces") as RuntimeCommand & {
+      requestId: string;
+    };
+    const getCommand = carrier.commands.find((c) => c.kind === "configGet") as RuntimeCommand & {
+      requestId: string;
+    };
+
+    // 两个等待者各自挂在 `${event}:${requestId}` 双键上，交叉投递也只唤醒自己的。
+    carrier.emitNamed("configResult", {
+      requestId: getCommand.requestId,
+      values: { ringSize: 50 },
+    });
+    carrier.emitNamed("configResult", {
+      requestId: nsCommand.requestId,
+      values: {},
+      namespaces: ["observability", "pluginLoader"],
+    });
+
+    expect(await namespacesPromise).toEqual(["observability", "pluginLoader"]);
+    expect(await valuesPromise).toEqual({ ringSize: 50 });
+  });
+
+  it("mountPlugin/unmountPlugin 发生命周期写指令，传输失败折进 transportError", async () => {
+    const carrier = new FakeCarrier();
+    const store = new ClientStore(carrier);
+
+    await store.mountPlugin("demo");
+    expect(carrier.commands.at(-1)).toMatchObject({ kind: "pluginsMount", name: "demo" });
+    await store.unmountPlugin("demo");
+    expect(carrier.commands.at(-1)).toMatchObject({ kind: "pluginsUnmount", name: "demo" });
+
+    carrier.failNext = true;
+    await store.mountPlugin("demo");
+    expect(store.getState().transportError).toBe("network down");
+  });
+
+  it("setConfig 发无应答 configSet 写指令，传输失败折进 transportError", async () => {
+    const carrier = new FakeCarrier();
+    const store = new ClientStore(carrier);
+
+    await store.setConfig("observability", "ringSize", 256);
+    expect(carrier.commands.at(-1)).toMatchObject({
+      kind: "configSet",
+      namespace: "observability",
+      key: "ringSize",
+      value: 256,
+    });
+
+    carrier.failNext = true;
+    await store.setConfig("observability", "verbose", true);
+    expect(store.getState().transportError).toBe("network down");
+  });
+
+  it("dispose 清理配对等待者，迟到回程不再兑现也不抛错", async () => {
+    const carrier = new ControllableCarrier();
+    const store = new ClientStore(carrier);
+    let settled = false;
+    const pending = store.buildPlugin("demo");
+    void pending.then(() => {
+      settled = true;
+    });
+    const command = carrier.commands.at(-1) as RuntimeCommand & { requestId: string };
+    store.dispose();
+    // dispose 已摘除载体订阅：发射是安全 no-op，等待承诺保持悬挂而非误兑现。
+    expect(() =>
+      carrier.emitNamed("pluginBuildResult", {
+        requestId: command.requestId,
+        name: "demo",
+        ok: true,
+        diagnostics: [],
+        targets: [],
+      }),
+    ).not.toThrow();
+    await Promise.resolve();
+    expect(settled).toBe(false);
   });
 });
 

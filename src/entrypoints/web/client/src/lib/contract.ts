@@ -8,7 +8,7 @@
  */
 import type { ProjectionEvents } from "../../../../../v2/contract/events.js";
 
-/** 25 个投影事件名的客户端副本；顺序与 contract/events.ts 的 PROJECTION_EVENT_NAMES 对齐。 */
+/** 26 个投影事件名的客户端副本；顺序与 contract/events.ts 的 PROJECTION_EVENT_NAMES 对齐。 */
 export const CLIENT_EVENT_NAMES = [
   // turn 生命周期
   "userMessageStarted",
@@ -30,6 +30,8 @@ export const CLIENT_EVENT_NAMES = [
   "pluginLoadError",
   "pluginTrustDenied",
   "pluginList",
+  // β3 浏览器编程：只构建不装载的检查回程
+  "pluginBuildResult",
   // 配置
   "configChanged",
   "configResult",
@@ -111,3 +113,27 @@ export type DebugSnapshot =
   | { available: true; query: "timeline"; timelines: TimelineRecord[] }
   | { available: true; query: "messages"; turnId: string | null; messages: unknown[] }
   | { available: false };
+
+/**
+ * 构建诊断的结构副本（真身见 contract/events.ts 的 BuildDiagnostic）。
+ * 规则五 b 下 client 不做值导入，导线形状在本文件手抄并由 satisfies 锁编译期。
+ */
+export interface BuildDiagnostic {
+  file: string;
+  line: number;
+  column: number;
+  length?: number;
+  text: string;
+  lineText?: string;
+  target: "host" | "client";
+}
+
+/** pluginsBuild 指令回程 pluginBuildResult 的载荷副本。 */
+export interface PluginBuildResult {
+  requestId: string;
+  name: string;
+  ok: boolean;
+  diagnostics: BuildDiagnostic[];
+  targets: Array<"host" | "client">;
+  bundleBytes?: { host: number; client?: number };
+}

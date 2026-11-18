@@ -617,6 +617,18 @@ dsh 用 transport-independent 的 apiproxy 让 web/headless/cli 共享同一个 
 - client 半复用 host 半的同一套 esbuild 构建与产物 hash 信任门（trust.json 一次信任覆盖两半），不造第二条信任链；
 - 节奏分三期：**β2** 只开插件事件信封（`pluginEvent` 判别载荷）与槽位注册表的缝，仅一方组件使用，不加载第三方 UI；**β3** 随浏览器编程开放 client 半打包与 iframe 加载；等真出现第三个以上外部扩展点、或要支持用户自带 UI 插件时（预计 β4 周期），再把薄注册表升级成正经 slot 系统（Rule of Three）。
 
+> **实现对照（β3 已落地，2026-11）**：client 半经浏览器工作室零终端创作——双半 esbuild
+> 构建（React 整包自包含、CSS 打包期内联，孤立工作区由 harness node_modules 兜底解析）、
+> host+client 联合 sha256 绑定同一份 trust.json 信任门；iframe 严格
+> `sandbox="allow-scripts"` 无 same-origin，postMessage 窄桥协议 v1（握手带字符串设计令牌、
+> 26 事件订阅白名单、7 指令白名单、frameId+source 双校验、属主隔离），构件路由 CSP
+> `connect-src 'none'` 第二道封网 + 端口精确白名单 frame-ancestors；headless Chrome 实证
+> opaque origin（`"null"`）、localStorage SecurityError、fetch TypeError、跨端口内嵌被拦。
+> 一处实证偏差：浏览器对 text/javascript 导航只渲染源码不执行，构件路由改返 text/html
+> 外壳内联 module 脚本（同 URL、同围栏）。设计与手工验收见
+> [β3 stage 规格](stages/v2.0-beta3-browser-programming.md) 与
+> [dogfood 手册](dogfood/v2.0-beta3-browser-programming.md)。
+
 ### 10.3 与经络模型的边界
 
 | | 内核（经络运行时） | 交互入口 |

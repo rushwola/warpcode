@@ -1,5 +1,5 @@
 /**
- * HTTP 路由（β2 web server 的指令面与静态面分派）。
+ * HTTP 路由（β2 指令面/静态面 + β3 插件文件面分派）。
  *
  * 协议适配纪律（spec §6.1）：本文件不持有业务状态、不做事件变形，只做三件事——
  * loopback 围栏校验、指令 JSON 的白名单形状校验、把合法指令原样交给 carrier.send。
@@ -8,44 +8,28 @@
  *
  * 状态码（spec §6.2）：202 已投递 / 400 JSON 或形状错误 / 403 围栏拒绝 /
  * 409 turn 互斥（RuntimeBusyError 的 .name 映射，不引 contract 内部模块）/ 500 其余异常。
+ *
+ * β3 起围栏/响应/body 读取的共享实现全部住在 http-util.ts，本文件只 re-export
+ * 围栏两份纯函数——ws-hub 与既有测试从本路径导入的形状保持不变，围栏实现只此一份。
  */
 import type { IncomingMessage, ServerResponse, Server as HttpServer } from "node:http";
-import type { Carrier, RuntimeCommand } from "../../../v2/runtime/index.js";
+import type { Carrier, RuntimeCommand, V2PluginWorkspace } from "../../../v2/runtime/index.js";
+import {
+  isAllowedHost,
+  isAllowedOrigin,
+  readLimitedBody,
+  sendError,
+  sendJson,
+  type BodyErrorFactory,
+} from "./http-util.js";
+import { createPluginFilesRouter } from "./plugin-files-routes.js";
 import { createStaticServer, type StaticServer } from "./static.js";
 
-/** 请求体上限 1MB：指令都是小 JSON，超限直接 400，防内存被大 body 撑爆。 */
+// ws-hub 与 http-routes 测试经本路径取围栏函数：re-export 保导入面稳定，实现单一来源。
+export { isAllowedHost, isAllowedOrigin };
+
+/** 指令通道请求体上限 1MB：指令都是小 JSON，超限直接 400，防内存被大 body 撑爆。 */
 const MAX_BODY_BYTES = 1024 * 1024;
-
-/**
- * Host 头白名单（spec §6.5）：只放行 loopback 三形态，挡 DNS rebinding——
- * 恶意域名把解析指到 127.0.0.1 后，浏览器携带的 Host 会是恶意域名而非白名单成员。
- * 导出给 ws-hub 复用同一套判定，围栏只允许有这一份实现。
- */
-export function isAllowedHost(hostHeader: string | undefined, port: number): boolean {
-  if (!hostHeader) return false;
-  // Host 大小写不敏感；去掉浏览器可能附带的空白，不做"缺省端口"宽松匹配——
-  // 本服务只监听非标准端口，浏览器总会带上端口，宽松只会扩大攻击面。
-  const host = hostHeader.trim().toLowerCase();
-  return (
-    host === `127.0.0.1:${port}` ||
-    host === `localhost:${port}` ||
-    host === `[::1]:${port}`
-  );
-}
-
-/**
- * Origin 围栏：浏览器 WS 升级/fetch 必带 Origin，其 host 段必须命中同一白名单；
- * 非浏览器客户端（Node 测试、curl）没有 Origin，放行但留给调用方记 debug 日志。
- */
-export function isAllowedOrigin(originHeader: string | undefined, port: number): boolean {
-  if (!originHeader) return true;
-  try {
-    const url = new URL(originHeader);
-    return isAllowedHost(url.host, port);
-  } catch {
-    return false;
-  }
-}
 
 /** 形状校验失败：路由层专用错误，映射 400；消息直接回给调用方（只含字段名，不含堆栈）。 */
 class CommandShapeError extends Error {
@@ -55,6 +39,15 @@ class CommandShapeError extends Error {
   }
 }
 
+/** 指令通道自己的 body 错误工厂：三态全部归 CommandShapeError，维持 β2 的 400 语义。 */
+const COMMAND_BODY_ERRORS: BodyErrorFactory = {
+  // 超限文案被 β2 http-routes 测试钉死为 "1MB"（指令通道的历史措辞），
+  // 不吃通用实现的字节数消息；改名必须同步测试。
+  limitExceeded: () => new CommandShapeError("请求体超过 1MB 上限"),
+  empty: (message) => new CommandShapeError(message),
+  invalidJson: (message) => new CommandShapeError(message),
+};
+
 /** 判别联合白名单：kind → 必备字段与类型；value 字段允许任意 JSON 值故不列入。 */
 const COMMAND_SHAPES: Record<string, Record<string, "string" | "number">> = {
   sendUserMessage: { text: "string" },
@@ -62,6 +55,11 @@ const COMMAND_SHAPES: Record<string, Record<string, "string" | "number">> = {
   respondPermission: { requestId: "string", response: "string" },
   pluginsList: { requestId: "string" },
   pluginsReload: { name: "string" },
+  // —— β3 生命周期四条：与 runtime/index.ts 的 dispatch case 同提交，switch 无 default ——
+  pluginsMount: { name: "string" },
+  pluginsUnmount: { name: "string" },
+  pluginsBuild: { requestId: "string", name: "string" },
+  configNamespaces: { requestId: "string" },
   configGet: { requestId: "string", namespace: "string" },
   configSet: { namespace: "string", key: "string" },
   debugQuery: { requestId: "string", query: "string" },
@@ -79,7 +77,7 @@ const ENUM_FIELDS: Record<string, Record<string, readonly string[]>> = {
 };
 
 /**
- * 白名单校验：不让任意 JSON 进 dispatcher。手写而非引校验库——指令联合只有 9 个成员，
+ * 白名单校验：不让任意 JSON 进 dispatcher。手写而非引校验库——指令联合只有 13 个成员，
  * 表驱动已覆盖；通过窄化为 RuntimeCommand（非法路径全部抛错，不会有逃逸的 any 进 carrier）。
  */
 export function validateCommand(raw: unknown): RuntimeCommand {
@@ -111,23 +109,6 @@ export function validateCommand(raw: unknown): RuntimeCommand {
   return raw as RuntimeCommand;
 }
 
-function sendJson(res: ServerResponse, status: number, body: unknown): void {
-  const json = JSON.stringify(body);
-  res.writeHead(status, {
-    "Content-Type": "application/json; charset=utf-8",
-    // loopback 也不带凭证语义：显式禁缓存，防浏览器/中间代理缓存指令应答。
-    "Cache-Control": "no-store",
-  });
-  res.end(json);
-}
-
-function sendError(res: ServerResponse, status: number, error: unknown): void {
-  // 错误体统一 {error:{name,message}}：Error 在 HTTP 边界归一化，堆栈不离开进程。
-  const name = error instanceof Error ? error.name : "Error";
-  const message = error instanceof Error ? error.message : String(error);
-  sendJson(res, status, { error: { name, message } });
-}
-
 export interface WebRoutesDeps {
   /** 指令投递目标（生产为 runtime 自带的 InProcessCarrier）。 */
   carrier: Carrier;
@@ -135,11 +116,20 @@ export interface WebRoutesDeps {
   port: number;
   /** 静态面（可注入测试替身）。 */
   staticServer?: StaticServer;
+  /**
+   * β3 插件文件面门面。生产组装（server/index.ts）必传；指令通道分层单测不传，
+   * 此时插件七路由不挂载——与 staticServer 的可选注入同构，缺件不影响指令/静态面。
+   */
+  pluginWorkspace?: V2PluginWorkspace;
 }
 
 /** 构造 node:http 请求监听器；WS 升级在 ws-hub 经 server 的 upgrade 事件单独接管。 */
 export function createRequestListener(deps: WebRoutesDeps) {
   const staticServer = deps.staticServer ?? createStaticServer();
+  // 文件面路由是独立 if 链：传入 workspace 才构造，返回 false 时落回本文件的指令/静态分派。
+  const pluginFilesRoute = deps.pluginWorkspace
+    ? createPluginFilesRouter({ port: deps.port, pluginWorkspace: deps.pluginWorkspace })
+    : undefined;
 
   return async function listener(req: IncomingMessage, res: ServerResponse): Promise<void> {
     // —— 第一道围栏：所有 HTTP 流量先过 Host 白名单 ——
@@ -156,6 +146,11 @@ export function createRequestListener(deps: WebRoutesDeps) {
       return;
     }
 
+    // —— β3 插件文件面七路由：命中即全权响应，未命中返回 false 落回下方分派 ——
+    if (pluginFilesRoute && (await pluginFilesRoute(req, res, url))) {
+      return;
+    }
+
     // —— 指令通道：仅此一条 POST 路由 ——
     if (url.pathname === "/api/commands") {
       if (req.method !== "POST") {
@@ -163,7 +158,7 @@ export function createRequestListener(deps: WebRoutesDeps) {
         return;
       }
       try {
-        const body = await readLimitedBody(req);
+        const body = await readLimitedBody(req, MAX_BODY_BYTES, COMMAND_BODY_ERRORS);
         const command = validateCommand(body);
         // 投递成功即 202：turn 是异步生命周期，结果经投影事件从 WS 下行，不等 turn 跑完。
         await deps.carrier.send(command);
@@ -215,38 +210,6 @@ export function createRequestListener(deps: WebRoutesDeps) {
       }
     }
   };
-}
-
-/** 有界读取请求体：超 1MB 直接抛错，由上层映射 400。 */
-function readLimitedBody(req: IncomingMessage): Promise<unknown> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let size = 0;
-    req.on("data", (chunk: Buffer) => {
-      size += chunk.length;
-      if (size > MAX_BODY_BYTES) {
-        reject(new CommandShapeError("请求体超过 1MB 上限"));
-        // pause 而非 destroy：停掉后续 data（TCP 背压由内核接管，内存不继续涨），
-        // 同时保留响应通道让上层把干净的 400 发出去；destroy 会让客户端只见连接重置。
-        req.pause();
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on("end", () => {
-      const text = Buffer.concat(chunks).toString("utf8");
-      if (text.length === 0) {
-        reject(new CommandShapeError("请求体为空"));
-        return;
-      }
-      try {
-        resolve(JSON.parse(text));
-      } catch {
-        reject(new CommandShapeError("请求体不是合法 JSON"));
-      }
-    });
-    req.on("error", reject);
-  });
 }
 
 /** 类型锚点：确保工厂接收的 server 形态与 ws-hub 挂载点一致（仅编译期作用）。 */

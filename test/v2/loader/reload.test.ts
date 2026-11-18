@@ -200,7 +200,11 @@ describe("v2 loader reload 热替换", () => {
         "index.ts": "const broken = (;\n",
       });
       bumpMtime(tmp);
-      await expect(harness.loader.reload(PLUGIN)).rejects.toThrow(/Build failed|Expected/);
+      // β3 起 rejection 消息是归一化单行诊断（插件相对路径 + 1-based 行列），
+      // 不再透传 esbuild 的 "Build failed" 多行原文——与 pluginLoadError 事件同源。
+      await expect(harness.loader.reload(PLUGIN)).rejects.toThrow(
+        /index\.ts:1:\d+: Unexpected/,
+      );
 
       // 失败后内核视角插件已卸载，但 loader 仍保留登记地址（恢复的前提）。
       const failureDelta = events.slice(baseline).map((e) => e.event);

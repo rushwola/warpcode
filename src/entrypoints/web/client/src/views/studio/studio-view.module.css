@@ -1,0 +1,724 @@
+/*
+ * 部件工作室样式（β3 spec §8.1）。
+ * 纪律与既有视图一致：只消费 tokens.css 的 --w- 变量，不写死颜色/字号；
+ * 固定栏宽（文件树 220px），不做拖拽调宽。CodeMirror 自身生成的 DOM 不带
+ * CSS Module 哈希，编辑器相关覆写一律走 :global(.cm-*)，并全部引用 token，
+ * 明/暗主题与分区字号自动生效。
+ */
+
+.view {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+/* 左文件树 220px 固定 + 右编辑区占满；构建面板在编辑区内部纵向收口。 */
+.studioGrid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 220px 1fr;
+}
+
+.treeColumn {
+  min-height: 0;
+  overflow-y: auto;
+  border-right: 1px solid var(--w-border);
+  background: var(--w-bg-panel);
+  padding: var(--w-space-2);
+}
+
+.editorColumn {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--w-bg-app);
+}
+
+/* ── 动作条 ── */
+.actionBar {
+  display: flex;
+  align-items: center;
+  gap: var(--w-space-2);
+  padding: var(--w-space-2) var(--w-space-3);
+  border-bottom: 1px solid var(--w-border);
+  background: var(--w-bg-panel);
+}
+
+.actionTitle {
+  font-size: var(--w-font-xs);
+  color: var(--w-text-faint);
+  margin-right: auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.actionBtn,
+.ghostBtn,
+.primaryBtn,
+.dangerBtn {
+  border-radius: var(--w-radius-sm);
+  padding: 5px 12px;
+  cursor: pointer;
+  border: 1px solid var(--w-border-strong);
+  background: var(--w-bg-panel);
+  color: var(--w-text);
+  font-size: var(--w-font-sm);
+}
+
+.actionBtn:hover:not(:disabled),
+.ghostBtn:hover:not(:disabled),
+.primaryBtn:hover:not(:disabled) {
+  background: var(--w-bg-hover);
+}
+
+.actionBtn:disabled,
+.ghostBtn:disabled,
+.primaryBtn:disabled,
+.dangerBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.primaryBtn {
+  border-color: var(--w-accent);
+  color: var(--w-accent);
+}
+
+.dangerBtn {
+  border-color: var(--w-danger);
+  color: var(--w-danger);
+}
+
+/* 飞行/错误状态行：传输级失败与脚手架错误都落在这里，不弹原生 alert。 */
+.statusBanner {
+  margin: 0;
+  padding: var(--w-space-1) var(--w-space-3);
+  font-size: var(--w-font-xs);
+  border-bottom: 1px solid var(--w-border);
+}
+
+.statusError {
+  color: var(--w-danger);
+  background: color-mix(in srgb, var(--w-danger) 12%, transparent);
+}
+
+.statusInfo {
+  color: var(--w-text-dim);
+}
+
+/* 外部改动冲突裁决条（spec §8.2：不静默合并，必须用户显式裁决）。 */
+.conflictBanner {
+  display: flex;
+  align-items: center;
+  gap: var(--w-space-2);
+  padding: var(--w-space-2) var(--w-space-3);
+  font-size: var(--w-font-sm);
+  color: var(--w-warning);
+  background: color-mix(in srgb, var(--w-warning) 12%, transparent);
+  border-bottom: 1px solid var(--w-border);
+}
+
+.conflictActions {
+  display: flex;
+  gap: var(--w-space-1);
+}
+
+.conflictActions button {
+  font-size: var(--w-font-xs);
+  padding: 2px 10px;
+}
+
+/* ── 左栏文件树 ── */
+.fileTree {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.scaffoldEntry {
+  width: 100%;
+  border: 1px dashed var(--w-border-strong);
+  border-radius: var(--w-radius-sm);
+  background: none;
+  color: var(--w-accent);
+  font-size: var(--w-font-sm);
+  padding: var(--w-space-2);
+  cursor: pointer;
+  margin-bottom: var(--w-space-2);
+}
+
+.scaffoldEntry:hover {
+  background: var(--w-bg-hover);
+}
+
+.treeEmpty,
+.treeHint {
+  margin: var(--w-space-2) 0;
+  font-size: var(--w-font-xs);
+  color: var(--w-text-faint);
+}
+
+.builtinRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--w-space-1);
+  padding: 5px var(--w-space-2);
+  border-radius: var(--w-radius-sm);
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.builtinName {
+  font-family: var(--w-font-mono);
+  font-size: var(--w-font-xs);
+}
+
+.builtinTag,
+.disabledTag {
+  font-size: var(--w-font-2xs);
+  color: var(--w-text-faint);
+  border: 1px solid var(--w-border);
+  border-radius: 999px;
+  padding: 0 6px;
+  white-space: nowrap;
+}
+
+.disabledTag {
+  color: var(--w-warning);
+  border-color: var(--w-warning);
+  margin-left: var(--w-space-1);
+}
+
+/* 隐式默认装配分组：与可编辑 file 插件视觉分层，整块低对比但保持可读。 */
+.implicitGroup {
+  margin: var(--w-space-1) 0 var(--w-space-2);
+  padding: var(--w-space-1);
+  border: 1px solid var(--w-border);
+  border-radius: var(--w-radius-sm);
+  background: color-mix(in srgb, var(--w-bg-hover) 55%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.implicitHeading {
+  margin: 0 0 var(--w-space-1);
+  font-size: var(--w-font-2xs);
+  font-weight: 600;
+  color: var(--w-text-dim);
+  letter-spacing: 0.04em;
+}
+
+.implicitHint {
+  margin: var(--w-space-1) 0 0;
+  font-size: var(--w-font-2xs);
+  color: var(--w-text-faint);
+  line-height: 1.5;
+}
+
+/* 隐式态语义替换横幅：解释"首次新建后默认人体不再自动装配"的脚枪，role=note。 */
+.implicitBanner {
+  margin: 0 0 var(--w-space-2);
+  padding: var(--w-space-2);
+  font-size: var(--w-font-xs);
+  line-height: 1.6;
+  color: var(--w-text-dim);
+  background: color-mix(in srgb, var(--w-accent) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--w-accent) 35%, transparent);
+  border-radius: var(--w-radius-sm);
+}
+
+.pluginGroup {
+  display: flex;
+  flex-direction: column;
+}
+
+.pluginGroupHeader {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: var(--w-radius-sm);
+}
+
+.pluginChevron {
+  flex: none;
+  width: 22px;
+  border: none;
+  background: none;
+  color: var(--w-text-dim);
+  cursor: pointer;
+  padding: 4px 0;
+}
+
+.pluginNameBtn {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  border: none;
+  background: none;
+  color: var(--w-text);
+  font-family: var(--w-font-mono);
+  font-size: var(--w-font-xs);
+  padding: 4px 0;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pluginNameBtn:hover {
+  color: var(--w-accent);
+}
+
+.pluginActions {
+  flex: none;
+  display: flex;
+  gap: 2px;
+}
+
+.miniBtn,
+.miniDangerBtn {
+  border: none;
+  background: none;
+  font-size: var(--w-font-2xs);
+  padding: 2px 5px;
+  border-radius: var(--w-radius-sm);
+  cursor: pointer;
+  color: var(--w-text-dim);
+}
+
+.miniBtn:hover {
+  background: var(--w-bg-hover);
+  color: var(--w-accent);
+}
+
+.miniDangerBtn:hover {
+  background: var(--w-bg-hover);
+  color: var(--w-danger);
+}
+
+.pluginFiles {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-bottom: var(--w-space-1);
+}
+
+.directoryRow {
+  font-family: var(--w-font-mono);
+  font-size: var(--w-font-2xs);
+  color: var(--w-text-faint);
+  padding-top: 2px;
+  padding-bottom: 2px;
+  white-space: nowrap;
+}
+
+.fileRow {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: var(--w-radius-sm);
+}
+
+.fileRow:hover {
+  background: var(--w-bg-hover);
+}
+
+.fileBtn {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  border: none;
+  background: none;
+  color: var(--w-text-dim);
+  font-family: var(--w-font-mono);
+  font-size: var(--w-font-xs);
+  padding: 3px 0;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fileBtnActive {
+  color: var(--w-accent);
+}
+
+/* 树顶内联新建文件行（不引原生 prompt，jsdom 也没有该 API）。 */
+.newFileRow {
+  display: flex;
+  gap: 2px;
+  padding: var(--w-space-1) 0;
+}
+
+.newFileInput {
+  flex: 1;
+  min-width: 0;
+  background: var(--w-bg-app);
+  border: 1px solid var(--w-accent);
+  border-radius: var(--w-radius-sm);
+  color: var(--w-text);
+  font-family: var(--w-font-mono);
+  font-size: var(--w-font-xs);
+  padding: 3px var(--w-space-1);
+}
+
+/* ── 编辑器 tab 条 ── */
+.tabsBar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 var(--w-space-2);
+  background: var(--w-bg-panel);
+  border-bottom: 1px solid var(--w-border);
+  overflow-x: auto;
+}
+
+.editorTab {
+  display: flex;
+  align-items: center;
+  gap: var(--w-space-1);
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: var(--w-radius-sm) var(--w-radius-sm) 0 0;
+  background: none;
+  color: var(--w-text-dim);
+  font-size: var(--w-font-xs);
+  padding: var(--w-space-2) var(--w-space-3);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.editorTabActive {
+  background: var(--w-bg-app);
+  border-color: var(--w-border);
+  color: var(--w-text);
+}
+
+.tabName {
+  font-family: var(--w-font-mono);
+}
+
+.tabDirty {
+  color: var(--w-warning);
+  font-size: var(--w-font-sm);
+  line-height: 1;
+}
+
+.tabClose {
+  border: none;
+  background: none;
+  color: var(--w-text-faint);
+  cursor: pointer;
+  font-size: var(--w-font-sm);
+  line-height: 1;
+  padding: 0 2px;
+}
+
+.tabClose:hover {
+  color: var(--w-danger);
+}
+
+/* 脏 tab 关闭前的内联二次确认（不引 window.confirm，jsdom 不实现该 API）。 */
+.tabConfirm {
+  display: flex;
+  align-items: center;
+  gap: var(--w-space-2);
+  padding: var(--w-space-1) var(--w-space-3);
+  font-size: var(--w-font-xs);
+  color: var(--w-warning);
+  background: color-mix(in srgb, var(--w-warning) 10%, transparent);
+  border-bottom: 1px solid var(--w-border);
+}
+
+.tabConfirm button {
+  font-size: var(--w-font-2xs);
+  padding: 2px 8px;
+}
+
+/* ── CodeMirror 宿主 ── */
+.editorHost {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.emptyEditor {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  color: var(--w-text-faint);
+  font-size: var(--w-font-sm);
+}
+
+/*
+ * CM 生成的 DOM 无模块哈希，:global 覆写；颜色全部取 token，
+ * 明暗主题零感知，字号跟随 .editorColumn 的分区字号继承。
+ */
+.editorHost :global(.cm-editor) {
+  height: 100%;
+  background: var(--w-bg-app);
+  color: var(--w-text);
+  font-size: var(--w-font-sm);
+}
+
+.editorHost :global(.cm-editor.cm-focused) {
+  outline: none;
+}
+
+.editorHost :global(.cm-gutters) {
+  background: var(--w-bg-panel);
+  color: var(--w-text-faint);
+  border-right: 1px solid var(--w-border);
+}
+
+.editorHost :global(.cm-activeLine),
+.editorHost :global(.cm-activeLineGutter) {
+  background: var(--w-bg-hover);
+}
+
+.editorHost :global(.cm-cursor) {
+  border-left-color: var(--w-text);
+}
+
+.editorHost :global(.cm-selectionBackground),
+.editorHost :global(.cm-editor ::selection) {
+  background: var(--w-accent-dim);
+}
+
+.editorHost :global(.cm-tooltip) {
+  background: var(--w-bg-raised);
+  border: 1px solid var(--w-border-strong);
+  color: var(--w-text);
+}
+
+.editorHost :global(.cm-tooltip.cm-tooltip-lint) {
+  max-width: 480px;
+}
+
+.editorHost :global(.cm-lint-marker-error) {
+  /* 默认主题的 !important 红菱形在暗色下突兀，换成 token 危险色圆点。 */
+  border: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--w-danger);
+}
+
+/* ── 构建面板 ── */
+.buildPanel {
+  flex: none;
+  max-height: 38%;
+  overflow-y: auto;
+  border-top: 1px solid var(--w-border);
+  background: var(--w-bg-panel);
+  padding: var(--w-space-2) var(--w-space-3);
+}
+
+.buildHead {
+  display: flex;
+  align-items: baseline;
+  gap: var(--w-space-3);
+  font-size: var(--w-font-sm);
+}
+
+.buildEmpty {
+  margin: 0;
+  font-size: var(--w-font-xs);
+  color: var(--w-text-faint);
+  line-height: 1.7;
+}
+
+.buildOk {
+  color: var(--w-success);
+  font-weight: 600;
+}
+
+.buildFail {
+  color: var(--w-danger);
+  font-weight: 600;
+}
+
+.buildBytes {
+  font-family: var(--w-font-mono);
+  font-size: var(--w-font-xs);
+  color: var(--w-text-dim);
+}
+
+.diagGroup {
+  margin-top: var(--w-space-2);
+}
+
+.diagGroupTitle {
+  margin: 0 0 var(--w-space-1);
+  font-size: var(--w-font-2xs);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--w-text-faint);
+}
+
+.diagItem {
+  display: flex;
+  gap: var(--w-space-2);
+  width: 100%;
+  text-align: left;
+  border: none;
+  background: none;
+  padding: 3px 0;
+  cursor: pointer;
+  font-size: var(--w-font-xs);
+  color: var(--w-text);
+}
+
+.diagItem:hover {
+  background: var(--w-bg-hover);
+}
+
+.diagItem:disabled {
+  cursor: default;
+}
+
+.diagLoc {
+  flex: none;
+  font-family: var(--w-font-mono);
+  color: var(--w-danger);
+}
+
+.diagText {
+  color: var(--w-text-dim);
+}
+
+.diagExternal .diagLoc {
+  color: var(--w-warning);
+}
+
+/* ── 脚手架向导 / 删除确认共用的模态（范式对齐 settings-modal） ── */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  display: grid;
+  place-items: center;
+  z-index: 100;
+  padding: var(--w-space-4);
+}
+
+.dialog {
+  width: 560px;
+  max-width: calc(100vw - 32px);
+  max-height: 80vh;
+  overflow: auto;
+  background: var(--w-bg-raised);
+  border: 1px solid var(--w-border-strong);
+  border-radius: var(--w-radius);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+  display: flex;
+  flex-direction: column;
+}
+
+.dialogHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--w-space-3) var(--w-space-4);
+  border-bottom: 1px solid var(--w-border);
+  font-size: var(--w-font-lg);
+  font-weight: 600;
+}
+
+.iconBtn {
+  background: none;
+  border: none;
+  color: var(--w-text-dim);
+  font-size: var(--w-font-lg);
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px var(--w-space-2);
+  border-radius: var(--w-radius-sm);
+}
+
+.iconBtn:hover {
+  background: var(--w-bg-hover);
+  color: var(--w-text);
+}
+
+.dialogBody {
+  padding: var(--w-space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--w-space-3);
+}
+
+.fieldLabel {
+  font-size: var(--w-font-sm);
+  color: var(--w-text-dim);
+}
+
+.textInput {
+  width: 100%;
+  background: var(--w-bg-panel);
+  border: 1px solid var(--w-border-strong);
+  border-radius: var(--w-radius-sm);
+  color: var(--w-text);
+  font-size: var(--w-font-sm);
+  padding: var(--w-space-2);
+}
+
+.textInput:focus {
+  outline: 1px solid var(--w-accent);
+  outline-offset: 0;
+}
+
+.fieldError {
+  margin: 0;
+  font-size: var(--w-font-xs);
+  color: var(--w-danger);
+}
+
+.templateFieldset {
+  border: 1px solid var(--w-border);
+  border-radius: var(--w-radius-sm);
+  padding: var(--w-space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--w-space-2);
+}
+
+.templateRadio {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--w-space-2);
+  font-size: var(--w-font-sm);
+  cursor: pointer;
+}
+
+.templateRadio small {
+  display: block;
+  color: var(--w-text-faint);
+  font-size: var(--w-font-xs);
+}
+
+.dialogFooter {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--w-space-2);
+  padding: var(--w-space-3) var(--w-space-4);
+  border-top: 1px solid var(--w-border);
+}
+
+/* 删除确认弹窗的正文 */
+.confirmText {
+  margin: 0;
+  font-size: var(--w-font-sm);
+  line-height: 1.7;
+}
+
+.confirmMono {
+  font-family: var(--w-font-mono);
+  color: var(--w-warning);
+}

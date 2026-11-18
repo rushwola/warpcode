@@ -52,12 +52,54 @@ const BETA2_NAMES = [
  */
 const DOGFOOD_NAMES = ["userMessageStarted"] as const;
 
-/** 全量期望名单（顺序即 events.ts 常量顺序，逐字快照）。 */
-const EXPECTED_ALL_NAMES = [...DOGFOOD_NAMES, ...LEGACY_NAMES, ...BETA2_NAMES] as const;
+/**
+ * β3 浏览器编程增补（第 26 个）：只构建不装载的检查回程。
+ * 它在服务端名单里位于装配段中段（pluginList 之后、configChanged 之前），
+ * 不是尾部追加——因此下方全量快照自 β3 起改为显式列名，不再由分组拼接派生。
+ */
+const BETA3_NAMES = ["pluginBuildResult"] as const;
+
+/**
+ * 全量期望名单（顺序即 events.ts 常量顺序，逐字快照）。
+ * 与 LEGACY_NAMES/BETA2_NAMES/DOGFOOD_NAMES/BETA3_NAMES 内容有意重复：
+ * 分组常量承担"只增不改"的基线断言，本数组承担逐字逐序的全量快照断言。
+ */
+const EXPECTED_ALL_NAMES = [
+  // dogfood 增补（名单之首，发射序先于 turnStarted）
+  "userMessageStarted",
+  // α2/α3 基线 17 名（与 LEGACY_NAMES 同序）
+  "turnStarted",
+  "textDelta",
+  "usage",
+  "turnComplete",
+  "turnAborted",
+  "turnError",
+  "statusChanged",
+  "toolCallStarted",
+  "toolCallFinished",
+  "permissionRequested",
+  "pluginLoaded",
+  "pluginUnloaded",
+  "pluginLoadError",
+  "pluginTrustDenied",
+  "pluginList",
+  // β3 插入装配段中段
+  "pluginBuildResult",
+  "configChanged",
+  "configResult",
+  // β2 观控 7 名
+  "segmentEnter",
+  "segmentLeave",
+  "meridianRun",
+  "turnTimeline",
+  "logEntry",
+  "pluginEvent",
+  "debugResult",
+] as const;
 
 describe("v2 投影事件目录冻结", () => {
-  it("目录定稿为 25 个事件、无重复、与期望名单逐字逐序相等", () => {
-    expect(PROJECTION_EVENT_NAMES).toHaveLength(25);
+  it("目录定稿为 26 个事件、无重复、与期望名单逐字逐序相等", () => {
+    expect(PROJECTION_EVENT_NAMES).toHaveLength(26);
     expect(new Set(PROJECTION_EVENT_NAMES).size).toBe(PROJECTION_EVENT_NAMES.length);
     expect([...PROJECTION_EVENT_NAMES]).toEqual([...EXPECTED_ALL_NAMES]);
   });
@@ -77,30 +119,48 @@ describe("v2 投影事件目录冻结", () => {
   });
 
   it("dogfood 增补的 userMessageStarted 在列且排在 turnStarted 之前（发射序即对话序）", () => {
-    expect(PROJECTION_EVENT_NAMES).toContain("userMessageStarted");
-    expect(PROJECTION_EVENT_NAMES.indexOf("userMessageStarted")).toBeLessThan(
+    const name = DOGFOOD_NAMES[0];
+    expect(PROJECTION_EVENT_NAMES).toContain(name);
+    expect(PROJECTION_EVENT_NAMES.indexOf(name)).toBeLessThan(
       PROJECTION_EVENT_NAMES.indexOf("turnStarted"),
+    );
+  });
+
+  it("β3 新增的 pluginBuildResult 在列且位于装配段（pluginList 之后、configChanged 之前）", () => {
+    expect(BETA3_NAMES).toHaveLength(1);
+    expect(PROJECTION_EVENT_NAMES).toContain("pluginBuildResult");
+    expect(PROJECTION_EVENT_NAMES.indexOf("pluginBuildResult")).toBeGreaterThan(
+      PROJECTION_EVENT_NAMES.indexOf("pluginList"),
+    );
+    expect(PROJECTION_EVENT_NAMES.indexOf("pluginBuildResult")).toBeLessThan(
+      PROJECTION_EVENT_NAMES.indexOf("configChanged"),
     );
   });
 });
 
 describe("v2 指令联合目录", () => {
-  it("RuntimeCommand 的 kind 全量名单稳定（β2 扩到 9 个，新增需显式更新本断言）", () => {
+  it("RuntimeCommand 的 kind 全量名单稳定（β3 扩到 13 个，新增需显式更新本断言）", () => {
     // 与事件目录同构的防漂移基线：kind 是 HTTP 路由白名单的判别键，
     // 拼写错误会让指令在 dispatcher 静默落空，必须有编译期外的第二道锁。
+    // 顺序与 commands.ts 判别联合的声明顺序逐字对齐。
     const commandKinds = [
       "sendUserMessage",
       "abortTurn",
       "respondPermission",
       "pluginsList",
       "pluginsReload",
+      // β3 浏览器编程新增四成员
+      "pluginsMount",
+      "pluginsUnmount",
+      "pluginsBuild",
+      "configNamespaces",
       "configGet",
       "configSet",
       "debugQuery",
       "eventsReplay",
     ] as const satisfies readonly RuntimeCommand["kind"][];
 
-    expect(commandKinds).toHaveLength(9);
+    expect(commandKinds).toHaveLength(13);
     expect(new Set(commandKinds).size).toBe(commandKinds.length);
   });
 });

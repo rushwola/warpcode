@@ -41,9 +41,15 @@ export function loadStoredView(): ViewState | undefined {
     const parsed = JSON.parse(raw) as Partial<ViewState>;
     // 只接受枚举字面量，拒绝任何外部注入的形状。
     const rail = parsed.rail === "rail" ? "rail" : parsed.rail === "expanded" ? "expanded" : undefined;
-    const main = parsed.main === "assembly" ? "assembly" : parsed.main === "chat" ? "chat" : undefined;
+    const main =
+      parsed.main === "assembly" || parsed.main === "studio" || parsed.main === "chat"
+        ? parsed.main
+        : undefined;
     const drawer =
-      parsed.drawer === "closed" || parsed.drawer === "events" || parsed.drawer === "timeline"
+      parsed.drawer === "closed" ||
+      parsed.drawer === "events" ||
+      parsed.drawer === "timeline" ||
+      parsed.drawer === "plugins"
         ? parsed.drawer
         : undefined;
     return rail || main || drawer

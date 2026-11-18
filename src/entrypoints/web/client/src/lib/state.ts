@@ -8,6 +8,7 @@
 import type { PermissionRequestedPayload } from "../../../../../v2/contract/events.js";
 import type {
   AssemblySnapshot,
+  BuildDiagnostic,
   DebugSnapshot,
   HelloPayload,
   TimelineRecord,
@@ -17,10 +18,10 @@ import type {
 
 /** 侧栏两态：展开 240px / 收缩 56px 图标轨。 */
 export type RailMode = "expanded" | "rail";
-/** 主区两态互斥：对话常驻，装配树全屏独占。 */
-export type MainView = "chat" | "assembly";
-/** 右抽屉三态：关闭 / 事件流 / 时间线（后两者互斥 tab）。 */
-export type DrawerView = "closed" | "events" | "timeline";
+/** 主区三态互斥：对话常驻，装配树与部件工作室各自全屏独占。 */
+export type MainView = "chat" | "assembly" | "studio";
+/** 右抽屉四态：关闭 / 事件流 / 时间线 / 插件挂卡（后三者互斥 tab）。 */
+export type DrawerView = "closed" | "events" | "timeline" | "plugins";
 
 export interface ViewState {
   rail: RailMode;
@@ -140,6 +141,31 @@ export interface PluginEnvelope {
 /** 连接灯三态，直接映射 HttpWsCarrier 的 onStatus 回调。 */
 export type ConnectionStatus = "connecting" | "open" | "closed";
 
+/**
+ * 带 client 半的已装载插件条目（β3 偏差 1：客户端 reducer 自持表，observability 零改动）。
+ * 数据源是 pluginLoaded 帧的可选 client 字段；host-only 装载不产生条目，pluginUnloaded
+ * 或 host-only 重装载清条目。iframe 宿主（M4）与插件挂卡 tab 只从这张表取数。
+ */
+export interface ClientPluginEntry {
+  name: string;
+  ref: string;
+  client: { entry: string; artifactHash: string };
+}
+
+/**
+ * 一次 pluginsBuild 的折叠结果（按插件名存最新一次，覆盖语义）。
+ * 与等待者配对不同：等待者保证发指令的组件拿到本次回程，本表让环回放/刷新后
+ * 构建面板仍有诊断可显；同名字段与 contract.ts 的 PluginBuildResult 同形。
+ */
+export interface BuildResultView {
+  requestId: string;
+  name: string;
+  ok: boolean;
+  diagnostics: BuildDiagnostic[];
+  targets: Array<"host" | "client">;
+  bundleBytes?: { host: number; client?: number };
+}
+
 export interface ClientState {
   connection: ConnectionStatus;
   hello: HelloPayload | null;
@@ -159,6 +185,14 @@ export interface ClientState {
    * 只做形状校验后的 capped 折叠，渲染与否由 plugin-slots 注册表决定。
    */
   pluginEvents: PluginEnvelope[];
+  /**
+   * 带 client 半的已装载插件表（β3 偏差 1，按 name 幂等覆盖）。
+   * 已知边界：_gap 快照重建不含本表，环淘汰后需下次 reload/pluginLoaded 恢复——
+   * 该取舍登记在 β3 dogfood 手册。
+   */
+  clientPlugins: Record<string, ClientPluginEntry>;
+  /** 各插件最近一次构建结果，按插件名覆盖；构建面板的唯一数据源。 */
+  buildResults: Record<string, BuildResultView>;
   assembly: AssemblySnapshot | null;
   timelines: TimelineRecord[];
   /** 观测人体是否在场（hello.ringSize !== null）；缺席时三个观测面显空态。 */
@@ -189,6 +223,8 @@ export const INITIAL_STATE: ClientState = {
   tail: [],
   tailPaused: false,
   pluginEvents: [],
+  clientPlugins: {},
+  buildResults: {},
   assembly: null,
   timelines: [],
   observabilityAvailable: false,

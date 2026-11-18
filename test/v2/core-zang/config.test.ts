@@ -33,6 +33,26 @@ describe("v2 config 脏腑 namespace 与热重载", () => {
       const { zang } = make(ws.dir);
       expect(zang.get("llm", "model")).toBeUndefined();
       expect(zang.getAll("llm")).toEqual({});
+      // β3：空配置下 namespace 名单也是空数组，设置页据此显示空态。
+      expect(zang.namespaces()).toEqual([]);
+    } finally {
+      ws.cleanup();
+    }
+  });
+
+  it("namespaces 反映磁盘分区：预置多区全列出，set 新区即时可见（文件不存在则新建）", () => {
+    const ws = makeTmpWorkspace();
+    try {
+      ws.write(
+        ".warpcode/warpcode.jsonc",
+        JSON.stringify({ llm: { model: "m" }, features: { webSearch: true } }, null, 2),
+      );
+      const { zang } = make(ws.dir);
+      expect(zang.namespaces().sort()).toEqual(["features", "llm"]);
+
+      // 对尚不存在的分区 set：文件经 AST patch 新建，namespaces 立即多出该分区。
+      zang.set("runtime", "timeoutMs", 3000);
+      expect(zang.namespaces().sort()).toEqual(["features", "llm", "runtime"]);
     } finally {
       ws.cleanup();
     }

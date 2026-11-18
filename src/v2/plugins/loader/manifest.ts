@@ -17,6 +17,12 @@ export interface PluginManifest {
   version?: string;
   /** 入口相对插件目录的文件名；缺省 index.ts。 */
   entry?: string;
+  /**
+   * β3 新增：client 半入口（相对插件目录，通常是 client/index.tsx）。
+   * 省略表示纯 host 插件；存在时 loader 追加一次 browser 平台构建，
+   * 产物与 host 半合并计算联合信任 hash，网页以沙箱 iframe 加载。
+   */
+  clientEntry?: string;
   description?: string;
 }
 
@@ -35,7 +41,7 @@ export interface AssemblyManifest {
   plugins: AssemblyEntry[];
 }
 
-const PLUGIN_MANIFEST_KEYS = new Set(["name", "version", "entry", "description"]);
+const PLUGIN_MANIFEST_KEYS = new Set(["name", "version", "entry", "clientEntry", "description"]);
 const ASSEMBLY_ENTRY_KEYS = new Set(["ref", "enabled", "config"]);
 
 /** 插件名同时是目录名，必须封死路径穿越与分隔符。 */
@@ -92,6 +98,9 @@ export function parsePluginManifest(text: string): PluginManifest {
 
   if (obj.version !== undefined) manifest.version = requireString(obj.version, "plugin.json.version");
   if (obj.entry !== undefined) manifest.entry = requireString(obj.entry, "plugin.json.entry");
+  if (obj.clientEntry !== undefined) {
+    manifest.clientEntry = requireString(obj.clientEntry, "plugin.json.clientEntry");
+  }
   if (obj.description !== undefined) {
     manifest.description = requireString(obj.description, "plugin.json.description");
   }

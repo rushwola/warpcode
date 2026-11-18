@@ -3,8 +3,8 @@
  *
  * 配对约定（stage §9.2）：
  * - turn 类指令（sendUserMessage/abortTurn）无应答事件，状态走 turn 生命周期事件；
- * - 查询类指令（pluginsList/configGet）自带 requestId，与 pluginList/configResult
- *   应答事件按 id 配对；
+ * - 查询类指令（pluginsList/configGet/pluginsBuild/configNamespaces）自带 requestId，
+ *   与 pluginList/configResult/pluginBuildResult 应答事件按 id 配对；
  * - 装配/配置写操作走专门指令，结果经投影事件或错误观察。
  */
 
@@ -17,6 +17,16 @@ export type RuntimeCommand =
   | { kind: "respondPermission"; requestId: string; response: PermissionResponse }
   | { kind: "pluginsList"; requestId: string }
   | { kind: "pluginsReload"; name: string }
+  // —— β3 浏览器编程（与 runtime/index.ts 的 dispatch case 同提交，switch 无 default；
+  //    M0 先落类型，M2 关闭静默窗口，kind 先于 case 落地会成为静默吞指令窗口）——
+  /** 运行时挂载清单项（含 enabled:false 登记项）；效果走 pluginLoaded 投影。 */
+  | { kind: "pluginsMount"; name: string }
+  /** 运行时卸载；描述符保留，可再次 mount；效果走 pluginUnloaded 投影。 */
+  | { kind: "pluginsUnmount"; name: string }
+  /** 只构建不装载的检查；回程走 pluginBuildResult 事件按 requestId 配对。 */
+  | { kind: "pluginsBuild"; requestId: string; name: string }
+  /** 枚举 config 脏腑的 namespace；回程复用 configResult（namespaces 字段）配对。 */
+  | { kind: "configNamespaces"; requestId: string }
   | { kind: "configGet"; requestId: string; namespace: string }
   | { kind: "configSet"; namespace: string; key: string; value: unknown }
   // —— β2 观控（与 runtime/index.ts 的 dispatch case 同提交，switch 无 default，

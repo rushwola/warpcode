@@ -1,5 +1,5 @@
 /**
- * 侧栏（spec §8.3）：品牌区 + 四导航 + 中断/reload 调试动作 + 人体状态卡。
+ * 侧栏（spec §8.3）：品牌区 + 五导航 + 中断/reload 调试动作 + 人体状态卡。
  * 收缩态（rail 56px）只留图标，文字与状态卡隐藏——底栏有同份投影，不产生信息盲区。
  */
 import { useState } from "react";
@@ -49,6 +49,15 @@ const NAV_ITEMS: Array<{
     title: "经络解剖图（只读）",
     apply: (store) => store.setView({ main: "assembly", drawer: "closed" }),
     isActive: (view) => view.main === "assembly",
+  },
+  {
+    key: "studio",
+    icon: "🧩",
+    label: "部件",
+    title: "部件工作室：浏览器内编写/构建/装载插件",
+    // 工作室与右抽屉可同屏（spec §8.1），故不动 drawer，只切主区。
+    apply: (store) => store.setView({ main: "studio" }),
+    isActive: (view) => view.main === "studio",
   },
 ];
 

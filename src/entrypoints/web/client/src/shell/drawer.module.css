@@ -53,3 +53,16 @@
   display: flex;
   flex-direction: column;
 }
+
+/* 插件 tab 的 iframe 挂卡层：占满 body，hidden 时必须显式压成 display:none，
+   否则下面的 display:flex（作者样式）会盖过 UA 对 hidden 属性的默认样式。 */
+.frameLayer {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.frameLayer[hidden] {
+  display: none;
+}

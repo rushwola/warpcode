@@ -47,7 +47,10 @@
     "vitest": "^4.1.8"
   },
   "dependencies": {
+    "@codemirror/lang-javascript": "^6.2.5",
+    "@codemirror/lint": "^6.9.8",
     "@vscode/ripgrep": "^1.15.0",
+    "codemirror": "^6.0.2",
     "dompurify": "^3.4.13",
     "dotenv": "^17.4.2",
     "esbuild": "^0.28.1",
@@ -59,10 +62,10 @@
     "openai": "^6.42.0",
     "preact": "^10.29.8",
     "react": "^19.1.10",
+    "react-dom": "^19.1.10",
     "vscode-jsonrpc": "^9.0.1",
     "vscode-languageserver-types": "^3.18.0",
-    "ws": "^8.21.1",
-    "react-dom": "^19.1.10"
+    "ws": "^8.21.1"
   },
   "optionalDependencies": {
     "@vscode/ripgrep-darwin-arm64": "*",

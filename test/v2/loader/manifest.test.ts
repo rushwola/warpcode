@@ -29,6 +29,22 @@ describe("v2 loader manifest plugin.json 校验", () => {
     expect(manifest.description).toBe("追踪针");
   });
 
+  it("β3 clientEntry 合法值被解析，缺省时字段不存在", () => {
+    const withClient = parsePluginManifest(
+      JSON.stringify({ name: "demo-ui", entry: "index.ts", clientEntry: "client/index.tsx" }),
+    );
+    expect(withClient.clientEntry).toBe("client/index.tsx");
+
+    const hostOnly = parsePluginManifest(JSON.stringify({ name: "demo-needle" }));
+    expect(hostOnly.clientEntry).toBeUndefined();
+  });
+
+  it("β3 clientEntry 非字符串报错（严格校验不弱于既有字段）", () => {
+    expect(() =>
+      parsePluginManifest(JSON.stringify({ name: "x", clientEntry: 42 })),
+    ).toThrow(/plugin\.json\.clientEntry.*非空字符串/);
+  });
+
   it("注释非法：纯 JSON 解析器拒绝 // 注释", () => {
     expect(() => parsePluginManifest(`{ // 注释\n"name": "x" }`)).toThrow(/JSON 语法错误/);
   });

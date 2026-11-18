@@ -1,0 +1,62 @@
+/* 沙箱挂卡面：只用 --w- 设计令牌，与宿主视觉一体。 */
+
+.host {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--w-space-3);
+  padding: var(--w-space-3);
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--w-border);
+  border-radius: var(--w-radius);
+  background: var(--w-bg-app);
+  overflow: hidden;
+}
+
+.cardHeader {
+  display: flex;
+  align-items: center;
+  gap: var(--w-space-2);
+  padding: var(--w-space-2) var(--w-space-3);
+  border-bottom: 1px solid var(--w-border);
+  background: var(--w-bg-raised);
+}
+
+.cardTitle {
+  font-family: var(--w-font-mono);
+  font-size: var(--w-font-sm);
+  color: var(--w-text);
+}
+
+.trustBadge {
+  margin-left: auto;
+  font-size: var(--w-font-2xs);
+  line-height: 1.6;
+  color: var(--w-success);
+  border: 1px solid var(--w-success);
+  border-radius: var(--w-radius-sm);
+  padding: 0 var(--w-space-2);
+}
+
+.frame {
+  width: 100%;
+  height: 280px;
+  border: 0;
+  /* iframe 内部是 opaque origin 的独立文档，背景色防止加载间隙透出宿主杂色。 */
+  background: var(--w-bg-app);
+}
+
+.empty {
+  margin: auto;
+  padding: var(--w-space-4);
+  text-align: center;
+  font-size: var(--w-font-sm);
+  color: var(--w-text-faint);
+  line-height: 1.7;
+}

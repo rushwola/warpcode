@@ -64,7 +64,7 @@ export type PermissionRequestedPayload =
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
 /**
- * 投影事件目录（β2 定稿 17 → 24；β2 dogfood 增补 24 → 25）。
+ * 投影事件目录（β2 定稿 17 → 24；β2 dogfood 增补 24 → 25；β3 浏览器编程增补 25 → 26）。
  *
  * 冻结语义（jingluo §11.2 "全量目录"纪律）：自 β2 起，本表既有成员**只允许增补
  * 可选字段，不允许改名、改语义或删除**；新事件随时可增，事件名一经发布即导线协议。
@@ -74,6 +74,27 @@ export type LogLevel = "debug" | "info" | "warn" | "error";
  * payload 一律用 JSON 安全的对象形态（区别于 v1 部分元组形态）：时间戳用 number、
  * Error 在发射点归一化为 {name,message}，保证 HTTP/WS 序列化无语义漂移。
  */
+
+/**
+ * 构建诊断（β3）：esbuild 失败在 loader 边界归一化后的编辑器可用形状。
+ * 与 REPL 字符串消息同源——formatLoadError 也消费本结构拼文本，杜绝两条错误管线漂移。
+ */
+export interface BuildDiagnostic {
+  /** 插件目录相对路径；外部依赖（node_modules）等无法归属插件的错误给空串。 */
+  file: string;
+  /** 1-based 行号；无定位信息的错误给 0。 */
+  line: number;
+  /** 1-based 列号；无定位信息的错误给 0。 */
+  column: number;
+  /** 下划线跨度（字符数），供 CodeMirror lint 装饰；esbuild 无此信息时省略。 */
+  length?: number;
+  /** 诊断文本。 */
+  text: string;
+  /** 出错行源码，编辑器浮层展示；esbuild 无此信息时省略。 */
+  lineText?: string;
+  /** 诊断来自哪一半构建：host 半（node 平台）或 client 半（browser 平台）。 */
+  target: "host" | "client";
+}
 export interface ProjectionEvents extends Record<string, unknown> {
   // —— turn 生命周期 ——
   /**
@@ -114,16 +135,54 @@ export interface ProjectionEvents extends Record<string, unknown> {
   // —— 权限回路 ——
   permissionRequested: PermissionRequestedPayload;
   // —— 装配（loader）——
-  pluginLoaded: { name: string; ref: string };
+  /**
+   * β3 增补可选 client：插件带 clientEntry 且 client 半构建成功时携带其入口与联合
+   * 产物 hash，客户端据此决定是否挂沙箱 iframe；host-only 插件不含此字段，旧消费者无感。
+   */
+  pluginLoaded: {
+    name: string;
+    ref: string;
+    client?: { entry: string; artifactHash: string };
+  };
   pluginUnloaded: { name: string; ref: string };
-  pluginLoadError: { name?: string; message: string };
+  /**
+   * β3 增补可选 diagnostics：启动期装配失败也带结构化诊断，工作室可直接跳位排错；
+   * message 字符串保留，REPL 与旧客户端继续只消费它。
+   */
+  pluginLoadError: {
+    name?: string;
+    message: string;
+    diagnostics?: BuildDiagnostic[];
+  };
   pluginTrustDenied: { name?: string; message: string };
   /** 查询类指令的应答：与 pluginsList 指令的 requestId 配对。 */
   pluginList: { requestId: string; plugins: MountedInfo[] };
+  /**
+   * β3 新增（第 26 个）：pluginsBuild 指令的应答，按 requestId 配对。
+   * 只构建不装载——不触发信任询问、不动态 import，供编辑器在 reload 前看诊断。
+   */
+  pluginBuildResult: {
+    requestId: string;
+    name: string;
+    ok: boolean;
+    /** 归一化诊断；ok:true 时为空数组。 */
+    diagnostics: BuildDiagnostic[];
+    /** 本次实际跑过构建的半（host 必在，client 视 clientEntry 而定）。 */
+    targets: Array<"host" | "client">;
+    /** 成功时两半产物的字节数，供工作室绿条展示。 */
+    bundleBytes?: { host: number; client?: number };
+  };
   // —— 配置 ——
   configChanged: { namespace: string };
-  /** 查询类指令的应答：与 configGet 指令的 requestId 配对。 */
-  configResult: { requestId: string; values: Record<string, unknown> };
+  /**
+   * 查询类指令的应答：与 configGet 指令的 requestId 配对。
+   * β3 增补可选 namespaces：仅 configNamespaces 指令的应答携带，configGet 应答不带。
+   */
+  configResult: {
+    requestId: string;
+    values: Record<string, unknown>;
+    namespaces?: string[];
+  };
   // —— 观控（β2）——
   /** 段体进入：bridge 转译内核 meridian:segment:enter，补当前 turnId 与墙钟戳。 */
   segmentEnter: { turnId: string; meridian: string; slot: string; ts: number };
@@ -197,6 +256,8 @@ export const PROJECTION_EVENT_NAMES = [
   "pluginLoadError",
   "pluginTrustDenied",
   "pluginList",
+  // β3 浏览器编程：只构建不装载的检查回程（语义属装配段，紧跟 pluginList）
+  "pluginBuildResult",
   // 配置
   "configChanged",
   "configResult",

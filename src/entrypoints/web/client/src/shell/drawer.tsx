@@ -1,6 +1,6 @@
 /**
- * 右抽屉壳（spec §8.3）：事件流 / 时间线两个互斥 tab，宽 420px 不支持拖拽调宽。
- * 抽屉只在主区为对话时存在（App 已保证装配树全屏时不渲染本组件）。
+ * 右抽屉壳（spec §8.3）：事件流 / 时间线 / 插件挂卡三个互斥 tab，宽 420px 不支持拖拽。
+ * 装配树全屏独占时不渲染本组件；对话与部件工作室两态可同屏（App 已保证）。
  */
 import { useStore } from "../store-context.js";
 import { useClientState } from "../lib/use-store.js";
@@ -8,11 +8,13 @@ import { useRegionFontScale } from "../lib/use-settings.js";
 import type { DrawerView } from "../lib/state.js";
 import { EventTail } from "../views/event-tail.js";
 import { TimelineView } from "../views/timeline-view.js";
+import { IframeHost } from "../components/iframe-host.js";
 import styles from "./drawer.module.css";
 
 const TABS: Array<{ key: Exclude<DrawerView, "closed">; label: string }> = [
   { key: "events", label: "事件流" },
   { key: "timeline", label: "时间线" },
+  { key: "plugins", label: "插件" },
 ];
 
 export function Drawer() {
@@ -49,7 +51,20 @@ export function Drawer() {
         </button>
       </div>
       <div className={styles.body}>
-        {active === "events" ? <EventTail /> : <TimelineView />}
+        {active === "events" ? (
+          <EventTail />
+        ) : active === "timeline" ? (
+          <TimelineView />
+        ) : null}
+        {/*
+          * iframe 层跨 tab 常驻：切走插件 tab 只加 hidden 隐藏，不卸载文档，
+          * 避免插件运行态（订阅、内存 UI）随 tab 点击重建。抽屉整体关闭时 App 会
+          * 卸载 Drawer，那时 iframe 才随卡片销毁——该边界登记在 β3 dogfood 手册。
+          * 显式 [hidden] 规则是必需的：作者样式的 display:flex 会压过 UA 的 hidden 默认态。
+          */}
+        <div hidden={active !== "plugins"} className={styles.frameLayer}>
+          <IframeHost />
+        </div>
       </div>
     </aside>
   );

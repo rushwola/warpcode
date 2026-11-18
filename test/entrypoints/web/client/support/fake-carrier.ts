@@ -16,6 +16,12 @@ export class UiFakeCarrier implements StoreCarrier {
   readonly commands: RuntimeCommand[] = [];
   seq = 0;
 
+  /**
+   * 运行时配置假数据（namespace → 键值表），驱动 configGet/configNamespaces
+   * 的自动配对回程；测试可随时改表后发 configChanged 帧模拟服务端落盘广播。
+   */
+  configData: Record<string, Record<string, unknown>> = {};
+
   private readonly nameHandlers = new Map<string, Set<(payload: never) => void>>();
   private readonly frameHandlers = new Set<(frame: BusinessFrame) => void>();
   private readonly controlHandlers = new Set<(frame: ControlFrame) => void>();
@@ -42,6 +48,20 @@ export class UiFakeCarrier implements StoreCarrier {
           : { available: false };
       const handlers = this.nameHandlers.get("debugResult");
       handlers?.forEach((fn) => fn({ requestId: command.requestId, data } as never));
+    }
+    // 配置查询自动配对：namespaces 回当前假数据的键集合，configGet 回对应 namespace 的值。
+    if (command.kind === "configNamespaces") {
+      this.emitNamed("configResult", {
+        requestId: command.requestId,
+        values: {},
+        namespaces: Object.keys(this.configData),
+      });
+    }
+    if (command.kind === "configGet") {
+      this.emitNamed("configResult", {
+        requestId: command.requestId,
+        values: this.configData[command.namespace] ?? {},
+      });
     }
     return Promise.resolve();
   }
@@ -102,6 +122,15 @@ export class UiFakeCarrier implements StoreCarrier {
   emitFrame(seq: number, event: string, payload: unknown): void {
     this.seq = Math.max(this.seq, seq);
     this.frameHandlers.forEach((fn) => fn({ seq, event, payload }));
+  }
+
+  /**
+   * 名称通道驱动入口：store 的配对等待者（debugResult/configResult/
+   * pluginBuildResult）经 on(name) 订阅，emitFrame 只走帧流通道唤不醒它们。
+   * 真实 carrier 同一帧 fan-out 两条通道；需要两侧同时消费的测试就双发。
+   */
+  emitNamed(event: string, payload: unknown): void {
+    this.nameHandlers.get(event)?.forEach((fn) => fn(payload as never));
   }
 
   emitStatus(status: CarrierConnectionStatus): void {

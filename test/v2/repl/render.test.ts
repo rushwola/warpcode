@@ -220,15 +220,32 @@ describe("v2 repl parseSlashCommand 斜杠命令", () => {
     expect(parseSlashCommand("/quit")).toEqual({ kind: "exit" });
   });
 
-  it("/plugins：缺省与 list 等价，reload 带名，缺名给用法错误", () => {
+  it("/plugins：缺省与 list 等价，reload/mount/unmount 带名，缺名给用法错误", () => {
     expect(parseSlashCommand("/plugins")).toEqual({ kind: "pluginsList" });
     expect(parseSlashCommand("/plugins list")).toEqual({ kind: "pluginsList" });
     expect(parseSlashCommand("/plugins reload diy-marker")).toEqual({
       kind: "pluginsReload",
       name: "diy-marker",
     });
+    // β3 新增两个生命周期子命令，与 reload 同型解析。
+    expect(parseSlashCommand("/plugins mount diy-marker")).toEqual({
+      kind: "pluginsMount",
+      name: "diy-marker",
+    });
+    expect(parseSlashCommand("/plugins UNMOUNT Diy-Marker")).toEqual({
+      kind: "pluginsUnmount",
+      name: "Diy-Marker",
+    });
     const bad = parseSlashCommand("/plugins reload");
     expect(bad?.kind).toBe("usageError");
+    // 三个带名子命令缺名都是用法错误，用法串要列全四种形态。
+    expect(parseSlashCommand("/plugins mount")?.kind).toBe("usageError");
+    expect(parseSlashCommand("/plugins unmount")?.kind).toBe("usageError");
+    const usage = parseSlashCommand("/plugins mount");
+    if (usage?.kind === "usageError") {
+      expect(usage.message).toContain("mount");
+      expect(usage.message).toContain("unmount");
+    }
     expect(parseSlashCommand("/plugins frobnicate")?.kind).toBe("usageError");
   });
 
@@ -239,6 +256,8 @@ describe("v2 repl parseSlashCommand 斜杠命令", () => {
   it("帮助正文覆盖全部命令与 Ctrl+C 中断语义", () => {
     expect(HELP_TEXT).toContain("/plugins list");
     expect(HELP_TEXT).toContain("/plugins reload");
+    expect(HELP_TEXT).toContain("/plugins mount");
+    expect(HELP_TEXT).toContain("/plugins unmount");
     expect(HELP_TEXT).toContain("/exit");
     expect(HELP_TEXT).toContain("Ctrl+C");
   });

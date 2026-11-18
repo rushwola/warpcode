@@ -24,6 +24,11 @@ export interface ConfigZang {
   get(ns: string, key: string): unknown;
   getAll(ns: string): Record<string, unknown>;
   set(ns: string, key: string, value: unknown): void;
+  /**
+   * 当前配置里的全部 namespace（β3）：运行时设置页先列分区再按区拉取值，
+   * 没有专用投影事件存储这份名单，故经 configNamespaces 指令现查。
+   */
+  namespaces(): string[];
 }
 
 export interface ConfigZangOptions {
@@ -125,6 +130,10 @@ export function createConfigZang(options: ConfigZangOptions): ServiceFactory<Con
       },
       getAll(ns) {
         return { ...(data[ns] ?? {}) };
+      },
+      namespaces() {
+        // data 在轮询 reload 时整体替换，Object.keys 永远反映最近一次磁盘状态。
+        return Object.keys(data);
       },
       set(ns, key, value) {
         // 文件不存在时从空对象起步，modify 会自动创建整条 namespace/key 路径。

@@ -143,7 +143,7 @@ export async function runReplV2(options: RunReplV2Options = {}): Promise<number>
   });
 
   process.stdout.write(
-    `Warpcode v2 (β2) headless REPL\n工作区：${root}\n输入 /help 查看命令，/exit 或 Ctrl+D 退出。\n`,
+    `Warpcode v2 (β3) headless REPL\n工作区：${root}\n输入 /help 查看命令，/exit 或 Ctrl+D 退出。\n`,
   );
 
   let requestSeq = 0;
@@ -187,6 +187,22 @@ export async function runReplV2(options: RunReplV2Options = {}): Promise<number>
             await carrier.send({ kind: "pluginsReload", name: slash.name });
           } catch (error) {
             emit({ text: `✗ reload 失败：${describeError(error)}`, trailingNewline: true });
+          }
+          break;
+        // β3：mount/unmount 与 reload 同型——失败只渲染不退出，成功效果由
+        // pluginLoaded/pluginUnloaded 投影事件发声，指令本身没有专门回程事件。
+        case "pluginsMount":
+          try {
+            await carrier.send({ kind: "pluginsMount", name: slash.name });
+          } catch (error) {
+            emit({ text: `✗ mount 失败：${describeError(error)}`, trailingNewline: true });
+          }
+          break;
+        case "pluginsUnmount":
+          try {
+            await carrier.send({ kind: "pluginsUnmount", name: slash.name });
+          } catch (error) {
+            emit({ text: `✗ unmount 失败：${describeError(error)}`, trailingNewline: true });
           }
           break;
         case "usageError":

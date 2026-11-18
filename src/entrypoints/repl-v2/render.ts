@@ -190,10 +190,14 @@ export type SlashCommand =
   | { kind: "exit" }
   | { kind: "pluginsList" }
   | { kind: "pluginsReload"; name: string }
+  // β3：mount/unmount 与浏览器工作室走同一份 runtime 指令，REPL 是无 UI 对等通道。
+  | { kind: "pluginsMount"; name: string }
+  | { kind: "pluginsUnmount"; name: string }
   | { kind: "usageError"; message: string }
   | { kind: "unknown"; raw: string };
 
-const PLUGINS_USAGE = "用法：/plugins list | /plugins reload <name>";
+const PLUGINS_USAGE =
+  "用法：/plugins list | /plugins reload <name> | /plugins mount <name> | /plugins unmount <name>";
 
 /**
  * 解析斜杠输入。命令大小写不敏感，参数大小写保留（插件名可能含大小写）。
@@ -218,10 +222,15 @@ export function parseSlashCommand(input: string): SlashCommand | null {
     case "/plugins": {
       const sub = (parts[1] ?? "list").toLowerCase();
       if (sub === "list") return { kind: "pluginsList" };
-      if (sub === "reload") {
+      // 三个带名子命令同构：缺名一律回用法串，不猜插件名。
+      if (sub === "reload" || sub === "mount" || sub === "unmount") {
         const name = parts[2];
         if (!name) return { kind: "usageError", message: PLUGINS_USAGE };
-        return { kind: "pluginsReload", name };
+        const kind = `plugins${sub[0].toUpperCase()}${sub.slice(1)}` as
+          | "pluginsReload"
+          | "pluginsMount"
+          | "pluginsUnmount";
+        return { kind, name };
       }
       return { kind: "usageError", message: PLUGINS_USAGE };
     }
@@ -249,9 +258,11 @@ export function parsePermissionAnswer(input: string): PermissionResponse | undef
 
 /** /help 输出与启动横幅的帮助正文。 */
 export const HELP_TEXT = `可用命令：
-  直接输入文字        发送消息，开始一个 turn
-  /plugins list       列出当前已装载插件
-  /plugins reload <n> 热重载指定插件（产物变化会重新询问信任）
-  /help               显示本帮助
-  /exit               退出（也可 Ctrl+D）
+  直接输入文字           发送消息，开始一个 turn
+  /plugins list          列出当前已装载插件
+  /plugins reload <n>    热重载指定插件（产物变化会重新询问信任）
+  /plugins mount <n>     装载装配清单中登记但未挂载的插件（浏览器工作室同指令的 REPL 对等）
+  /plugins unmount <n>   卸载插件（登记保留，可再次 mount）
+  /help                  显示本帮助
+  /exit                  退出（也可 Ctrl+D）
 中断：turn 运行中 Ctrl+C 中断当前 turn；中断中再按一次 Ctrl+C 退出。`;

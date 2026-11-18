@@ -120,12 +120,16 @@ describe("v2 loader 单轨汇聚与默认装配", () => {
     try {
       tmp.writePlugin("ok-plugin", OK_PLUGIN_FILES);
       writeAssembly(tmp, [
+        // base-stub 先定义 central 经络，ok-plugin 事后 mount 时才有穴道可扎。
+        { ref: "builtin:base-stub", enabled: true },
         { ref: "builtin:stub-one", enabled: true },
         { ref: "file:ok-plugin", enabled: false },
       ]);
+      const builtins = builtinsWithCentral();
+      builtins.set("builtin:stub-one", async () => stubBuiltin("stub-one"));
       const harness = await makeLoaderHarness({
         root: tmp.dir,
-        builtins: builtinsOf("stub-one"),
+        builtins,
         autoTrust: true,
       });
       const events = collectLoaderEvents(harness.projection);
@@ -133,9 +137,14 @@ describe("v2 loader 单轨汇聚与默认装配", () => {
 
       await harness.loader.loadAssembly();
 
-      expect(mountSpy).toHaveBeenCalledTimes(1);
-      expect(loadedNames(events)).toEqual(["stub-one"]);
+      expect(mountSpy).toHaveBeenCalledTimes(2);
+      expect(loadedNames(events)).toEqual(["base-stub", "stub-one"]);
       expect(events.some((e) => e.event === "pluginLoadError")).toBe(false);
+
+      // β3：disabled 条目已登记描述符，事后不重启直接 mount 即可补装。
+      await harness.loader.mount("ok-plugin");
+      expect(harness.kernel.listMounted().some((m) => m.name === "ok-plugin")).toBe(true);
+      expect(loadedNames(events)).toEqual(["base-stub", "stub-one", "ok-plugin"]);
       await harness.cleanup();
     } finally {
       tmp.cleanup();
@@ -333,8 +342,21 @@ describe("v2 loader 失败处理", () => {
 
       const errorEvent = events.find((e) => e.event === "pluginLoadError");
       expect(errorEvent).toBeDefined();
-      expect((errorEvent?.payload as { name?: string }).name).toBe("broken-plugin");
-      expect((errorEvent?.payload as { message: string }).message.length).toBeGreaterThan(0);
+      const payload = errorEvent?.payload as {
+        name?: string;
+        message: string;
+        diagnostics?: Array<{ file: string; line: number; column: number; target: string }>;
+      };
+      expect(payload.name).toBe("broken-plugin");
+      expect(payload.message.length).toBeGreaterThan(0);
+      // β3：构建失败带结构化诊断，工作室可直接跳位（1-based 坐标、host 半标签）。
+      expect(payload.diagnostics).toBeDefined();
+      expect(payload.diagnostics?.[0]).toMatchObject({
+        file: "index.ts",
+        line: 1,
+        target: "host",
+      });
+      expect((payload.diagnostics?.[0].column ?? 0)).toBeGreaterThanOrEqual(1);
       // 坏插件不阻塞 builtin。
       expect(loadedNames(events)).toEqual(["stub-one"]);
       await harness.cleanup();

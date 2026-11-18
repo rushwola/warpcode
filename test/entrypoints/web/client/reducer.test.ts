@@ -536,3 +536,148 @@ describe("v2 web client reducer：快照、hello、gap 与时间线", () => {
     expect((state.pluginEvents[0].payload as { i: number }).i).toBe(6);
   });
 });
+
+describe("v2 web client reducer：β3 构建结果与 client 半表", () => {
+  it("pluginBuildResult 按插件名覆盖折叠，诊断与字节数透传", () => {
+    let state = reduce(
+      INITIAL_STATE,
+      frame(1, "pluginBuildResult", {
+        requestId: "b1",
+        name: "demo",
+        ok: false,
+        diagnostics: [{ file: "index.ts", line: 2, column: 3, text: "语法错", target: "host" }],
+        targets: ["host"],
+      }),
+    );
+    expect(state.buildResults.demo).toMatchObject({ requestId: "b1", ok: false });
+
+    // 同名第二次构建：整组覆盖而非 append，环回放重放也是同值覆盖。
+    state = reduce(
+      state,
+      frame(2, "pluginBuildResult", {
+        requestId: "b2",
+        name: "demo",
+        ok: true,
+        diagnostics: [],
+        targets: ["host", "client"],
+        bundleBytes: { host: 10, client: 20 },
+      }),
+    );
+    expect(Object.keys(state.buildResults)).toHaveLength(1);
+    expect(state.buildResults.demo?.requestId).toBe("b2");
+    expect(state.buildResults.demo?.bundleBytes).toEqual({ host: 10, client: 20 });
+
+    // 不同插件各自一条。
+    state = reduce(
+      state,
+      frame(3, "pluginBuildResult", {
+        requestId: "b3",
+        name: "other",
+        ok: true,
+        diagnostics: [],
+        targets: ["host"],
+      }),
+    );
+    expect(Object.keys(state.buildResults)).toHaveLength(2);
+  });
+
+  it("pluginBuildResult 坏载荷只进 tail 不建表，坏诊断与坏 target 被过滤", () => {
+    const bad = reduce(
+      INITIAL_STATE,
+      frame(1, "pluginBuildResult", { requestId: "b1", name: "demo" }),
+    );
+    expect(bad.buildResults).toEqual({});
+    expect(bad.tail[0].event).toBe("pluginBuildResult");
+
+    const mixed = reduce(
+      INITIAL_STATE,
+      frame(1, "pluginBuildResult", {
+        requestId: "b1",
+        name: "demo",
+        ok: false,
+        diagnostics: [
+          { file: "index.ts", line: 1, column: 1, text: "好诊断", target: "host" },
+          { file: 5, line: 1, column: 1, text: "坏诊断", target: "host" },
+        ],
+        targets: ["host", "weird"],
+      }),
+    );
+    expect(mixed.buildResults.demo?.diagnostics).toHaveLength(1);
+    expect(mixed.buildResults.demo?.diagnostics[0].text).toBe("好诊断");
+    expect(mixed.buildResults.demo?.targets).toEqual(["host"]);
+  });
+
+  it("pluginLoaded 的 client 半按 name 幂等覆盖，host-only 装载清同名旧条目", () => {
+    let state = reduce(
+      INITIAL_STATE,
+      frame(1, "pluginLoaded", {
+        name: "demo",
+        ref: "file:demo",
+        client: { entry: "client/index.tsx", artifactHash: "h1" },
+      }),
+    );
+    expect(state.clientPlugins.demo).toEqual({
+      name: "demo",
+      ref: "file:demo",
+      client: { entry: "client/index.tsx", artifactHash: "h1" },
+    });
+
+    // 同帧重放（环回放/重连）不产生第二条。
+    state = reduce(
+      state,
+      frame(2, "pluginLoaded", {
+        name: "demo",
+        ref: "file:demo",
+        client: { entry: "client/index.tsx", artifactHash: "h1" },
+      }),
+    );
+    expect(Object.keys(state.clientPlugins)).toHaveLength(1);
+
+    // 改码重建后新 hash 覆盖旧条目。
+    state = reduce(
+      state,
+      frame(3, "pluginLoaded", {
+        name: "demo",
+        ref: "file:demo",
+        client: { entry: "client/index.tsx", artifactHash: "h2" },
+      }),
+    );
+    expect(state.clientPlugins.demo?.client.artifactHash).toBe("h2");
+
+    // 双半 reload 成 host-only：旧条目必须清掉，防止 iframe 挂失效构件。
+    state = reduce(state, frame(4, "pluginLoaded", { name: "demo", ref: "file:demo" }));
+    expect(state.clientPlugins.demo).toBeUndefined();
+  });
+
+  it("pluginUnloaded 清 client 半条目；无条目可删时保留原表引用", () => {
+    let state = reduce(
+      INITIAL_STATE,
+      frame(1, "pluginLoaded", {
+        name: "demo",
+        ref: "file:demo",
+        client: { entry: "c", artifactHash: "h" },
+      }),
+    );
+    const tableBefore = state.clientPlugins;
+    state = reduce(
+      state,
+      frame(2, "pluginUnloaded", { name: "host-only", ref: "file:host-only" }),
+    );
+    // host-only 插件本来就不在表里：嵌套表引用不变，不产生无意义的新对象。
+    expect(state.clientPlugins).toBe(tableBefore);
+
+    state = reduce(
+      state,
+      frame(3, "pluginUnloaded", { name: "demo", ref: "file:demo" }),
+    );
+    expect(state.clientPlugins).toEqual({});
+  });
+
+  it("pluginLoaded/pluginUnloaded 坏载荷只留 tail，不动两张表", () => {
+    const badLoaded = reduce(INITIAL_STATE, frame(1, "pluginLoaded", { ref: "file:demo" }));
+    expect(badLoaded.clientPlugins).toEqual({});
+    const badUnloaded = reduce(INITIAL_STATE, frame(2, "pluginUnloaded", {}));
+    expect(badUnloaded.clientPlugins).toEqual({});
+    expect(badUnloaded.tail[0].event).toBe("pluginUnloaded");
+  });
+});

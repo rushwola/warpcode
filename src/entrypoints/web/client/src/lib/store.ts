@@ -27,7 +27,8 @@ import {
 } from "./state.js";
 import { reduce } from "./reducer.js";
 import { backoffDelayMs } from "./reconnect.js";
-import type { DebugSnapshot, HelloPayload } from "./contract.js";
+import type { DebugSnapshot, HelloPayload, PluginBuildResult } from "./contract.js";
+import type { BridgeCommand } from "./bridge-protocol.js";
 
 /** store 眼中的载体：只列折叠与挂载真正用到的成员，假载体实现这个结构即可注入。 */
 export interface StoreCarrier {
@@ -66,8 +67,15 @@ export class ClientStore {
   private readonly listeners = new Set<() => void>();
   private readonly carrier: StoreCarrier;
   private readonly disposers: Array<() => void> = [];
-  /** debugResult 配对等待者：requestId → resolve（HTTP 202 晚于 dispatch，订阅必须先挂）。 */
-  private readonly debugWaiters = new Map<string, (data: unknown) => void>();
+  /**
+   * 三类应答事件的配对等待者：键 `${event}:${requestId}`，值记事件名与 resolve。
+   * HTTP 202 只代表投递，配对回程只走 WS 下行，订阅必须在 send 之前挂好（见 mount 注释）。
+   * 显式 resolve 存表而非 Promise.withResolvers：dispose 可统一清表，无悬挂承诺。
+   */
+  private readonly waiters = new Map<
+    string,
+    { event: string; resolve: (payload: unknown) => void }
+  >();
   private localCounter = 0;
   private requestCounter = 0;
   private disposed = false;
@@ -123,16 +131,49 @@ export class ClientStore {
         }
       }),
     );
-    // debugResult 既走帧流进 tail，又在这里按 requestId 唤醒等待者。
+    // 三类应答事件既走帧流进 tail/reducer，又在这里按 requestId 唤醒配对等待者。
+    // 订阅在构造期一次挂好：任何语义方法都保证"先登记等待、再 send 指令"，
+    // HTTP 202 晚于 dispatch 时回程也有等待者接住，不存在事件早到丢失的窗口。
     this.disposers.push(
       carrier.on("debugResult", (payload) => {
-        const resolve = this.debugWaiters.get(payload.requestId);
-        if (resolve) {
-          this.debugWaiters.delete(payload.requestId);
-          resolve(payload.data);
-        }
+        // debugResult 信封是 {requestId, data}：等待者约定拿 data 快照体而非整个信封。
+        this.drainWaiter("debugResult", payload.requestId, payload.data);
       }),
     );
+    this.disposers.push(
+      carrier.on("pluginBuildResult", (payload) => {
+        this.drainWaiter("pluginBuildResult", payload.requestId, payload);
+      }),
+    );
+    this.disposers.push(
+      carrier.on("configResult", (payload) => {
+        this.drainWaiter("configResult", payload.requestId, payload);
+      }),
+    );
+  }
+
+  /** 等待者键：事件名与 requestId 双键，不同事件的同 id 等待不会互吞。 */
+  private waiterKey(event: string, requestId: string): string {
+    return `${event}:${requestId}`;
+  }
+
+  /** 登记配对等待；必须在 send 之前调用，堵上"202 早于订阅"的时序窗。 */
+  private registerWaiter(
+    event: string,
+    requestId: string,
+    resolve: (payload: unknown) => void,
+  ): void {
+    this.waiters.set(this.waiterKey(event, requestId), { event, resolve });
+  }
+
+  /** 事件到达时按双键唤醒；无等待者返回 false（该帧只走 tail/reducer 折叠）。 */
+  private drainWaiter(event: string, requestId: string, payload: unknown): boolean {
+    const key = this.waiterKey(event, requestId);
+    const waiter = this.waiters.get(key);
+    if (!waiter) return false;
+    this.waiters.delete(key);
+    waiter.resolve(payload);
+    return true;
   }
 
   // ───────────────────────── external store 协议（useSyncExternalStore 适配） ─────────────────────────
@@ -233,13 +274,13 @@ export class ClientStore {
     this.requestCounter += 1;
     const requestId = `web-q-${this.requestCounter}`;
     const done = new Promise<unknown>((resolve) => {
-      this.debugWaiters.set(requestId, resolve);
+      this.registerWaiter("debugResult", requestId, resolve);
     });
     return this.carrier
       .send({ kind: "debugQuery", requestId, query })
       .then(() => done)
       .catch((error: unknown) => {
-        this.debugWaiters.delete(requestId);
+        this.waiters.delete(this.waiterKey("debugResult", requestId));
         throw error;
       });
   }
@@ -307,6 +348,123 @@ export class ClientStore {
   }
 
   /**
+   * 只构建不装载：发 pluginsBuild 并等配对 pluginBuildResult。
+   * 构建失败（语法错等）不 reject——loader 把失败收敛成 ok:false 的结果事件，
+   * 构建面板读 diagnostics 即可；只有传输层失败（指令没进 dispatcher）才向上抛。
+   */
+  async buildPlugin(name: string): Promise<PluginBuildResult> {
+    this.requestCounter += 1;
+    const requestId = `web-build-${this.requestCounter}`;
+    const done = new Promise<PluginBuildResult>((resolve) => {
+      this.registerWaiter("pluginBuildResult", requestId, (payload) =>
+        resolve(payload as PluginBuildResult),
+      );
+    });
+    try {
+      await this.carrier.send({ kind: "pluginsBuild", requestId, name });
+      return await done;
+    } catch (error) {
+      this.waiters.delete(this.waiterKey("pluginBuildResult", requestId));
+      throw error;
+    }
+  }
+
+  /**
+   * 装载插件：可能触发 plugin_trust 信任问句，问句走既有权限卡回路
+   *（permissionRequested 帧 → respondPermission），本方法只负责把指令送进 dispatcher。
+   */
+  async mountPlugin(name: string): Promise<void> {
+    try {
+      await this.carrier.send({ kind: "pluginsMount", name });
+    } catch (error) {
+      this.dispatch({
+        type: "transportError",
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  /** 卸载插件：无应答事件，效果看 pluginUnloaded 帧折叠进 clientPlugins 与装配快照。 */
+  async unmountPlugin(name: string): Promise<void> {
+    try {
+      await this.carrier.send({ kind: "pluginsUnmount", name });
+    } catch (error) {
+      this.dispatch({
+        type: "transportError",
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  /** 查运行时配置 namespace 列表（M4 设置页运行时分区的第一步）。 */
+  async configNamespaces(): Promise<string[]> {
+    const result = await this.requestConfig((requestId) => ({
+      kind: "configNamespaces",
+      requestId,
+    }));
+    return result.namespaces ?? [];
+  }
+
+  /** 读单个 namespace 的配置值；服务端对未知 namespace 回空 values，调用方无需特殊处理。 */
+  async getConfig(namespace: string): Promise<Record<string, unknown>> {
+    const result = await this.requestConfig((requestId) => ({
+      kind: "configGet",
+      requestId,
+      namespace,
+    }));
+    return result.values;
+  }
+
+  /**
+   * 写运行时配置（β3 M4 设置页运行时分区）。
+   * configSet 是无 requestId 的单向指令，没有配对应答：服务端落盘后推 configChanged
+   * 投影帧，组件按尾帧信号重拉对账，本地不乐观改值——配置真相只在服务端 config 脏腑。
+   */
+  async setConfig(namespace: string, key: string, value: unknown): Promise<void> {
+    try {
+      await this.carrier.send({ kind: "configSet", namespace, key, value });
+    } catch (error) {
+      this.dispatch({
+        type: "transportError",
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  /**
+   * configResult 配对等待的共用骨架：namespaces 查询与单 namespace 读取复用同一通道。
+   * 传输失败时摘除等待者并 re-throw，调用方自行决定折 transportError 还是继续上抛。
+   */
+  private async requestConfig(
+    build: (requestId: string) => RuntimeCommand,
+  ): Promise<{ values: Record<string, unknown>; namespaces?: string[] }> {
+    this.requestCounter += 1;
+    const requestId = `web-cfg-${this.requestCounter}`;
+    const done = new Promise<{
+      values: Record<string, unknown>;
+      namespaces?: string[];
+    }>((resolve) => {
+      this.registerWaiter("configResult", requestId, (payload) => {
+        const record = payload as {
+          values?: Record<string, unknown>;
+          namespaces?: string[];
+        };
+        resolve({
+          values: record.values ?? {},
+          ...(Array.isArray(record.namespaces) ? { namespaces: record.namespaces } : {}),
+        });
+      });
+    });
+    try {
+      await this.carrier.send(build(requestId));
+      return await done;
+    } catch (error) {
+      this.waiters.delete(this.waiterKey("configResult", requestId));
+      throw error;
+    }
+  }
+
+  /**
    * 懒展开工具卡正文：debugQuery:messages 取本 turn 消息，按 toolCallId 找 tool_result
    * 块回填。β2 不做跨 turn 记忆，找不到时 detail 给 null，组件显"正文不可用"。
    */
@@ -314,7 +472,7 @@ export class ClientStore {
     this.requestCounter += 1;
     const requestId = `web-q-${this.requestCounter}`;
     const done = new Promise<unknown>((resolve) => {
-      this.debugWaiters.set(requestId, resolve);
+      this.registerWaiter("debugResult", requestId, resolve);
     });
     try {
       await this.carrier.send({
@@ -356,6 +514,27 @@ export class ClientStore {
     } catch {
       // 传输失败时旧快照继续展示，连接灯/底栏负责表达断线态。
     }
+  }
+
+  // ───────────────────────── iframe 窄桥宿主专用缝（β3 M4） ─────────────────────────
+
+  /**
+   * 订阅投影事件：ui-bridge-host 的 fan-out 源。暴露事件订阅而非整个 carrier，
+   * 让桥宿主拿不到重连/close 等传输控制权，能力面与白名单校验后的需求严格对齐。
+   */
+  onProjectionEvent<K extends keyof ProjectionEvents>(
+    event: K,
+    handler: (payload: ProjectionEvents[K]) => void,
+  ): () => void {
+    return this.carrier.on(event, handler);
+  }
+
+  /**
+   * 代发 iframe 白名单指令：与浏览器自身 UI 走同一个 carrier、同一个 dispatcher，
+   * 沙箱插件与 REPL 同权，不存在第二条特权通道。入参类型已被桥协议收窄为冻结子集。
+   */
+  async sendBridgeCommand(command: BridgeCommand): Promise<void> {
+    await this.carrier.send(command);
   }
 
   // ───────────────────────── 纯本地动作 ─────────────────────────
@@ -418,7 +597,7 @@ export class ClientStore {
     for (const dispose of this.disposers) dispose();
     this.disposers.length = 0;
     this.listeners.clear();
-    this.debugWaiters.clear();
+    this.waiters.clear();
     this.carrier.close();
   }
 }

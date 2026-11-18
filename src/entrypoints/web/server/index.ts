@@ -63,7 +63,15 @@ export function createWebServer(options: CreateWebServerOptions): Promise<WebSer
       const address = server.address() as AddressInfo;
       const port = address.port;
       const hub: WsHub = createWsHub({ server, runtime: options.runtime, port, workspace });
-      server.on("request", createRequestListener({ carrier: options.runtime.carrier, port }));
+      // β3：文件面门面与 carrier 同源（同一个 runtime 快照），七路由在请求监听器内分派。
+      server.on(
+        "request",
+        createRequestListener({
+          carrier: options.runtime.carrier,
+          port,
+          pluginWorkspace: options.runtime.pluginWorkspace,
+        }),
+      );
       resolve({
         port,
         url: `http://127.0.0.1:${port}`,

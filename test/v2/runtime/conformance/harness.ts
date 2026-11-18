@@ -434,9 +434,9 @@ export async function attachEnvironment(
   });
   const carrier = new HttpWsCarrier(server.url);
   // 协议级起跑线是 _hello 而非 open：服务端保证首帧即 _hello、其后才接环回放切片。
-  // 本支架的人体在 createV2Runtime 返回后才连客户端，而 debug 脏腑在 loadAssembly
-  // 之后才预热——装配事件不进环，首连时环必然为空，_hello 之后不会有回放帧，
-  // 故 _hello 落地即可清起跑线，无需盲等。重连场景由专项测试自行构造 carrier 断言。
+  // 事件驱动预热（service:registered 即构造 debug）后，build 阶段的装配事件可能已在
+  // 环里，首连会带回放帧；reset 清当前 Trace，跨载体比对再由 normalizeTrace 的
+  // 起跑线规则统一剔除 build 期 pluginLoaded。重连场景由专项测试自行构造 carrier 断言。
   await carrier.whenHello();
   const trace = new Trace(carrier);
   trace.reset();
@@ -496,9 +496,25 @@ function normalizeValue(value: unknown): unknown {
   return value;
 }
 
-/** 归一化事件轨迹：墙钟字段替换为固定标记，其余原样保留。 */
+/**
+ * 归一化事件轨迹：墙钟字段替换为固定标记，其余原样保留。
+ *
+ * 起跑线修正（事件驱动预热配套）：debug 脏腑改为 service:registered 即预热后，
+ * 观测环在 loadAssembly 期间就开始记录，HTTP/WS 客户端首连会经 ring 回放收到
+ * build 阶段的初次 pluginLoaded——而 in-process 的 Trace 在 build 之后才订阅，
+ * 天然看不到这段历史。两者都是场景第一个动作之前的装配事件，不参与跨载体语义比对：
+ * 首个 pluginUnloaded 出现之前的 pluginLoaded 一律剔除（reload 成对事件完整保留，
+ * 且场景对 reload 对另有 toContainEqual 显式断言站岗）。
+ */
 export function normalizeTrace(events: TraceEvent[]): unknown {
-  return events.map((e) => ({ event: e.event, payload: normalizeValue(e.payload) }));
+  let crossedStartingLine = false;
+  return events
+    .filter((e) => {
+      if (e.event === "pluginUnloaded") crossedStartingLine = true;
+      if (e.event === "pluginLoaded" && !crossedStartingLine) return false;
+      return true;
+    })
+    .map((e) => ({ event: e.event, payload: normalizeValue(e.payload) }));
 }
 
 /**

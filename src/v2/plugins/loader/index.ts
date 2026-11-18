@@ -6,17 +6,25 @@
  * 唯一一处绕过本文件的 mount）；除此之外，builtin 与 file 两类插件全部汇聚到
  * 本文件私有的 mountPlugin()，全系统只有这一个业务 mount 调用点、一套事件、一套错误处理。
  *
- * 它不注册任何业务能力，只注册两个宿主机制件：
+ * 它不注册任何业务能力，注册四个宿主机制件：
  * 1. projection：投影总线（业务事件，独立于内核 KernelEvents）；
- * 2. permission：权限询问网关（α2 唯一真实用户是插件信任确认，α3 PermissionGate 复用）。
- * 真正的编排能力放在 pluginLoader 脏腑：loadAssembly / reload。
+ * 2. permission：权限询问网关（α2 唯一真实用户是插件信任确认，α3 PermissionGate 复用）；
+ * 3. pluginLoader：装配编排脏腑（loadAssembly / reload / mount / unmount / checkBuild）；
+ * 4. pluginWorkspace（β3）：浏览器工作室的受控文件面，与 pluginLoader 共享同一闭包的
+ *    根目录、缓存目录与挂载态表，但不持有 TrustGate——信任写路径只此一份。
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Kernel, Plugin } from "../../kernel/index.js";
-import type { ProjectionBus } from "../../contract/events.js";
-import { buildPlugin } from "./build.js";
+import type { BuildDiagnostic, ProjectionBus } from "../../contract/events.js";
+import {
+  buildClientPlugin,
+  buildPlugin,
+  joinArtifactHash,
+  normalizeBuildDiagnostics,
+  type BuildArtifact,
+} from "./build.js";
 import {
   assertSafePluginName,
   parseAssemblyManifest,
@@ -24,8 +32,11 @@ import {
   parseRef,
   type AssemblyEntry,
   type AssemblyManifest,
+  type PluginManifest,
 } from "./manifest.js";
+import { resolvePluginFile } from "./plugin-paths.js";
 import { TrustGate, type PermissionRequester } from "./trust.js";
+import { createPluginWorkspace, type PluginWorkspaceZang } from "./workspace.js";
 
 /** pluginLoader 脏腑：装配编排的外部操作面（runtime 组合根与 REPL 指令经此驱动）。 */
 export interface PluginLoaderZang {
@@ -42,6 +53,23 @@ export interface PluginLoaderZang {
    */
   reload(name: string): Promise<void>;
   /**
+   * 按名装载（β3）：从磁盘 fresh 读装配清单找材质化地址，描述符 upsert 后跑完整流水线。
+   * 与 loadAssembly 的 disabled 跳过配合——启动时未装的条目也能在工作室里不重启直接 mount。
+   * 错误以 rejection 回传（与 reload 同型），不投影 pluginLoadError，避免一次失败两路报告。
+   */
+  mount(name: string): Promise<void>;
+  /**
+   * 按名卸载（β3）：按对象身份 kernel.unmount，描述符保留（mounted 置 false）以便再 mount。
+   * 对已处于卸载态的名字幂等成功；从未登记的名字抛错。
+   */
+  unmount(name: string): Promise<void>;
+  /**
+   * 只构建不装载（β3）：不触发信任询问、不动态 import，两半各自试构建，
+   * 结果（含归一化诊断）经 pluginBuildResult 事件按 requestId 回程，供工作室排错。
+   * 本方法自身不抛——所有失败都收敛进事件载荷，调用方靠 requestId 配对即可。
+   */
+  checkBuild(name: string, requestId: string): Promise<void>;
+  /**
    * 关闭序列：逆序 unmount 全部经本 loader 装载的业务插件。
    * kernel.listMounted 只暴露只读诊断、不返回 Plugin 对象，而 unmount 按对象身份查表，
    * 因此逆序卸载表只能由 loader 自己留存的 mountedObjects 承担；loader 自身由宿主卸载。
@@ -52,9 +80,10 @@ export interface PluginLoaderZang {
 /**
  * 装配清单缺失时的内置人体 ref（runtime 的 thunk 目录按这张表建键，防两处漂移）。
  *
- * α3 起从三件套扩为六件套，mount 序即依赖序：core-zang（脏腑）→ base（中脉六段）→
- * tool-meridian（工具脉，replaceSegment 中脉 xing）→ 两个参考工具（挂 tool: 服务，
- * 必须晚于工具脉的注册表脏腑、早于驱动）→ turn-runner（驱动，最后装）。
+ * α3 起从三件套扩为六件套，β2 观测插件加入后为七件套，mount 序即依赖序：
+ * core-zang（脏腑）→ base（中脉六段）→ tool-meridian（工具脉，replaceSegment 中脉 xing）
+ * → 两个参考工具（挂 tool: 服务，必须晚于工具脉的注册表脏腑、早于驱动）
+ * → observability（流外观测，卸掉不影响 turn 闭环）→ turn-runner（驱动，最后装）。
  * 工具脉或工具单独缺席时，loader 按清单实际 ref 装配，注册表枚举自然降级为空/缺失。
  */
 export const DEFAULT_ASSEMBLY_REFS = [
@@ -95,15 +124,21 @@ export interface LoaderDeps {
   autoTrust?: boolean;
 }
 
-/** 已装载插件的材质化描述：reload 时据此重建同 ref 的新版本。 */
+/** 已登记插件的材质化描述：reload/mount 时据此重建同 ref 的新版本。 */
 interface LoadedDescriptor {
   /** 清单里的完整 ref，投影事件原样带回。 */
   ref: string;
   kind: "builtin" | "file";
   name: string;
+  /**
+   * 内核里是否有活实例。false 覆盖三种"登记但未装"态：
+   * 清单 disabled 跳过、reload/mount 失败后的保留地址、用户手动 unmount 之后。
+   * 描述符在这些状态下都不删除——它是浏览器工作室不重启就能恢复装配的唯一地址。
+   */
+  mounted: boolean;
 }
 
-/** assembly.jsonc 缺失时的零配置默认人体：内置六件套，保证开箱能跑带工具的 turn。 */
+/** assembly.jsonc 缺失时的零配置默认人体：内置七件套，保证开箱能跑带工具的 turn。 */
 const DEFAULT_ASSEMBLY: AssemblyManifest = {
   plugins: DEFAULT_ASSEMBLY_REFS.map((ref) => ({ ref })),
 };
@@ -125,25 +160,34 @@ export function createLoaderPlugin(deps: LoaderDeps): Plugin {
    */
   const sessionTrust = new Map<string, string>();
   /**
-   * 同名 reload 串行链：对同一插件的并发 reload 按调用序排队，防 unmount/mount 交错。
-   * 不同插件不互斥。链上存的是吞掉拒绝的 promise，避免一次失败毒化后续排队；
-   * 真实拒绝经调用方拿到的 current promise 传播。
+   * 同名变更串行链（β3 起 mount/unmount/reload 共用）：对同一插件的并发变更按调用序
+   * 排队，防 unmount/mount 交错。不同插件不互斥。链上存的是吞掉拒绝的 promise，
+   * 避免一次失败毒化后续排队；真实拒绝经调用方拿到的 current promise 传播。
    */
   const reloadChains = new Map<string, Promise<void>>();
 
   /**
    * 全系统唯一的业务 mount 汇聚点（loader 自身的宿主级 mount 除外）。
    * 重复名、内核 mount 失败都从这里抛出，由上层决定是投影跳过还是 rejection。
+   * clientPayload 仅双半 file 插件携带：client 半不进内核，只随 pluginLoaded 透传给浏览器。
    */
-  async function mountPlugin(plugin: Plugin, descriptor: LoadedDescriptor): Promise<void> {
+  async function mountPlugin(
+    plugin: Plugin,
+    descriptor: LoadedDescriptor,
+    clientPayload: { client?: { entry: string; artifactHash: string } } = {},
+  ): Promise<void> {
     if (mountedObjects.has(descriptor.name)) {
       throw new Error(`插件 "${descriptor.name}" 已装载，重复装载被拒绝（请先 unmount/reload）`);
     }
     // kernel.mount 会把 setup 异常包成 PluginMountError（cause 是原始错误），原样上抛。
     await kernel.mount(plugin);
     mountedObjects.set(descriptor.name, plugin);
-    descriptors.set(descriptor.name, descriptor);
-    projection.emit("pluginLoaded", { name: descriptor.name, ref: descriptor.ref });
+    descriptors.set(descriptor.name, { ...descriptor, mounted: true });
+    projection.emit("pluginLoaded", {
+      name: descriptor.name,
+      ref: descriptor.ref,
+      ...clientPayload,
+    });
   }
 
   /** 内置来源：查 thunk 表动态取 Plugin 对象，不经过构建与信任（随 npm 包同信任域）。 */
@@ -153,7 +197,7 @@ export function createLoaderPlugin(deps: LoaderDeps): Plugin {
       throw new Error(`未知内置插件 "${ref}"；内置目录仅注册了 [${[...deps.builtins.keys()].join(", ")}]`);
     }
     const plugin = await thunk();
-    await mountPlugin(plugin, { ref, kind: "builtin", name });
+    await mountPlugin(plugin, { ref, kind: "builtin", name, mounted: false });
   }
 
   /** 校验动态 import 回来的模块确实是 α1 Plugin 形状；manifest 名与导出名不一致 loud fail。 */
@@ -215,28 +259,57 @@ export function createLoaderPlugin(deps: LoaderDeps): Plugin {
     return false;
   }
 
-  /** file 来源完整流水线：清单 → 构建 → 信任 → 动态 import → 形状校验 → 汇聚 mount。 */
+  /** file 来源完整流水线：清单 → 双半构建 → 联合信任 → 动态 import → 形状校验 → 汇聚 mount。 */
   async function materializeFile(ref: string, name: string): Promise<void> {
     assertSafePluginName(name, "assembly ref");
-    const pluginDir = join(deps.root, ".warpcode", "plugins", name);
+    const pluginsRoot = join(deps.root, ".warpcode", "plugins");
+    // 空串定位插件目录本身：顺带完成名字白名单 + 目录 symlink 两段锁定。
+    const pluginDir = resolvePluginFile(pluginsRoot, name, "");
     const manifestPath = join(pluginDir, "plugin.json");
     if (!existsSync(manifestPath)) {
       throw new Error(`file 插件 "${name}" 缺少清单：${manifestPath} 不存在`);
     }
     const manifest = parsePluginManifest(readFileSync(manifestPath, "utf8"));
-    const entry = join(pluginDir, manifest.entry ?? "index.ts");
 
     // 先构建再谈信任：信任绑定的是"实际执行的产物"hash，附属文件改动会经 bundle 传导到 hash。
-    const artifact = await buildPlugin({ name, entry, cacheDir });
+    // manifest 里的入口路径同样过两段锁定——补 α2 未校验面：清单本身也可能写穿越串。
+    let hostArtifact: BuildArtifact;
+    try {
+      const hostEntry = resolvePluginFile(pluginsRoot, name, manifest.entry ?? "index.ts");
+      hostArtifact = await buildPlugin({ name, entry: hostEntry, cacheDir });
+    } catch (error) {
+      throw toPluginBuildError(error, pluginDir, "host");
+    }
 
-    const allowed = await decideTrust(manifest.name, artifact.artifactHash);
+    // client 半（β3）：清单声明 clientEntry 才构建，browser 平台默认全打包。
+    // 任一半失败都中断装载——信任询问只对"两半都构建成功"的联合产物发起，没有半成品信任。
+    let clientArtifact: BuildArtifact | undefined;
+    if (manifest.clientEntry !== undefined) {
+      try {
+        const clientEntry = resolvePluginFile(pluginsRoot, name, manifest.clientEntry);
+        clientArtifact = await buildClientPlugin({ name, entry: clientEntry, cacheDir });
+      } catch (error) {
+        throw toPluginBuildError(error, pluginDir, "client");
+      }
+    }
+
+    // 联合 hash：host-only 分支与 α2 单产物字节恒等（trust.json 零迁移）；
+    // 双半时两半任一变化都会漂移，信任记录绑定的是实际执行的两份代码。
+    const artifactHash = joinArtifactHash(hostArtifact.outfile, clientArtifact?.outfile);
+
+    const allowed = await decideTrust(manifest.name, artifactHash);
     if (!allowed) return;
 
     // outfile 带 mtime → 每次构建是新 file:// URL，天然绕开 ESM 模块缓存，无需 loader hook。
-    const moduleUrl = pathToFileURL(artifact.outfile).href;
+    const moduleUrl = pathToFileURL(hostArtifact.outfile).href;
     const imported = await import(moduleUrl);
     const plugin = assertPluginShape(imported, manifest.name);
-    await mountPlugin(plugin, { ref, kind: "file", name });
+    // client 半不进内核：只把入口相对路径与联合 hash 随事件透传，浏览器侧自行决定挂不挂 iframe。
+    const clientPayload =
+      clientArtifact !== undefined && manifest.clientEntry !== undefined
+        ? { client: { entry: manifest.clientEntry, artifactHash } }
+        : {};
+    await mountPlugin(plugin, { ref, kind: "file", name, mounted: false }, clientPayload);
   }
 
   /** 单条装配条目的材质化；builtin/file 两路在此分流、在 mountPlugin 汇聚。 */
@@ -276,6 +349,8 @@ export function createLoaderPlugin(deps: LoaderDeps): Plugin {
       // mountedObjects 里没有对象，重试直接进 remount——不能再按未装载拒绝，
       // 否则修正代码后唯一恢复手段变成重启进程（dogfood 实测的缺陷）。
       mountedObjects.delete(name);
+      const current = descriptors.get(name);
+      if (current) descriptors.set(name, { ...current, mounted: false });
       await kernel.unmount(oldPlugin);
       projection.emit("pluginUnloaded", { name, ref: descriptor.ref });
     }
@@ -285,39 +360,251 @@ export function createLoaderPlugin(deps: LoaderDeps): Plugin {
     // 插件保持"内核不可见但 loader 仍登记"态：listMounted 查不到，同名 reload 可重试。
     // 重跑流水线：file 插件产物 hash 变了会重新走信任询问；被 deny 则插件保持卸载态，
     // 调用方不报错、pluginTrustDenied 事件如实交代去向。
+    try {
+      await remount(descriptor);
+    } catch (error) {
+      // 与 loadAssembly 同源的单行诊断文案（PluginBuildError 的 message 已是归一化结果）；
+      // cause 保留原始故障供日志与调试，REPL describeError 零改即可展示同一文本。
+      throw new Error(formatLoadError(error), { cause: error });
+    }
+  }
+
+  /**
+   * β3 mount 的实际动作：以磁盘最新装配清单为准 upsert 描述符，再跑材质化流水线。
+   * 工作室在浏览器里写文件、改清单后不重启就能 mount，因此这里刻意不吃启动期快照。
+   */
+  async function doMount(name: string): Promise<void> {
+    if (mountedObjects.has(name)) {
+      // 与 mountPlugin 的重名报错同文案，两路入口给调用方同一个线索。
+      throw new Error(`插件 "${name}" 已装载，重复装载被拒绝（请先 unmount/reload）`);
+    }
+
+    let descriptor = descriptors.get(name);
+    const assembly = readAssembly();
+    for (const entry of assembly.plugins) {
+      let parsed;
+      try {
+        parsed = parseRef(entry.ref, "assembly.jsonc.plugins[].ref");
+      } catch {
+        // 清单里的坏兄弟条目归 loadAssembly 报错；mount 按名字找自己的条目，不被邻居拖累。
+        continue;
+      }
+      if (parsed.name === name) {
+        descriptor = { ref: entry.ref, kind: parsed.kind, name, mounted: false };
+        descriptors.set(name, descriptor);
+        break;
+      }
+    }
+    if (!descriptor) {
+      throw new Error(
+        `插件 "${name}" 不在装配清单中且 loader 无登记地址，无法 mount（已登记：[${[...descriptors.keys()].join(", ")}]）`,
+      );
+    }
     await remount(descriptor);
+  }
+
+  /** β3 unmount 的实际动作：身份查表卸载、描述符保留，对"已卸载态"幂等成功。 */
+  async function doUnmount(name: string): Promise<void> {
+    const descriptor = descriptors.get(name);
+    if (!descriptor) {
+      throw new Error(
+        `插件 "${name}" 未经 loader 登记，无法 unmount（已登记：[${[...descriptors.keys()].join(", ")}]）`,
+      );
+    }
+    const plugin = mountedObjects.get(name);
+    if (!plugin) {
+      // 已处于卸载态（disabled/失败保留/已卸载）：幂等返回，UI 按钮重试不会二次报错。
+      return;
+    }
+    mountedObjects.delete(name);
+    const current = descriptors.get(name);
+    if (current) descriptors.set(name, { ...current, mounted: false });
+    await kernel.unmount(plugin);
+    projection.emit("pluginUnloaded", { name, ref: descriptor.ref });
+  }
+
+  /**
+   * β3 只构建不装载：两半独立试构建、错误互不短路，让工作室一轮看全所有诊断。
+   * 任何失败都收敛进 pluginBuildResult 事件而不是 rejection——调用方只等 requestId 配对。
+   */
+  async function doCheckBuild(name: string, requestId: string): Promise<void> {
+    const emitResult = (
+      ok: boolean,
+      diagnostics: BuildDiagnostic[],
+      targets: Array<"host" | "client">,
+      outfiles: { host?: string; client?: string },
+    ): void => {
+      projection.emit("pluginBuildResult", {
+        requestId,
+        name,
+        ok,
+        diagnostics,
+        targets,
+        // 只有全绿才报字节数，失败时没有可展示的完整产物。
+        ...(ok && outfiles.host !== undefined
+          ? {
+              bundleBytes: {
+                host: statSync(outfiles.host).size,
+                ...(outfiles.client !== undefined
+                  ? { client: statSync(outfiles.client).size }
+                  : {}),
+              },
+            }
+          : {}),
+      });
+    };
+
+    try {
+      assertSafePluginName(name, "plugin name");
+      const pluginsRoot = join(deps.root, ".warpcode", "plugins");
+      const manifestPath = join(pluginsRoot, name, "plugin.json");
+      if (!existsSync(manifestPath)) {
+        emitResult(
+          false,
+          [
+            {
+              file: "",
+              line: 0,
+              column: 0,
+              text: `file 插件 "${name}" 缺少清单：plugin.json 不存在`,
+              target: "host",
+            },
+          ],
+          [],
+          {},
+        );
+        return;
+      }
+
+      let manifest: PluginManifest;
+      try {
+        manifest = parsePluginManifest(readFileSync(manifestPath, "utf8"));
+      } catch (error) {
+        emitResult(
+          false,
+          [
+            {
+              file: "plugin.json",
+              line: 0,
+              column: 0,
+              text: error instanceof Error ? error.message : String(error),
+              target: "host",
+            },
+          ],
+          [],
+          {},
+        );
+        return;
+      }
+
+      const pluginDir = join(pluginsRoot, name);
+      const diagnostics: BuildDiagnostic[] = [];
+      const targets: Array<"host" | "client"> = [];
+      const outfiles: { host?: string; client?: string } = {};
+
+      try {
+        const hostEntry = resolvePluginFile(pluginsRoot, name, manifest.entry ?? "index.ts");
+        const hostArtifact = await buildPlugin({ name, entry: hostEntry, cacheDir });
+        outfiles.host = hostArtifact.outfile;
+        targets.push("host");
+      } catch (error) {
+        diagnostics.push(...normalizeBuildDiagnostics(error, pluginDir, "host"));
+      }
+
+      if (manifest.clientEntry !== undefined) {
+        try {
+          const clientEntry = resolvePluginFile(pluginsRoot, name, manifest.clientEntry);
+          const clientArtifact = await buildClientPlugin({ name, entry: clientEntry, cacheDir });
+          outfiles.client = clientArtifact.outfile;
+          targets.push("client");
+        } catch (error) {
+          diagnostics.push(...normalizeBuildDiagnostics(error, pluginDir, "client"));
+        }
+      }
+
+      emitResult(diagnostics.length === 0, diagnostics, targets, outfiles);
+    } catch (error) {
+      // 兜底：名字非法、路径穿越等在构建之前就抛出的错误，仍按 requestId 回程，不留悬挂等待。
+      emitResult(
+        false,
+        [
+          {
+            file: "",
+            line: 0,
+            column: 0,
+            text: error instanceof Error ? error.message : String(error),
+            target: "host",
+          },
+        ],
+        [],
+        {},
+      );
+    }
+  }
+
+  /**
+   * 同名变更的统一排队入口：mount/unmount/reload 共用一条 per-name 链，
+   * 保证同一插件的状态变更严格按调用序串行，不同插件之间不互斥。
+   */
+  function chainByName(name: string, action: () => Promise<void>): Promise<void> {
+    const previous = reloadChains.get(name) ?? Promise.resolve();
+    const current = previous.then(action);
+    // 入链的版本吞掉拒绝：链只负责串行化，不负责传播错误；
+    // 返回给调用方的 current 保留原始 rejection。
+    const swallowed = current.catch(() => {});
+    reloadChains.set(name, swallowed);
+    return current.finally(() => {
+      // 只清理自己这一环：期间若有更新的动作入链，map 里已不是 swallowed，不能删。
+      if (reloadChains.get(name) === swallowed) reloadChains.delete(name);
+    });
   }
 
   const loader: PluginLoaderZang = {
     async loadAssembly() {
       const manifest = readAssembly();
       for (const entry of manifest.plugins) {
-        if (entry.enabled === false) continue; // 清单存在但本次装配跳过，不产生任何事件。
         // 先尽力解析名字，让失败事件能带上 name；ref 本身非法时 name 缺省（契约允许）。
         let name: string | undefined;
         try {
-          name = parseRef(entry.ref, "assembly.jsonc.plugins[].ref").name;
+          const parsed = parseRef(entry.ref, "assembly.jsonc.plugins[].ref");
+          name = parsed.name;
+          // β3：全条目先登记再跳过 disabled——描述符是 mount 指令的材质化地址，
+          // 登记不改变运行态（mounted 保留既有值，启动期必然是 false）。
+          const existing = descriptors.get(name);
+          descriptors.set(name, {
+            ref: entry.ref,
+            kind: parsed.kind,
+            name,
+            mounted: existing?.mounted ?? false,
+          });
+          if (entry.enabled === false) continue; // 清单存在但本次装配跳过，不产生任何事件。
           await loadEntry(entry);
         } catch (error) {
           projection.emit("pluginLoadError", {
             ...(name !== undefined ? { name } : {}),
             message: formatLoadError(error),
+            // 构建类失败带结构化诊断，工作室可直接跳位；其他失败不带该可选字段。
+            ...(error instanceof PluginBuildError ? { diagnostics: error.diagnostics } : {}),
           });
         }
       }
     },
 
     reload(name) {
-      const previous = reloadChains.get(name) ?? Promise.resolve();
-      const current = previous.then(() => doReload(name));
-      // 入链的版本吞掉拒绝：链只负责串行化，不负责传播错误；
-      // 返回给调用方的 current 保留原始 rejection。
-      const swallowed = current.catch(() => {});
-      reloadChains.set(name, swallowed);
-      return current.finally(() => {
-        // 只清理自己这一环：期间若有更新的 reload 入链，map 里已不是 swallowed，不能删。
-        if (reloadChains.get(name) === swallowed) reloadChains.delete(name);
-      });
+      return chainByName(name, () => doReload(name));
+    },
+
+    mount(name) {
+      return chainByName(name, () => doMount(name));
+    },
+
+    unmount(name) {
+      return chainByName(name, () => doUnmount(name));
+    },
+
+    checkBuild(name, requestId) {
+      // 只读探测不改挂载态，不进 per-name 变更链；mtime 缓存文件名天然隔离并发构建。
+      return doCheckBuild(name, requestId);
     },
 
     async disposeAll() {
@@ -342,6 +629,21 @@ export function createLoaderPlugin(deps: LoaderDeps): Plugin {
     return parseAssemblyManifest(readFileSync(assemblyPath, "utf8"), assemblyPath);
   }
 
+  // β3 文件面脏腑：与 loader 同插件、共享 root/cacheDir/assemblyPath 三个闭包路径。
+  // 挂载态以回调形式注入（查 mountedObjects 表），workspace 因此不持有也无法改动装载状态。
+  const workspace: PluginWorkspaceZang = createPluginWorkspace({
+    root: deps.root,
+    cacheDir,
+    assemblyPath,
+    isMounted: (name) => mountedObjects.has(name),
+    // 有效装配真相单点：readAssembly 的"无清单回退默认人体"规则不允许在
+    // workspace 里复制第二份；implicit 即"磁盘上没有清单文件"这一事实。
+    readEffectiveAssembly: () => ({
+      manifest: readAssembly(),
+      implicit: !existsSync(assemblyPath),
+    }),
+  });
+
   return {
     name: "plugin-loader",
     setup(ctx) {
@@ -350,26 +652,53 @@ export function createLoaderPlugin(deps: LoaderDeps): Plugin {
       ctx.service("permission", () => deps.permission);
       // 编排脏腑：无 inject，运行期经闭包直接持有 kernel 与各路径。
       ctx.service("pluginLoader", () => loader);
+      // β3 浏览器工作室的文件面：CRUD/脚手架/删除/构件查询，内层自带路径两段锁定。
+      ctx.service("pluginWorkspace", () => workspace);
     },
   };
 }
 
 /**
- * 把装载失败统一成可展示文本。esbuild BuildFailure 带结构化 errors 数组，
- * 优先展开成 file:line:column 文本，保证 REPL 与测试能断言诊断内容。
+ * 构建类装载失败（β3）：在 esbuild BuildFailure 抛出点就归一化为结构化诊断，
+ * 让 loadAssembly 的 pluginLoadError 事件与 reload/mount 的 rejection 同源——
+ * 全系统只有 normalizeBuildDiagnostics 一个 esbuild 错误解析点。
+ */
+class PluginBuildError extends Error {
+  readonly diagnostics: BuildDiagnostic[];
+
+  constructor(diagnostics: BuildDiagnostic[], cause: unknown) {
+    super(formatDiagnosticText(diagnostics));
+    this.name = "PluginBuildError";
+    this.cause = cause;
+    this.diagnostics = diagnostics;
+  }
+}
+
+/** 把归一化诊断拼成单行文本：有定位给 file:line:column 前缀，无定位只留文本。 */
+function formatDiagnosticText(diagnostics: BuildDiagnostic[]): string {
+  return diagnostics
+    .map((d) => {
+      const loc = d.file !== "" || d.line > 0 ? `${d.file}:${d.line}:${d.column}: ` : "";
+      return `${loc}${d.text}`;
+    })
+    .join("; ");
+}
+
+/** 构建失败的统一包装点：target 标签由调用方按 host/client 两半分别传入。 */
+function toPluginBuildError(
+  error: unknown,
+  pluginDir: string,
+  target: "host" | "client",
+): PluginBuildError {
+  return new PluginBuildError(normalizeBuildDiagnostics(error, pluginDir, target), error);
+}
+
+/**
+ * 把装载失败统一成可展示文本。β3 起构建错误已在抛出点包成 PluginBuildError
+ * （message 即归一化单行诊断），这里退化为 Error 的薄包装，
+ * 非 Error 值做 String 兜底，保证投影消息永远是字符串。
  */
 function formatLoadError(error: unknown): string {
-  if (error instanceof Error) {
-    const failures = (error as { errors?: Array<{ text: string; location?: { file: string; line: number; column: number } }> }).errors;
-    if (Array.isArray(failures) && failures.length > 0) {
-      return failures
-        .map((f) => {
-          const loc = f.location ? `${f.location.file}:${f.location.line}:${f.location.column}: ` : "";
-          return `${loc}${f.text}`;
-        })
-        .join("; ");
-    }
-    return error.message;
-  }
+  if (error instanceof Error) return error.message;
   return String(error);
 }

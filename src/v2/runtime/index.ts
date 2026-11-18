@@ -6,7 +6,7 @@
  *   → loader.loadAssembly() 单轨装配全部业务插件 → 挂指令路由表 → 返回 carrier。
  * 全程不碰 v1 runtime；v1 叶子能力只经 core-zang 窄包装进入人体。
  */
-import { createKernel, Kernel, TypedEventBus } from "../kernel/index.js";
+import { createKernel, Kernel, ServiceNotFoundError, TypedEventBus } from "../kernel/index.js";
 import type { Plugin } from "../kernel/index.js";
 import type {
   Carrier,
@@ -23,6 +23,14 @@ import {
   createLoaderPlugin,
   type PluginLoaderZang,
 } from "../plugins/loader/index.js";
+import type {
+  AssemblyDirectoryEntry,
+  ClientArtifact,
+  PluginFileContent,
+  PluginFileNode,
+  PluginWorkspaceZang,
+  ScaffoldResult,
+} from "../plugins/loader/workspace.js";
 import type { PermissionRequester } from "../plugins/loader/trust.js";
 import type { TurnRunnerZang } from "../plugins/turn-runner/index.js";
 import type { ConfigZang } from "../plugins/core-zang/config.js";
@@ -46,6 +54,17 @@ export type { Carrier } from "../contract/carrier.js";
 export type { RuntimeCommand, PermissionResponse } from "../contract/commands.js";
 export type { PermissionPrompt, PermissionRequester } from "../plugins/loader/trust.js";
 export type { TurnState } from "../kernel/index.js";
+// β3 文件面类型经 barrel 再导出：server 半受边界规则五 a 限制看不见 loader 内部，
+// 只能从这里取路由依赖的形状；常量同源再导出，HTTP body 上限与脏腑 1MiB 永不漂移。
+export type {
+  PluginWorkspaceZang,
+  AssemblyDirectoryEntry,
+  PluginFileNode,
+  PluginFileContent,
+  ScaffoldResult,
+  ClientArtifact,
+} from "../plugins/loader/workspace.js";
+export { MAX_PLUGIN_FILE_BYTES } from "../plugins/loader/workspace.js";
 
 export interface CreateV2RuntimeOptions {
   /** 工作区根；缺省 process.cwd()。 */
@@ -82,6 +101,15 @@ export interface CreateV2RuntimeOptions {
    * 不传时缺省由带 5 分钟超时、走投影回路的 PermissionGate 承担（面向 β2 HTTP/WS 载体）。
    */
   permissionRequester?: PermissionRequester;
+  /**
+   * 延迟初始装配：工厂返回前不跑 loadAssembly，改由宿主在合适时机调
+   * runtime.assembleInitial()。仅 web serve 使用——HTTP/WS 必须先监听，
+   * 启动期的插件信任询问才有浏览器回路可应答；否则未信任 file 插件会让
+   * loadAssembly 挂在 PermissionGate 上，而网关的 5 分钟超时定时器是 unref 的，
+   * 事件循环零句柄 → 进程在 server 监听前静默 exit 0（启动死锁）。
+   * REPL 不传（即时装配，readline 句柄保活且能直接应答）。
+   */
+  deferInitialAssembly?: boolean;
 }
 
 /**
@@ -100,11 +128,36 @@ export type RingReplay =
       events: RingEvent[];
     };
 
+/**
+ * β3 文件面门面（spec §6.2）：server REST 路由的唯一依赖形状。
+ * 方法与脏腑同名但全部 async 化——脏腑自身是同步 FS 逻辑，门面只做转发与错误归一化，
+ * 不重新实现任何路径/文件逻辑（两层锁定的内层在脏腑里，HTTP 路由是外层）。
+ */
+export type V2PluginWorkspace = {
+  /** 装配名录（β3 偏差 5：工作室文件树的插件目录，含未挂载/禁用条目）。 */
+  listAssembly(): Promise<AssemblyDirectoryEntry[]>;
+  /** 有效装配名录：清单缺失时回退默认人体并标 implicit，工作室文件树用它显形内置件。 */
+  listEffectiveAssembly(): Promise<AssemblyDirectoryEntry[]>;
+  listFiles(name: string): Promise<PluginFileNode[]>;
+  readFile(name: string, rel: string): Promise<PluginFileContent>;
+  writeFile(
+    name: string,
+    rel: string,
+    content: string,
+  ): Promise<{ path: string; bytes: number }>;
+  deleteFile(name: string, rel: string): Promise<{ ok: true }>;
+  scaffold(name: string, template: string): Promise<ScaffoldResult>;
+  removePlugin(name: string): Promise<{ ok: true }>;
+  getClientArtifact(name: string): Promise<ClientArtifact | undefined>;
+};
+
 export interface V2Runtime {
   /** 传输中立入口：指令进、事件出。 */
   carrier: Carrier;
   /** 内核句柄；契约上标注"测试用"，场景断言与观控需要时可读。 */
   kernel: Kernel;
+  /** β3 浏览器工作室文件面：loader 插件注册的第四 service key 的 async 门面。 */
+  pluginWorkspace: V2PluginWorkspace;
   /**
    * 环切片只读门面：供 web server 半在不触碰内核/脏腑内部路径的前提下取环形帧
    *（边界规则五 a 只许 server 依赖本 barrel）。同步方法——hub 的总线 drain 在
@@ -114,6 +167,12 @@ export interface V2Runtime {
   replayRing(afterSeq: number): RingReplay;
   /** 逆序关闭全部插件与网关；REPL 退出前必须 await。 */
   dispose(): Promise<void>;
+  /**
+   * 启动期装配（loadAssembly + 观测预热）。即时模式下工厂返回前已完成，调用是幂等
+   * no-op；deferInitialAssembly 模式下由宿主在 HTTP 监听就位后调用，重复调用复用
+   * 同一个装配 Promise，不会触发两遍 loadAssembly。
+   */
+  assembleInitial(): Promise<void>;
 }
 
 /**
@@ -123,6 +182,25 @@ export interface V2Runtime {
 export async function createV2Runtime(options: CreateV2RuntimeOptions = {}): Promise<V2Runtime> {
   const root = options.root ?? process.cwd();
   const kernel = createKernel();
+
+  // 观测脏腑事件驱动预热：logger/debug 一注册即构造，不等 loadAssembly 走完。
+  // 为什么需要它：web serve 的延迟装配下，未信任 file 插件会让 loadAssembly 挂在
+  // 信任门上，而原"装配完成后统一 preheat"在那之前永远跑不到——debug 未 active 时
+  // locator.try 返 undefined，ws-hub 的环回放恒为 available:false，启动期事件
+  // （含信任问句本身）全部不可回放，后连上的浏览器看不到信任卡。
+  kernel.events.subscribe("service:registered", ({ key }) => {
+    if (key !== "logger" && key !== "debug") return;
+    void kernel.preheat("logger", "debug").catch((error: unknown) => {
+      // logger 先于 debug 注册（同一 setup 内两次 service 调用），logger 事件触发时
+      // debug 可能尚未登记：缺件是预期竞态，等 debug 自己的注册事件再试一次。
+      if (error instanceof ServiceNotFoundError) return;
+      kernel.events.emit("kernel:error", {
+        error,
+        context: "runtime:observability-preheat",
+      });
+    });
+  });
+
   const projection: ProjectionBus = new TypedEventBus<ProjectionEvents>();
   // 生产缺省：带超时/abort 兜底的真实网关；测试可经 permissionRequester 接缝换脚本替身。
   const permissionGate = new PermissionGate(projection);
@@ -160,23 +238,58 @@ export async function createV2Runtime(options: CreateV2RuntimeOptions = {}): Pro
 
   // loader 自身不参与热替换（不在装配清单里），脏腑引用启动时取一次即可；
   // turnRunner/config 等业务脏腑可被 reload 替换，路由里每次现取现快照。
-  await kernel.preheat("pluginLoader");
+  // 两个 key 同属 loader 插件，一次 preheat 同时构造，一个快照取出。
+  await kernel.preheat("pluginLoader", "pluginWorkspace");
   const loaderSnap = kernel.snapshot();
   let pluginLoader: PluginLoaderZang;
+  let workspaceZang: PluginWorkspaceZang;
   try {
     pluginLoader = loaderSnap.zang.pluginLoader as PluginLoaderZang;
+    workspaceZang = loaderSnap.zang.pluginWorkspace as PluginWorkspaceZang;
   } finally {
     loaderSnap.release();
   }
 
-  await pluginLoader.loadAssembly();
+  // 文件面 async 门面：方法体只做转发，sync throw 经 async 函数自动收成 rejection，
+  // server 路由按 error.name 映射状态码，不需要在路由里 try/catch 同步/异步两套。
+  const pluginWorkspace: V2PluginWorkspace = {
+    listAssembly: async () => workspaceZang.listAssembly(),
+    listEffectiveAssembly: async () => workspaceZang.listEffectiveAssembly(),
+    listFiles: async (name) => workspaceZang.listFiles(name),
+    readFile: async (name, rel) => workspaceZang.readFile(name, rel),
+    writeFile: async (name, rel, content) => workspaceZang.writeFile(name, rel, content),
+    deleteFile: async (name, rel) => workspaceZang.deleteFile(name, rel),
+    scaffold: async (name, template) => workspaceZang.scaffold(name, template),
+    removePlugin: async (name) => workspaceZang.removePlugin(name),
+    getClientArtifact: async (name) => workspaceZang.getClientArtifact(name),
+  };
 
-  // 观测脏腑启动预热：默认装配含 observability，提前构造让环形订阅从第一个 turn 起
-  // 完整留痕、文件 sink 就位。自定义装配卸掉该插件时 serviceKeys 双守卫静默跳过——
-  // 与 dispatch 的 debugQuery/eventsReplay 缺席分支同构，"无观测人体"是合法装配形态。
-  const serviceKeys = kernel.serviceKeys();
-  if (serviceKeys.includes("logger") && serviceKeys.includes("debug")) {
-    await kernel.preheat("logger", "debug");
+  /**
+   * 启动期装配闭包（loadAssembly + 观测预热），幂等且只跑一次。
+   * 即时模式（REPL/测试）工厂内直接 await；延迟模式（web serve）经 runtime 方法暴露，
+   * 由宿主在 HTTP/WS 监听就位后再启动——信任询问挂起期间监听 socket 本身钉住事件循环，
+   * 浏览器还能经 ring 回放收到启动期 permissionRequested 帧并应答。
+   */
+  let initialAssembly: Promise<void> | undefined;
+  function runInitialAssembly(): Promise<void> {
+    if (!initialAssembly) {
+      initialAssembly = (async () => {
+        await pluginLoader.loadAssembly();
+
+        // 观测脏腑启动预热：默认装配含 observability，提前构造让环形订阅从第一个 turn 起
+        // 完整留痕、文件 sink 就位。自定义装配卸掉该插件时 serviceKeys 双守卫静默跳过——
+        // 与 dispatch 的 debugQuery/eventsReplay 缺席分支同构，"无观测人体"是合法装配形态。
+        const serviceKeys = kernel.serviceKeys();
+        if (serviceKeys.includes("logger") && serviceKeys.includes("debug")) {
+          await kernel.preheat("logger", "debug");
+        }
+      })();
+    }
+    return initialAssembly;
+  }
+
+  if (!options.deferInitialAssembly) {
+    await runInitialAssembly();
   }
 
   /**
@@ -220,6 +333,34 @@ export async function createV2Runtime(options: CreateV2RuntimeOptions = {}): Pro
       case "pluginsReload":
         await pluginLoader.reload(command.name);
         return;
+      // —— β3 生命周期写指令：与 commands.ts 的 kind 同提交，switch 无 default ——
+      case "pluginsMount":
+        // 失败走 carrier rejection（HTTP 映 4xx/500）；成功效果由 pluginLoaded 投影交代。
+        await pluginLoader.mount(command.name);
+        return;
+      case "pluginsUnmount":
+        await pluginLoader.unmount(command.name);
+        return;
+      case "pluginsBuild":
+        // checkBuild 自身不抛——诊断全部收敛进 pluginBuildResult 事件按 requestId 回程。
+        await pluginLoader.checkBuild(command.name, command.requestId);
+        return;
+      case "configNamespaces": {
+        await kernel.preheat("config");
+        const snap = kernel.snapshot();
+        try {
+          const config = snap.zang.config as ConfigZang;
+          // 复用 configResult 信封：namespaces 可选字段只在本指令应答里出现。
+          projection.emit("configResult", {
+            requestId: command.requestId,
+            values: {},
+            namespaces: config.namespaces(),
+          });
+        } finally {
+          snap.release();
+        }
+        return;
+      }
       case "configGet": {
         await kernel.preheat("config");
         const snap = kernel.snapshot();
@@ -300,6 +441,7 @@ export async function createV2Runtime(options: CreateV2RuntimeOptions = {}): Pro
   return {
     carrier,
     kernel,
+    pluginWorkspace,
     replayRing(afterSeq) {
       // serviceKeys 守卫：观测插件可卸载，缺席是合法装配形态，回 available:false。
       if (!kernel.serviceKeys().includes("debug")) return { available: false };
@@ -330,6 +472,9 @@ export async function createV2Runtime(options: CreateV2RuntimeOptions = {}): Pro
       await pluginLoader.disposeAll();
       await kernel.unmount(loaderPlugin);
       permissionGate.dispose();
+    },
+    assembleInitial() {
+      return runInitialAssembly();
     },
   };
 }

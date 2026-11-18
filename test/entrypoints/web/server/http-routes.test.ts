@@ -130,13 +130,18 @@ describe("v2 web Host/Origin 围栏纯函数", () => {
 });
 
 describe("v2 web validateCommand 白名单", () => {
-  it("九种合法指令全部窄化通过（含无字段指令与任意 value）", () => {
+  it("十三种合法指令全部窄化通过（含无字段指令与任意 value）", () => {
     const valid: unknown[] = [
       { kind: "sendUserMessage", text: "你好" },
       { kind: "abortTurn" },
       { kind: "respondPermission", requestId: "p1", response: "allow-once" },
       { kind: "pluginsList", requestId: "r1" },
       { kind: "pluginsReload", name: "diy" },
+      // β3 生命周期四指令：与 runtime dispatch case 同提交，缺字段要在下面的矩阵里被拦。
+      { kind: "pluginsMount", name: "diy" },
+      { kind: "pluginsUnmount", name: "diy" },
+      { kind: "pluginsBuild", requestId: "r5", name: "diy" },
+      { kind: "configNamespaces", requestId: "r6" },
       { kind: "configGet", requestId: "r2", namespace: "observability" },
       { kind: "configSet", namespace: "observability", key: "ringSize", value: { nested: [1, 2] } },
       { kind: "debugQuery", requestId: "r3", query: "timeline" },
@@ -145,6 +150,19 @@ describe("v2 web validateCommand 白名单", () => {
     for (const command of valid) {
       expect(() => validateCommand(command)).not.toThrow();
     }
+  });
+
+  it("β3 新指令缺必备字段同样按形状错误拦下", () => {
+    expect(() => validateCommand({ kind: "pluginsMount" })).toThrow(/name 必须是 string/);
+    expect(() => validateCommand({ kind: "pluginsBuild", requestId: "r" })).toThrow(
+      /name 必须是 string/,
+    );
+    expect(() => validateCommand({ kind: "pluginsBuild", name: "diy" })).toThrow(
+      /requestId 必须是 string/,
+    );
+    expect(() => validateCommand({ kind: "configNamespaces" })).toThrow(
+      /requestId 必须是 string/,
+    );
   });
 
   it("非对象/数组/null 直接 400 形状错误", () => {

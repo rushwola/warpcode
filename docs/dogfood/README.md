@@ -29,3 +29,4 @@
 | [v2.0-alpha2-base.md](v2.0-alpha2-base.md) | v2.0-α2 base 装配（loader / runtime / headless REPL） | [stages/v2.0-alpha2-base.md](../stages/v2.0-alpha2-base.md) |
 | [v2.0-alpha3-tool-meridian.md](v2.0-alpha3-tool-meridian.md) | v2.0-α3 工具脉（做功回路 / 权限三态 / DIY 工具） | [stages/v2.0-alpha3-tool-meridian.md](../stages/v2.0-alpha3-tool-meridian.md) |
 | [v2.0-beta2-observability.md](v2.0-beta2-observability.md) | v2.0-β2 观测与调试（HTTP/WS carrier / web 最小壳 / 观测三面） | [stages/v2.0-beta2-observability.md](../stages/v2.0-beta2-observability.md) |
+| [v2.0-beta3-browser-programming.md](v2.0-beta3-browser-programming.md) | v2.0-β3 浏览器编程（工作室闭环 / 沙箱 iframe / 七路由 / 信任重询） | [stages/v2.0-beta3-browser-programming.md](../stages/v2.0-beta3-browser-programming.md) |

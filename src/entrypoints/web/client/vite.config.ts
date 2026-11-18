@@ -28,13 +28,10 @@ export default defineConfig({
     port: 5317,
     strictPort: true,
     proxy: {
-      // 指令通道：HTTP POST。
-      "/api/commands": {
-        target: "http://127.0.0.1:4317",
-        changeOrigin: false,
-      },
-      // 事件通道：下行 WebSocket，ws:true 让 Vite 代理 Upgrade 握手。
-      "/api/events": {
+      // β3 起单一前缀覆盖全部 /api 面：指令 POST、事件 WS、插件文件面七路由与构件流。
+      // ws:true 只对 Upgrade 握手生效，普通 HTTP 请求走同一 target 的常规代理，互不干扰。
+      // 不逐路径枚举：新增 /api 路由（如 β3 的 /api/plugin-files）零配置可达，少一个漏代理窗口。
+      "/api": {
         target: "http://127.0.0.1:4317",
         ws: true,
         changeOrigin: false,

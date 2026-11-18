@@ -15,14 +15,37 @@ import {
   clearPluginSlotsForTests,
   registerPluginSlot,
 } from "../../../../src/entrypoints/web/client/src/lib/plugin-slots.js";
+import { PluginFilesClient } from "../../../../src/entrypoints/web/client/lib/plugin-files-client.js";
+import { FilesClientContext } from "../../../../src/entrypoints/web/client/src/views/studio/studio-client-context.js";
 import { UiFakeCarrier } from "./support/fake-carrier.js";
+
+/**
+ * 装配视图挂载即拉 REST 名录（β3 M4 起 AssemblyView 消费 FilesClient）。
+ * app 冒烟不验证文件面行为（归 studio/assembly 两个专用冒烟），只给空名录最小桩，
+ * 让装配树在缺观测人体等既有用例里继续走自己的空态分支而不被 Provider 缺失炸掉。
+ */
+const stubFilesFetch = (async (input: unknown): Promise<Response> => {
+  const url = new URL(String(input));
+  if (url.pathname === "/api/plugins") {
+    return { status: 200, async json() { return { plugins: [] }; } } as unknown as Response;
+  }
+  return {
+    status: 404,
+    async json() {
+      return { error: { name: "NotFoundError", message: "app 冒烟桩无此路由" } };
+    },
+  } as unknown as Response;
+}) as typeof fetch;
 
 function renderApp(): { store: ClientStore; carrier: UiFakeCarrier } {
   const carrier = new UiFakeCarrier();
   const store = new ClientStore(carrier);
+  const filesClient = new PluginFilesClient("http://127.0.0.1:4317", { fetchImpl: stubFilesFetch });
   render(
     <StrictMode>
-      <App store={store} />
+      <FilesClientContext.Provider value={filesClient}>
+        <App store={store} />
+      </FilesClientContext.Provider>
     </StrictMode>,
   );
   return { store, carrier };
@@ -48,10 +71,10 @@ afterEach(() => {
 });
 
 describe("v2 web client 冒烟：壳与空态", () => {
-  it("首渲染显示欢迎态与四个导航，StrictMode 双挂载不炸", () => {
+  it("首渲染显示欢迎态与五个导航，StrictMode 双挂载不炸", () => {
     renderApp();
     expect(screen.getByText(/Warpcode v2 · 经络观测台/)).toBeTruthy();
-    for (const label of ["对话", "事件流", "时间线", "装配树"]) {
+    for (const label of ["对话", "事件流", "时间线", "装配树", "部件"]) {
       expect(screen.getByRole("button", { name: new RegExp(label) })).toBeTruthy();
     }
   });

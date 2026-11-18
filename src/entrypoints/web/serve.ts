@@ -47,7 +47,14 @@ export async function runWebServe(options: RunServeOptions = {}): Promise<number
   const root = options.root ?? process.cwd();
   const port = parsePort(options.args ?? []);
 
-  const runtime: V2Runtime = await createV2Runtime({ root });
+  // 延迟初始装配：先让 runtime 的机制件（loader/网关/carrier）就位但不跑 loadAssembly，
+  // 等 HTTP/WS 监听起来之后再装配业务插件。否则未信任的 file 插件会在监听前把
+  // loadAssembly 挂在信任门上——PermissionGate 的超时定时器 unref 不续命，事件循环
+  // 零句柄导致进程静默 exit 0，而浏览器又连不上一个尚未监听的端口去应答（启动死锁）。
+  const runtime: V2Runtime = await createV2Runtime({
+    root,
+    deferInitialAssembly: true,
+  });
   let server: WebServerHandle | undefined;
   let shuttingDown = false;
 
@@ -88,5 +95,15 @@ export async function runWebServe(options: RunServeOptions = {}): Promise<number
       "",
     ].join("\n"),
   );
+
+  // 监听已就位：启动期信任询问经投影环留存，浏览器连上后由 ring 回放弹出信任卡，
+  // 用户应答前 loadAssembly 挂起也没关系——监听 socket 钉住事件循环，进程不会排空。
+  // 硬失败（清单语法错误等）loud fail：与即时模式同为 exit 1，只是发生在监听之后。
+  void runtime.assembleInitial().catch((error: unknown) => {
+    process.stderr.write(
+      `初始装配失败：${error instanceof Error ? error.message : String(error)}\n`,
+    );
+    process.exit(1);
+  });
   return 0;
 }

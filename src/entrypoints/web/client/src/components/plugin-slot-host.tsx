@@ -4,7 +4,10 @@
  * β2 注册表没有任何生产注册方，故本组件在产品形态下渲染空——它存在的意义是
  * 证明"信封 → 注册表 → 渲染"这条缝是通的（vitest 测试生产者 + 测试渲染器）。
  * 未注册插件的信封静默不渲染，完整留痕仍在事件 tail 与 state.pluginEvents。
- * β3 的 iframe 沙箱接入点就是这里，届时替换渲染器实现即可，数据通道不变。
+ *
+ * β3 落地调整：沙箱 iframe 宿主没有改写本组件，而是独立成 iframe-host.tsx 落位
+ * 右抽屉「插件」tab（spec §7.2）——一方内置可信组件走注册表、不付沙箱税的 β4
+ * slot 系统仍以本文件为接入点，两条渲染路径各司其职，chat-view 挂点保持不动。
  */
 import { useStore } from "../store-context.js";
 import { useClientState } from "../lib/use-store.js";

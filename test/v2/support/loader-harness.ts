@@ -16,6 +16,7 @@ import {
   createLoaderPlugin,
   type PluginLoaderZang,
 } from "../../../src/v2/plugins/loader/index.js";
+import type { PluginWorkspaceZang } from "../../../src/v2/plugins/loader/workspace.js";
 import type {
   PermissionPrompt,
   PermissionRequester,
@@ -50,6 +51,8 @@ export interface LoaderHarness {
   projection: ProjectionBus;
   permission: ScriptedPermission;
   loader: PluginLoaderZang;
+  /** β3 文件面脏腑（与 loader 同插件注册的第四个 service key）。 */
+  workspace: PluginWorkspaceZang;
   /** loader 自己的 Plugin 对象，cleanup 时按身份 unmount。 */
   loaderPlugin: Plugin;
   cleanup(): Promise<void>;
@@ -85,11 +88,14 @@ export async function makeLoaderHarness(options: MakeLoaderOptions): Promise<Loa
 
   // 宿主级 mount：loader 是唯一的宿主例外，测试与 createV2Runtime 走同一条装配路径。
   await kernel.mount(loaderPlugin);
-  await kernel.preheat("pluginLoader");
+  // 两个脏腑 key 同插件注册，一次 preheat 把两个 service 都实例化。
+  await kernel.preheat("pluginLoader", "pluginWorkspace");
   const snap = kernel.snapshot();
   let loader: PluginLoaderZang;
+  let workspace: PluginWorkspaceZang;
   try {
     loader = snap.zang.pluginLoader as PluginLoaderZang;
+    workspace = snap.zang.pluginWorkspace as PluginWorkspaceZang;
   } finally {
     snap.release();
   }
@@ -99,6 +105,7 @@ export async function makeLoaderHarness(options: MakeLoaderOptions): Promise<Loa
     projection,
     permission,
     loader,
+    workspace,
     loaderPlugin,
     async cleanup() {
       await kernel.unmount(loaderPlugin).catch(() => {});
@@ -126,6 +133,41 @@ export default plugin;
 export const BROKEN_PLUGIN_FILES: Record<string, string> = {
   "plugin.json": JSON.stringify({ name: "broken-plugin", entry: "index.ts" }),
   "index.ts": "const broken = (;\n",
+};
+
+/**
+ * β3 双半插件 fixture：host 半是最小合法 Plugin，client 半带一个本地相对导入，
+ * 用来验证 browser 平台默认全打包（greet 必须被打进同一个 .mjs）。
+ * client 半刻意不碰 DOM，保证 node 环境下也能被 esbuild 正常构建与断言。
+ */
+export const OK_CLIENT_PLUGIN_FILES: Record<string, string> = {
+  "plugin.json": JSON.stringify(
+    {
+      name: "ok-client-plugin",
+      version: "0.0.1",
+      entry: "index.ts",
+      clientEntry: "client/index.tsx",
+    },
+    null,
+    2,
+  ),
+  "index.ts": `import type { Plugin } from "warpcode/kernel-types";
+const plugin: Plugin = {
+  name: "ok-client-plugin",
+  setup() {},
+};
+export default plugin;
+`,
+  // .js 后缀指向 .ts 源文件是 TS 的标准解析约定，esbuild 打包时正常解析。
+  "client/index.tsx": `import { greet } from "./greet.js";
+export function mountClient(): string {
+  return greet("ok-client-plugin");
+}
+`,
+  "client/greet.ts": `export function greet(name: string): string {
+  return \`hello \${name}\`;
+}
+`,
 };
 
 /**

@@ -16,7 +16,9 @@ import {
   TAIL_LIMIT,
   type AssistantBlock,
   type AssistantChatMessage,
+  type BuildResultView,
   type ChatMessage,
+  type ClientPluginEntry,
   type UserChatMessage,
   type ClientAction,
   type ClientState,
@@ -24,7 +26,12 @@ import {
   type PluginEnvelope,
   type ToolCallView,
 } from "./state.js";
-import type { DebugSnapshot, WireTurnState, WireUsage } from "./contract.js";
+import type {
+  BuildDiagnostic,
+  DebugSnapshot,
+  WireTurnState,
+  WireUsage,
+} from "./contract.js";
 
 /** 安全收窄助手：只认普通对象，数组/null 不算。 */
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -32,6 +39,33 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
     return value as Record<string, unknown>;
   }
   return undefined;
+}
+
+/**
+ * 窄化单条构建诊断；坏条目返回 undefined 由上层过滤。
+ * 诊断要直接喂给 CodeMirror lint 装饰，坏数据宁可丢也不许进编辑器管线。
+ */
+function narrowBuildDiagnostic(value: unknown): BuildDiagnostic | undefined {
+  const record = asRecord(value);
+  if (
+    !record ||
+    typeof record.file !== "string" ||
+    typeof record.line !== "number" ||
+    typeof record.column !== "number" ||
+    typeof record.text !== "string" ||
+    (record.target !== "host" && record.target !== "client")
+  ) {
+    return undefined;
+  }
+  return {
+    file: record.file,
+    line: record.line,
+    column: record.column,
+    text: record.text,
+    target: record.target,
+    ...(typeof record.length === "number" ? { length: record.length } : {}),
+    ...(typeof record.lineText === "string" ? { lineText: record.lineText } : {}),
+  };
 }
 
 /** tail 入列：超限时丢最老行，保持近 TAIL_LIMIT 行。 */
@@ -318,6 +352,80 @@ function foldFrame(
       return { ...tailed, timelines };
     }
 
+    case "pluginBuildResult": {
+      const data = asRecord(payload);
+      if (
+        !data ||
+        typeof data.requestId !== "string" ||
+        typeof data.name !== "string" ||
+        typeof data.ok !== "boolean" ||
+        !Array.isArray(data.diagnostics) ||
+        !Array.isArray(data.targets)
+      ) {
+        return tailed;
+      }
+      const diagnostics = data.diagnostics
+        .map(narrowBuildDiagnostic)
+        .filter((item): item is BuildDiagnostic => item !== undefined);
+      const targets = data.targets.filter(
+        (target): target is "host" | "client" => target === "host" || target === "client",
+      );
+      const bytes = asRecord(data.bundleBytes);
+      const result: BuildResultView = {
+        requestId: data.requestId,
+        name: data.name,
+        ok: data.ok,
+        diagnostics,
+        targets,
+        // bundleBytes 是成功帧的可选字段：host 字节数都不是 number 时整个字段省略。
+        ...(bytes && typeof bytes.host === "number"
+          ? {
+              bundleBytes: {
+                host: bytes.host,
+                ...(typeof bytes.client === "number" ? { client: bytes.client } : {}),
+              },
+            }
+          : {}),
+      };
+      // 按插件名覆盖：同一插件多次构建只留最新一次；环回放重放也是同值覆盖，无 append 膨胀。
+      return { ...tailed, buildResults: { ...tailed.buildResults, [data.name]: result } };
+    }
+
+    case "pluginLoaded": {
+      const data = asRecord(payload);
+      if (!data || typeof data.name !== "string" || typeof data.ref !== "string") return tailed;
+      const clientRecord = asRecord(data.client);
+      if (
+        !clientRecord ||
+        typeof clientRecord.entry !== "string" ||
+        typeof clientRecord.artifactHash !== "string"
+      ) {
+        // host-only 装载（含双半 reload 成 host-only 的形态切换）：同名旧条目必须清掉，
+        // 否则 iframe 宿主会拿着失效 hash 挂一个服务端已 404 的构件。
+        if (!(data.name in tailed.clientPlugins)) return tailed;
+        const nextPlugins = { ...tailed.clientPlugins };
+        delete nextPlugins[data.name];
+        return { ...tailed, clientPlugins: nextPlugins };
+      }
+      const entry: ClientPluginEntry = {
+        name: data.name,
+        ref: data.ref,
+        client: { entry: clientRecord.entry, artifactHash: clientRecord.artifactHash },
+      };
+      // 按 name 幂等覆盖：环回放/重连同帧重放不产生重复项，是偏差 1 客户端表的安全前提。
+      return { ...tailed, clientPlugins: { ...tailed.clientPlugins, [data.name]: entry } };
+    }
+
+    case "pluginUnloaded": {
+      const data = asRecord(payload);
+      if (!data || typeof data.name !== "string") return tailed;
+      // 无条目可删时原样返回：host-only 插件的卸载不该产生无意义的 state 新引用。
+      if (!(data.name in tailed.clientPlugins)) return tailed;
+      const nextPlugins = { ...tailed.clientPlugins };
+      delete nextPlugins[data.name];
+      return { ...tailed, clientPlugins: nextPlugins };
+    }
+
     case "pluginEvent": {
       // 信封形状硬校验：插件自定义 UI 的唯一通道，坏信封不许进槽位数据源（tail 仍留痕）。
       const data = asRecord(payload);
@@ -332,8 +440,9 @@ function foldFrame(
     }
 
     default:
-      // 其余事件（segment*/meridianRun/logEntry/plugin*/config*/debugResult）
-      // 已统一进 tail，M3 不做特化折叠；装配/时间线面走快照通道取数。
+      // 其余事件（segment*/meridianRun/logEntry/pluginLoadError/pluginTrustDenied/
+      // pluginList/config*/debugResult）已统一进 tail，不做特化折叠；
+      // 装配/时间线面走快照通道取数，工作室构建结果与 client 半表在上面三个 case 折叠。
       return tailed;
   }
 }
