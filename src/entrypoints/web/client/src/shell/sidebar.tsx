@@ -1,60 +1,45 @@
 /**
- * 侧栏（spec §8.3）：品牌区 + 五导航 + 中断/reload 调试动作 + 人体状态卡。
- * 收缩态（rail 56px）只留图标，文字与状态卡隐藏——底栏有同份投影，不产生信息盲区。
+ * 侧栏（C1 信息架构重构）：品牌区 + 分两区的四视图导航 + 中断动作 + 人体状态卡。
+ *
+ * 分区依据用户角色：
+ * - 使用：功能使用者的主入口（对话）；
+ * - 创作：插件作者的工作台（部件=创作、画布=编排、装配树=运行态检查）。
+ * 观测（事件流/时间线/插件）是全局抽屉而非顶级视图，入口在底栏 StatusBar 的「观测」开关。
+ * 收缩态（rail 56px）只留图标，分区标题与状态卡隐藏——底栏有同份投影，不产生信息盲区。
  */
-import { useState } from "react";
-import { useStore } from "../store-context.js";
 import { useClientState } from "../lib/use-store.js";
 import { useRegionFontScale } from "../lib/use-settings.js";
+import { useStore } from "../store-context.js";
 import type { DrawerView, MainView } from "../lib/state.js";
 import styles from "./sidebar.module.css";
 
-/** 导航项定义：主区两项互斥切换，抽屉两项互斥 tab。 */
-const NAV_ITEMS: Array<{
+/** 主区视图项：全屏互斥切换（drawer 是附属抽屉，不在此列）。 */
+interface NavItem {
   key: string;
   icon: string;
   label: string;
   title: string;
   apply: (store: ReturnType<typeof useStore>) => void;
   isActive: (view: { main: MainView; drawer: DrawerView }) => boolean;
-}> = [
+}
+
+const USE_ITEMS: NavItem[] = [
   {
     key: "chat",
     icon: "💬",
     label: "对话",
     title: "对话流",
     apply: (store) => store.setView({ main: "chat" }),
-    isActive: (view) => view.main === "chat" && view.drawer === "closed",
+    isActive: (view) => view.main === "chat",
   },
-  {
-    key: "events",
-    icon: "📡",
-    label: "事件流",
-    title: "投影事件 tail",
-    apply: (store) => store.setView({ main: "chat", drawer: "events" }),
-    isActive: (view) => view.drawer === "events",
-  },
-  {
-    key: "timeline",
-    icon: "⏱",
-    label: "时间线",
-    title: "turn 段耗时",
-    apply: (store) => store.setView({ main: "chat", drawer: "timeline" }),
-    isActive: (view) => view.drawer === "timeline",
-  },
-  {
-    key: "assembly",
-    icon: "🫀",
-    label: "装配树",
-    title: "经络解剖图（只读）",
-    apply: (store) => store.setView({ main: "assembly", drawer: "closed" }),
-    isActive: (view) => view.main === "assembly",
-  },
+];
+
+const CREATE_ITEMS: NavItem[] = [
   {
     key: "studio",
     icon: "🧩",
     label: "部件",
-    title: "部件工作室：浏览器内编写/构建/装载插件",
+    title: "部件工作室：浏览器内编写/构建/装载插件（创作）",
     // 工作室与右抽屉可同屏（spec §8.1），故不动 drawer，只切主区。
     apply: (store) => store.setView({ main: "studio" }),
     isActive: (view) => view.main === "studio",
@@ -63,16 +48,71 @@ const NAV_ITEMS: Array<{
     key: "canvas",
     icon: "🎛",
     label: "画布",
-    title: "装配画布：拖素材、接经络、保存 bindings",
-    apply: (store) => store.setView({ main: "canvas", drawer: "closed" }),
+    title: "装配画布：接经络、保存 bindings（编排）",
+    apply: (store) => store.setView({ main: "canvas" }),
     isActive: (view) => view.main === "canvas",
   },
+  {
+    key: "assembly",
+    icon: "🫀",
+    label: "装配树",
+    title: "经络解剖图（只读，检查运行态）",
+    apply: (store) => store.setView({ main: "assembly", drawer: "closed" }),
+    isActive: (view) => view.main === "assembly",
+  },
 ];
+
+function NavButton({
+  item,
+  active,
+  onNavigate,
+}: {
+  item: NavItem;
+  active: boolean;
+  onNavigate: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      title={item.title}
+      className={`${styles.navItem} ${active ? styles.active : ""}`}
+      onClick={onNavigate}
+    >
+      <span className={styles.navIcon}>{item.icon}</span>
+      <span>{item.label}</span>
+    </button>
+  );
+}
+
+function NavGroup({
+  heading,
+  items,
+  view,
+  onNavigate,
+}: {
+  heading: string;
+  items: NavItem[];
+  view: { main: MainView; drawer: DrawerView };
+  onNavigate: (item: NavItem) => void;
+}) {
+  return (
+    <section className={styles.navGroup}>
+      <h3 className={styles.navHeading}>{heading}</h3>
+      {items.map((item) => (
+        <NavButton
+          key={item.key}
+          item={item}
+          active={item.isActive(view)}
+          onNavigate={() => onNavigate(item)}
+        />
+      ))}
+    </section>
+  );
+}
 
 export function Sidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
   const store = useStore();
   const state = useClientState(store);
-  const [reloadName, setReloadName] = useState("");
   // 侧栏区域字号覆写点；null（跟随全局）时 ref 效果会清掉 inline 变量恢复继承。
   const sidebarRef = useRegionFontScale("sidebar");
 
@@ -90,7 +130,7 @@ export function Sidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
         <span className={styles.brandMark}>经</span>
         <span className={styles.brandText}>
           <span className={styles.brandName}>Warpcode v2</span>
-          <span className={styles.brandSub}>经络观测台 · β2</span>
+          <span className={styles.brandSub}>经络装配工作台 · β4</span>
         </span>
         <button
           type="button"
@@ -105,18 +145,18 @@ export function Sidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
       </div>
 
       <nav className={styles.nav}>
-        {NAV_ITEMS.map((item) => (
-          <button
-            key={item.key}
-            type="button"
-            title={item.title}
-            className={`${styles.navItem} ${item.isActive(state.view) ? styles.active : ""}`}
-            onClick={() => item.apply(store)}
-          >
-            <span className={styles.navIcon}>{item.icon}</span>
-            <span>{item.label}</span>
-          </button>
-        ))}
+        <NavGroup
+          heading="使用"
+          items={USE_ITEMS}
+          view={state.view}
+          onNavigate={(item) => item.apply(store)}
+        />
+        <NavGroup
+          heading="创作"
+          items={CREATE_ITEMS}
+          view={state.view}
+          onNavigate={(item) => item.apply(store)}
+        />
       </nav>
 
       <div className={styles.actions}>
@@ -130,28 +170,6 @@ export function Sidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
           ■ 中断 turn
         </button>
       </div>
-
-      <form
-        className={styles.reload}
-        onSubmit={(event) => {
-          event.preventDefault();
-          const name = reloadName.trim();
-          if (name) {
-            void store.reloadPlugin(name);
-            setReloadName("");
-          }
-        }}
-      >
-        <input
-          className={styles.reloadInput}
-          placeholder="reload 插件名…"
-          value={reloadName}
-          onChange={(event) => setReloadName(event.target.value)}
-        />
-        <button type="submit" className={styles.reloadBtn}>
-          插件 reload
-        </button>
-      </form>
 
       <div className={styles.bodyCard}>
         <div className={styles.bodyCardTitle}>

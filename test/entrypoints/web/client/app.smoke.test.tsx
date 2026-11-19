@@ -71,20 +71,28 @@ afterEach(() => {
 });
 
 describe("v2 web client 冒烟：壳与空态", () => {
-  it("首渲染显示欢迎态与五个导航，StrictMode 双挂载不炸", () => {
+  it("首渲染显示欢迎态与分两区的四个工作区导航，StrictMode 双挂载不炸", () => {
     renderApp();
     expect(screen.getByText(/Warpcode v2 · 经络观测台/)).toBeTruthy();
-    for (const label of ["对话", "事件流", "时间线", "装配树", "部件"]) {
+    // C1：侧栏只留四个全屏视图，按 使用/创作 两区组织；观测入口移到底栏全局开关。
+    for (const label of ["对话", "装配树", "部件", "画布"]) {
       expect(screen.getByRole("button", { name: new RegExp(label) })).toBeTruthy();
     }
+    expect(screen.getByRole("heading", { name: "使用" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "创作" })).toBeTruthy();
+    // 观测不再是侧栏顶级项。
+    expect(screen.queryByRole("button", { name: /^事件流/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /观测/ })).toBeTruthy();
   });
 
-  it("观测人体缺席时三个观测面都显空态", () => {
+  it("观测人体缺席时观测抽屉两个 tab 都显空态", () => {
     renderApp();
-    fireEvent.click(screen.getByRole("button", { name: /事件流/ }));
+    // C1：经底栏全局开关打开抽屉，再在抽屉内部切 tab。
+    fireEvent.click(screen.getByRole("button", { name: /观测/ }));
     expect(screen.getByText(/观测人体未装载/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /时间线/ }));
+    fireEvent.click(screen.getByRole("tab", { name: "时间线" }));
     expect(screen.getByText(/观测人体未装载/)).toBeTruthy();
+    // 装配树仍是侧栏独立视图，自带观测缺席空态。
     fireEvent.click(screen.getByRole("button", { name: /装配树/ }));
     expect(screen.getByText(/观测人体未装载/)).toBeTruthy();
   });
@@ -97,6 +105,29 @@ describe("v2 web client 冒烟：壳与空态", () => {
     // 再点一次恢复展开。
     fireEvent.click(screen.getByTitle("展开侧栏"));
     expect(loadStoredView()?.rail).toBe("expanded");
+  });
+
+  it("C1：观测开关在工作区可开/关抽屉，在装配树全屏页禁用", () => {
+    renderApp();
+    const toggle = screen.getByRole("button", { name: /观测/ });
+    // 初始抽屉关闭，开关未按下。
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(document.querySelectorAll("aside")).toHaveLength(1); // 仅侧栏
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(document.querySelectorAll("aside")).toHaveLength(2); // 侧栏 + 观测抽屉
+
+    // 再点收起。
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(document.querySelectorAll("aside")).toHaveLength(1);
+
+    // 装配树全屏独占：开关禁用且带说明 title。
+    fireEvent.click(screen.getByRole("button", { name: /装配树/ }));
+    const onAssembly = screen.getByRole("button", { name: /观测/ });
+    expect((onAssembly as HTMLButtonElement).disabled).toBe(true);
+    expect(onAssembly.title).toContain("装配树全屏独占");
   });
 });
 
@@ -457,8 +488,8 @@ describe("v2 web client 冒烟：系统设置弹窗与分区字号", () => {
 
   it("抽屉区域档落在抽屉 aside（打开后验证）", () => {
     renderApp();
-    // 先开抽屉让第二个 aside 挂载。
-    fireEvent.click(screen.getByRole("button", { name: /事件流/ }));
+    // C1：经底栏全局观测开关开抽屉，让第二个 aside 挂载。
+    fireEvent.click(screen.getByRole("button", { name: /观测/ }));
     fireEvent.click(screen.getByTitle(/系统设置/));
     fireEvent.change(settingSelect("右侧抽屉"), {
       target: { value: "xxlarge" },

@@ -71,3 +71,35 @@
   margin-left: auto;
   color: var(--w-text-faint);
 }
+
+/* C1：观测抽屉全局开关，与状态文字区分出可点击权重 */
+.observeBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border: 1px solid var(--w-border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--w-text-secondary);
+  font-size: var(--w-font-xs);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.observeBtn:hover:not(:disabled) {
+  border-color: var(--w-accent);
+  color: var(--w-accent);
+}
+
+.observeBtn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* 抽屉打开时开关保持高亮，提示观测面板处于活动态 */
+.observeActive {
+  border-color: var(--w-accent);
+  color: var(--w-accent);
+  background: rgba(91, 141, 239, 0.12);
+}

@@ -63,8 +63,25 @@
 .nav {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--w-space-3);
   padding: var(--w-space-3);
+}
+
+/* C1 分区：使用 / 创作两组，组标题不可点、只承担视觉分组。 */
+.navGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.navHeading {
+  margin: 0 0 2px;
+  padding: 0 var(--w-space-3);
+  font-size: var(--w-font-xs);
+  font-weight: 600;
+  color: var(--w-text-faint);
+  letter-spacing: 0.08em;
+  white-space: nowrap;
 }
 
 .navItem {
@@ -98,17 +115,18 @@
   flex: none;
 }
 
-/* 收缩态：文字隐藏，按钮居中，hover tooltip 靠原生 title 属性。 */
+/* 收缩态：文字与分区标题隐藏，按钮居中，hover tooltip 靠原生 title 属性。 */
 .rail .navItem,
+.rail .navHeading,
 .rail .brandText,
 .rail .bodyCard,
-.rail .actions,
-.rail .reload {
+.rail .actions {
   display: none;
 }
 
 .rail .nav {
   align-items: stretch;
+  gap: 2px;
 }
 
 .rail .brand {
@@ -221,32 +239,6 @@
 .abortBtn:disabled {
   opacity: 0.4;
   cursor: not-allowed;
-}
-
-.reload {
-  padding: 0 var(--w-space-3) var(--w-space-3);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.reloadInput {
-  background: var(--w-bg-raised);
-  border: 1px solid var(--w-border);
-  border-radius: var(--w-radius-sm);
-  padding: 6px 8px;
-}
-
-.reloadBtn {
-  background: var(--w-bg-raised);
-  border: 1px solid var(--w-border-strong);
-  border-radius: var(--w-radius-sm);
-  padding: 6px 8px;
-  cursor: pointer;
-}
-
-.reloadBtn:hover {
-  background: var(--w-bg-hover);
 }
 
 /* 状态灯通用：小圆点 + 语义色变量。 */

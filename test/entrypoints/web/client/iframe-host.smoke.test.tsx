@@ -47,9 +47,9 @@ function renderApp(): { store: ClientStore; carrier: UiFakeCarrier } {
   return { store, carrier };
 }
 
-/** 打开抽屉并切到「插件」tab。 */
+/** 打开抽屉并切到「插件」tab（C1：观测入口在底栏全局开关）。 */
 function openPluginsTab(): void {
-  fireEvent.click(screen.getByRole("button", { name: /事件流/ }));
+  fireEvent.click(screen.getByRole("button", { name: /观测/ }));
   fireEvent.click(screen.getByRole("tab", { name: "插件" }));
 }
 
