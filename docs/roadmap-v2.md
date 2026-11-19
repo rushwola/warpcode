@@ -548,6 +548,10 @@ assembly.jsonc。这与 β4 自身的两个设计直接冲突：
 
 ## v2.1（v2.0 之后）— 插件生态（候选，未承诺）
 
+> **2026-11 方向细化**：v2.0 之后的自定义人体/可分享 harness 愿景已独立成文，
+> 见 [body-package-design.md](body-package-design.md)（机制与 docker 对标）与
+> [roadmap-body.md](roadmap-body.md)（L1-L4 阶段路线，L1 为首个交付目标）。
+
 ### 可能做什么
 
 - 插件市场 / 远程插件分发：需要先补插件签名与信任模型——本地单用户假设到此不再成立；
