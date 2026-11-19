@@ -3,6 +3,7 @@ import { EffectScope } from "./scope.js";
 import { MeridianRegistry, compose, enterDepth, leaveDepth } from "./meridian.js";
 import { ServiceRegistry } from "./service-registry.js";
 import { PluginMountError, MeridianAbortError } from "./errors.js";
+import { runBody, type BodyEngineSpec, type BodyRunOutcome } from "./body-engine.js";
 import type {
   AssemblyHandle,
   Awaitable,
@@ -128,6 +129,14 @@ export class Kernel implements KernelContract {
         this.services.release(snap, ref);
       },
     };
+  }
+
+  /**
+   * 主循环引擎（v2.1-L1）：按 spec 反复跑主脉直到 shouldContinue 收口。
+   * 薄委托给 body-engine 纯函数，本类不持有循环状态，便于无 Kernel 实例的单测。
+   */
+  async runBody<Q extends Qi>(qi: Q, spec: BodyEngineSpec<Q>): Promise<BodyRunOutcome> {
+    return runBody(this, qi, spec);
   }
 
   async runMeridian(name: string, qi: Qi): Promise<void> {

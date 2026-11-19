@@ -13,10 +13,9 @@
  * 它本身是普通插件：替换循环策略走同一套 mount/unmount（§8.3），
  * kernel 经工厂入参显式注入，不经脏腑查找（驱动是内核的直接使用者，不是被依赖项）。
  */
-import { MeridianAbortError } from "../../kernel/index.js";
 import type { Kernel, Plugin, TurnState } from "../../kernel/index.js";
 import type { ProjectionBus } from "../../contract/events.js";
-import { RuntimeBusyError, StepLimitError } from "../../contract/errors.js";
+import { RuntimeBusyError } from "../../contract/errors.js";
 import type { TurnQi } from "../../contract/qi.js";
 
 /**
@@ -115,43 +114,46 @@ export function createTurnRunnerPlugin(options: TurnRunnerOptions): Plugin {
             projection.emit("statusChanged", { state: "running" });
 
             try {
-              // 神气相合循环：α3 起 xing 槽位可能被工具脉桥接段接管，有 tool_calls
-              // 时 continue 再跑一遍中脉（tool result 已由 fu 段折回进消息）；
-              // 工具脉未装载时 α2 占位段会直接 loud fail，实际仍只跑一遍。
-              while (true) {
-                qi.step.index += 1;
-                if (qi.step.index > maxSteps) throw new StepLimitError(maxSteps);
-                await kernel.runMeridian(CENTRAL_MERIDIAN, qi);
-                if (qi.decision?.toolCalls.length) continue;
-                break;
-              }
-            } catch (error) {
-              // —— 三分流收尾 ——
-              if (error instanceof MeridianAbortError || ac.signal.aborted) {
+              // 神气相合循环下沉为内核 runBody（v2.1-L1 引擎等价迁移）：
+              // 本适配层只保留 central 名、TurnQi 形状与三分流投影，循环/步数/abort
+              // 收口由引擎按 outcome 表达。阶段 1 的 shouldContinue 临时从 decision 换算，
+              // 阶段 2 起统一改读 qi.spirit.hasNext，届时本回调删除。
+              const outcome = await kernel.runBody(qi, {
+                primaryMeridian: CENTRAL_MERIDIAN,
+                maxSteps,
+                signal: ac.signal,
+                onStep: (turnQi, step) => {
+                  turnQi.step.index = step;
+                },
+                shouldContinue: (turnQi) =>
+                  (turnQi.decision?.toolCalls?.length ?? 0) > 0,
+              });
+              if (outcome.status === "aborted") {
                 // 信号兜底：mou 段已把流内 AbortError 收敛成 MeridianAbortError，
-                // 这里再判一次 signal，防未来新段体漏收敛。
+                // 引擎再判一次 signal，防未来新段体漏收敛。
                 finish(qi.turn, "aborting", projection);
                 projection.emit("turnAborted", { turnId });
                 return;
               }
-              if (error instanceof StepLimitError) {
+              if (outcome.status === "step-limit") {
                 // 规格分歧记录：§8.3 文字写"emit turnError"，但 §9.1 事件表与
                 // TurnCompleteReason 契约给了 "step-limit"。按事件表实现——空转保护
                 // 是"带原因的正常收 turn"而非异常，UI 可据 reason 区分模型自停与 harness 截断。
+                // 旧 StepLimitError 抛出路径改为引擎 outcome，错误类保留在 contract/errors。
                 finish(qi.turn, "done", projection);
                 projection.emit("turnComplete", { turnId, reason: "step-limit" });
                 return;
               }
+              finish(qi.turn, "done", projection);
+              projection.emit("turnComplete", { turnId, reason: "normal" });
+            } catch (error) {
               finish(qi.turn, "error", projection);
               // 投影走 JSON 安全副本（见 normalizeTurnError 头注），rejection 仍带原 Error。
               projection.emit("turnError", { turnId, error: normalizeTurnError(error) });
               // 事件与异常双路投递：UI 走 turnError 投影，程序化 await 调用方
-              // （carrier dispatcher、测试）也能靠 rejection 感知失败。finally 仍保证 release。
+              //（carrier dispatcher、测试）也能靠 rejection 感知失败。finally 仍保证 release。
               throw error;
             }
-
-            finish(qi.turn, "done", projection);
-            projection.emit("turnComplete", { turnId, reason: "normal" });
           } finally {
             // 快照句柄释放后，被替换下来的旧版脏腑才允许 dispose；互斥位无条件复位。
             handle.release();

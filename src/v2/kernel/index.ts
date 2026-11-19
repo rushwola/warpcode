@@ -13,6 +13,8 @@ export { ServiceRegistry } from "./service-registry.js";
 export type { RegistryHooks, ServiceRecord, ServiceSnapshot, ServiceState } from "./service-registry.js";
 export { MeridianRegistry, compose, enterDepth, leaveDepth, MAX_MERIDIAN_DEPTH, MAX_RECURSION_DEPTH } from "./meridian.js";
 export type { ChainStep, ComposeHooks, MeridianSnapshot, Needle } from "./meridian.js";
+export { runBody } from "./body-engine.js";
+export type { BodyEngineSpec, BodyRunOutcome, BodyRunStatus } from "./body-engine.js";
 export { AcupointNotFoundError, CycleDependencyError, MeridianAbortError, MeridianNotFoundError, NestingDepthError, PluginMountError, ServiceNotFoundError } from "./errors.js";
 export { DEPTH_SAVE_STACK, LOCATOR_SNAPSHOT, MERIDIAN_DEPTH, MERIDIAN_RECURSION, ROOT_MERIDIAN } from "./types.js";
 export type {
