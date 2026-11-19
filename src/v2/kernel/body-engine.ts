@@ -5,9 +5,9 @@
  * 设计边界（L1 内核只认识三要素，防止业务重新渗入）：
  * 1. primaryMeridian：循环跑哪条脉（名字来自人体声明，内核不固化 "central"）；
  * 2. maxSteps：空转保护上限，引擎强制；
- * 3. shouldContinue：每圈结束由调用方告诉引擎是否继续——阶段 1 适配层临时从
- *    qi.decision 换算，阶段 2 起统一读 qi.spirit.hasNext。内核因此不认识任何
- *    具体决策结构（decision/messages/toolCalls 都不读）。
+ * 3. shouldContinue：每圈结束由调用方告诉引擎是否继续——turn-runner 适配层读
+ *    元神段（mou）写入的 qi.spirit.hasNext。内核因此不认识任何具体决策结构
+ *    （decision/messages/toolCalls 都不读）。
  *
  * 引擎不发投影事件、不造 qi（makeQi 是调用方的事）、不 import contract 层错误：
  * abort/step-limit 以结构化 outcome 返回，由外层（turn-runner 适配插件）翻译成

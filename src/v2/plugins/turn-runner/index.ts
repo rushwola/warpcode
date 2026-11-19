@@ -116,8 +116,8 @@ export function createTurnRunnerPlugin(options: TurnRunnerOptions): Plugin {
             try {
               // 神气相合循环下沉为内核 runBody（v2.1-L1 引擎等价迁移）：
               // 本适配层只保留 central 名、TurnQi 形状与三分流投影，循环/步数/abort
-              // 收口由引擎按 outcome 表达。阶段 1 的 shouldContinue 临时从 decision 换算，
-              // 阶段 2 起统一改读 qi.spirit.hasNext，届时本回调删除。
+              // 收口由引擎按 outcome 表达。续圈只读 mou 段写入的标准位 qi.spirit，
+              // 引擎因此不认识 decision/toolCalls 等业务结构（阶段 2 收口）。
               const outcome = await kernel.runBody(qi, {
                 primaryMeridian: CENTRAL_MERIDIAN,
                 maxSteps,
@@ -125,8 +125,7 @@ export function createTurnRunnerPlugin(options: TurnRunnerOptions): Plugin {
                 onStep: (turnQi, step) => {
                   turnQi.step.index = step;
                 },
-                shouldContinue: (turnQi) =>
-                  (turnQi.decision?.toolCalls?.length ?? 0) > 0,
+                shouldContinue: (turnQi) => turnQi.spirit?.hasNext === true,
               });
               if (outcome.status === "aborted") {
                 // 信号兜底：mou 段已把流内 AbortError 收敛成 MeridianAbortError，

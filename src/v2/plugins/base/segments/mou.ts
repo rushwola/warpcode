@@ -105,4 +105,8 @@ export async function mouSegment(qi: TurnQi): Promise<void> {
     toolCalls,
     textDeltaCompleted: true,
   };
+
+  // v2.1-L1：把续圈决策显式写到引擎唯一识别的标准位。旧的 decision.toolCalls
+  // 保留给 xing/fu 等业务段，引擎不再直接读它（阶段 1 的临时换算随之删除）。
+  qi.spirit = { hasNext: toolCalls.length > 0 };
 }

@@ -158,4 +158,23 @@ describe("v2.1-L1 runBody 主循环引擎", () => {
     expect(outcome).toEqual({ status: "completed", steps: 3 });
     expect(shouldContinue).toHaveBeenCalledTimes(3);
   });
+
+  it("缺省安全：shouldContinue 回 undefined（元神未写 hasNext）时按 false 一圈收口", async () => {
+    const kernel = createKernel();
+    const segment = vi.fn(async (_qi: Qi) => {});
+    await mountLoopMeridian(kernel, segment);
+    const ac = new AbortController();
+
+    const outcome = await kernel.runBody(makeQi(ac.signal), {
+      primaryMeridian: "loop",
+      maxSteps: 5,
+      signal: ac.signal,
+      // 模拟 turn-runner 适配层的 `qi.spirit?.hasNext === true`：
+      // spirit 缺失时回调得到 undefined，引擎必须按收口而非继续处理。
+      shouldContinue: () => undefined as unknown as boolean,
+    });
+
+    expect(outcome).toEqual({ status: "completed", steps: 1 });
+    expect(segment).toHaveBeenCalledTimes(1);
+  });
 });

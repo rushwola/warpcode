@@ -53,6 +53,15 @@ export interface AssistantDecision {
   textDeltaCompleted: boolean;
 }
 
+/**
+ * 元神续圈契约（v2.1-L1）：引擎 runBody 唯一读取的终止判定位。
+ * 由寄宿元神的段（mou）每圈写入，引擎不认识 decision 等业务结构。
+ */
+export interface SpiritState {
+  /** true=元神要求再跑一圈（如还有工具调用）；false/缺省=本 turn 收口。 */
+  hasNext: boolean;
+}
+
 /** α2 的气：中脉六段里唯一流动的数据形状。 */
 export interface TurnQi extends Qi<LlmMessage> {
   /** turnRunner 造气时写入的用户原文；ru 段认领后封装成 user message。 */
@@ -63,4 +72,9 @@ export interface TurnQi extends Qi<LlmMessage> {
   results?: ToolOutcome[];
   /** mou 段暂存的最近一次 usage，he 段结算时投影。 */
   lastUsage?: LlmUsage;
+  /**
+   * 元神续圈状态（v2.1-L1）。缺省按 false 处理——一圈即收口，
+   * 避免默认 true 直接撞 maxSteps 且难以排查。
+   */
+  spirit?: SpiritState;
 }
