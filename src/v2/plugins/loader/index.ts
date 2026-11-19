@@ -42,7 +42,27 @@ import {
   SYNTH_PLUGIN_NAME,
   validateBindings,
   type BindingIssue,
+  type ModuleNamespace,
 } from "./binding-synth.js";
+
+/**
+ * β4 内置 thunk 的富返回：除 Plugin 外携带模块命名空间，让内置插件的命名原语
+ * 也能进素材目录。裸 Plugin（无 module）向后兼容，语义=该内置件不贡献素材。
+ */
+export interface BuiltinThunkResult {
+  plugin: Plugin;
+  module: ModuleNamespace;
+}
+
+/** 判别富返回：带 plugin+module 两字段的是命名空间形态，其余按裸 Plugin 处理。 */
+function isBuiltinThunkResult(value: Plugin | BuiltinThunkResult): value is BuiltinThunkResult {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "plugin" in value &&
+    "module" in value
+  );
+}
 import { collectMaterials, type MaterialEntry } from "./assembly-materials.js";
 
 /** pluginLoader 脏腑：装配编排的外部操作面（runtime 组合根与 REPL 指令经此驱动）。 */
@@ -129,9 +149,11 @@ export interface LoaderDeps {
   root: string;
   /**
    * 内置插件目录：key 是完整 ref（"builtin:core-zang" 等），
-   * value 是产出 Plugin 对象的 thunk（动态 import，保证 tsx 与 dist 同源解析）。
+   * value 是产出 Plugin 的 thunk（动态 import，保证 tsx 与 dist 同源解析）。
+   * β4 起 thunk 可额外回 `{ plugin, module }`：module 是动态 import 的命名空间，
+   * 供素材枚举识别内置插件的命名原语；裸 Plugin 返回值仍然合法（该件不贡献素材）。
    */
-  builtins: Map<string, () => Promise<Plugin>>;
+  builtins: Map<string, () => Promise<Plugin | BuiltinThunkResult>>;
   /** 装配清单路径；缺省 <root>/.warpcode/assembly.jsonc。 */
   assemblyPath?: string;
   /** esbuild 产物缓存目录；缺省 <root>/node_modules/.cache/warpcode-plugins。 */
@@ -226,8 +248,14 @@ export function createLoaderPlugin(deps: LoaderDeps): Plugin {
     if (!thunk) {
       throw new Error(`未知内置插件 "${ref}"；内置目录仅注册了 [${[...deps.builtins.keys()].join(", ")}]`);
     }
-    const plugin = await thunk();
-    await mountPlugin(plugin, { ref, kind: "builtin", name, mounted: false });
+    const result = await thunk();
+    // β4：富返回带命名空间则缓存进素材表；裸 Plugin（旧 thunk/测试替身）只挂载。
+    if (isBuiltinThunkResult(result)) {
+      moduleNamespaces.set(name, result.module);
+      await mountPlugin(result.plugin, { ref, kind: "builtin", name, mounted: false });
+    } else {
+      await mountPlugin(result, { ref, kind: "builtin", name, mounted: false });
+    }
   }
 
   /** 校验动态 import 回来的模块确实是 α1 Plugin 形状；manifest 名与导出名不一致 loud fail。 */

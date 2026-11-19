@@ -63,8 +63,27 @@ export class UiFakeCarrier implements StoreCarrier {
         values: this.configData[command.namespace] ?? {},
       });
     }
+    // β4 素材/模板查询自动配对，让画布与模板流程在冒烟里走通完整链路。
+    if (command.kind === "materialsQuery") {
+      this.emitNamed("materialsResult", {
+        requestId: command.requestId,
+        items: this.materials,
+      });
+    }
+    if (command.kind === "assemblyTemplateList") {
+      this.emitNamed("templateListResult", {
+        requestId: command.requestId,
+        templates: [
+          { id: "empty", label: "空装配" },
+          { id: "builtin-body", label: "内置人体" },
+        ],
+      });
+    }
     return Promise.resolve();
   }
+
+  /** β4 画布冒烟的素材假数据；测试可直接改表后重新查询。 */
+  materials: ProjectionEvents["materialsResult"]["items"] = [];
 
   on<K extends keyof ProjectionEvents>(
     event: K,

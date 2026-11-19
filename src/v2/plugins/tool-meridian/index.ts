@@ -18,7 +18,7 @@ import type { Kernel, Plugin, SegmentHandler } from "../../kernel/index.js";
 import type { PermissionRequester } from "../loader/trust.js";
 import { createCatalogNeedle } from "./needles/catalog.js";
 import { createPermissionNeedle } from "./needles/permission.js";
-import { createSafetyNeedle } from "./needles/safety.js";
+import { createSafetyNeedle, safetyNeedlePrimitive } from "./needles/safety.js";
 import { createToolRegistryZang } from "./registry.js";
 import { claimSegment } from "./segments/claim.js";
 import { guardedExecuteSegment } from "./segments/guarded-execute.js";
@@ -92,3 +92,6 @@ export function createToolMeridianPlugin(options: ToolMeridianOptions): Plugin {
     },
   };
 }
+
+// β4：把安全针命名原语透出模块命名空间，经内置 thunk 的 module 缓存进素材目录。
+export { safetyNeedlePrimitive };

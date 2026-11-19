@@ -14,7 +14,7 @@
  */
 import type { Kernel, Plugin } from "../kernel/index.js";
 import type { ProjectionBus } from "../contract/events.js";
-import { DEFAULT_ASSEMBLY_REFS } from "../plugins/loader/index.js";
+import { DEFAULT_ASSEMBLY_REFS, type BuiltinThunkResult } from "../plugins/loader/index.js";
 import type { PermissionRequester } from "../plugins/loader/trust.js";
 
 export interface BuiltinThunkOptions {
@@ -36,55 +36,69 @@ export interface BuiltinThunkOptions {
 }
 
 /** 构造内置插件的 thunk 目录；键与 loader 的 DEFAULT_ASSEMBLY_REFS 严格对齐。 */
-export function createBuiltinThunks(options: BuiltinThunkOptions): Map<string, () => Promise<Plugin>> {
-  const thunks = new Map<string, () => Promise<Plugin>>();
+export function createBuiltinThunks(options: BuiltinThunkOptions): Map<string, () => Promise<BuiltinThunkResult>> {
+  const thunks = new Map<string, () => Promise<BuiltinThunkResult>>();
 
+  // 每个 thunk 捕获动态 import 的模块命名空间一并回传，loader 据此让内置插件的
+  // 命名原语（__warpcodePrimitive 导出）也能进素材目录；plugin 仍是默认导出。
   thunks.set("builtin:core-zang", async () => {
-    const { createCoreZangPlugin } = await import("../plugins/core-zang/index.js");
-    return createCoreZangPlugin({
-      root: options.root,
-      ...(options.authFilePath !== undefined ? { authFilePath: options.authFilePath } : {}),
-      ...(options.configPollIntervalMs !== undefined
-        ? { configPollIntervalMs: options.configPollIntervalMs }
-        : {}),
-    });
+    const module = await import("../plugins/core-zang/index.js");
+    return {
+      plugin: module.createCoreZangPlugin({
+        root: options.root,
+        ...(options.authFilePath !== undefined ? { authFilePath: options.authFilePath } : {}),
+        ...(options.configPollIntervalMs !== undefined
+          ? { configPollIntervalMs: options.configPollIntervalMs }
+          : {}),
+      }),
+      module,
+    };
   });
 
   thunks.set("builtin:base", async () => {
-    const { createBasePlugin } = await import("../plugins/base/index.js");
-    return createBasePlugin();
+    const module = await import("../plugins/base/index.js");
+    return { plugin: module.createBasePlugin(), module };
   });
 
   thunks.set("builtin:tool-meridian", async () => {
-    const { createToolMeridianPlugin } = await import("../plugins/tool-meridian/index.js");
+    const module = await import("../plugins/tool-meridian/index.js");
     // kernel 与权限网关都是宿主设施：经络替换段需要内核句柄，权限针需要询问回路。
-    return createToolMeridianPlugin({ kernel: options.kernel, permission: options.permission });
+    return {
+      plugin: module.createToolMeridianPlugin({
+        kernel: options.kernel,
+        permission: options.permission,
+      }),
+      module,
+    };
   });
 
   thunks.set("builtin:tool-read-file", async () => {
-    const { createReadFileToolPlugin } = await import("../plugins/tools/read-file/index.js");
-    return createReadFileToolPlugin();
+    const module = await import("../plugins/tools/read-file/index.js");
+    return { plugin: module.createReadFileToolPlugin(), module };
   });
 
   thunks.set("builtin:tool-bash", async () => {
-    const { createBashToolPlugin } = await import("../plugins/tools/bash/index.js");
-    return createBashToolPlugin();
+    const module = await import("../plugins/tools/bash/index.js");
+    return { plugin: module.createBashToolPlugin(), module };
   });
 
   thunks.set("builtin:observability", async () => {
-    const { createObservabilityPlugin } = await import("../plugins/observability/index.js");
+    const module = await import("../plugins/observability/index.js");
     // 观测是流外能力：kernel 供拓扑重建/错误回流，projection 供桥接与环形，root 定位日志目录。
-    return createObservabilityPlugin({
-      kernel: options.kernel,
-      projection: options.projection,
-      root: options.root,
-    });
+    return {
+      plugin: module.createObservabilityPlugin({
+        kernel: options.kernel,
+        projection: options.projection,
+        root: options.root,
+      }),
+      module,
+    };
   });
 
   thunks.set("builtin:turn-runner", async () => {
-    const { createTurnRunnerPlugin } = await import("../plugins/turn-runner/index.js");
+    const module = await import("../plugins/turn-runner/index.js");
     // 驱动是内核的直接使用者，kernel 经闭包注入而非脏腑查找。
-    return createTurnRunnerPlugin({ kernel: options.kernel });
+    return { plugin: module.createTurnRunnerPlugin({ kernel: options.kernel }), module };
   });
 
   // 防御：默认清单与 thunk 键一旦漂移，启动即 loud fail，不把缺件留到运行期。

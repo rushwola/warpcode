@@ -57,24 +57,25 @@ function collectFromNamespace(plugin: string, namespace: ModuleNamespace): Mater
 }
 
 /**
- * 聚合素材目录。只枚举清单里 enabled 且实际已挂载（有命名空间）的插件；
- * 草稿/未挂载插件被排除，从源头杜绝拖出无法接线的部件。
+ * 聚合素材目录。门槛是"已挂载"——moduleNamespaces 只在 file 插件成功
+ * materializeFile 后才有条目，unmount/reload 失败即删，因此命名空间存在本身
+ * 就是挂载态的权威信号。不再读 manifest.enabled：β3 允许 enabled:false 的登记项
+ * 被手动 mount，此时它已在运行、其原物理应可拖，按 enabled 过滤会误杀。
+ * 仍要求名字出现在清单 plugins 里（已登记），草稿（未登记）自然没有命名空间。
  */
 export function collectMaterials(
   manifest: AssemblyManifest,
   namespaces: Map<string, ModuleNamespace>,
 ): MaterialEntry[] {
-  const enabledNames = new Set(
-    manifest.plugins
-      .filter((entry) => entry.enabled !== false)
-      .map((entry) => {
-        const separator = entry.ref.indexOf(":");
-        return separator > 0 ? entry.ref.slice(separator + 1) : entry.ref;
-      }),
+  const listedNames = new Set(
+    manifest.plugins.map((entry) => {
+      const separator = entry.ref.indexOf(":");
+      return separator > 0 ? entry.ref.slice(separator + 1) : entry.ref;
+    }),
   );
   const materials: MaterialEntry[] = [];
   for (const [plugin, namespace] of namespaces) {
-    if (!enabledNames.has(plugin)) continue;
+    if (!listedNames.has(plugin)) continue;
     materials.push(...collectFromNamespace(plugin, namespace));
   }
   return materials;

@@ -52,7 +52,8 @@ describe("β4 collectMaterials 素材聚合", () => {
     });
   });
 
-  it("未挂载（无命名空间）与 disabled 的插件不入素材目录", () => {
+  it("未登记插件与无命名空间（未挂载）不入素材；disabled 但已挂载仍计入", () => {
+    // disabled 但有命名空间（β3 手动 mount 路径）：挂载即素材，enabled 不参与门槛。
     const withDisabled = collectMaterials(
       manifest([
         { ref: "file:demo" },
@@ -63,12 +64,23 @@ describe("β4 collectMaterials 素材聚合", () => {
         ["off", demoNs],
       ]),
     );
-    expect(new Set(withDisabled.map((m) => m.plugin))).toEqual(new Set(["demo"]));
+    expect(new Set(withDisabled.map((m) => m.plugin))).toEqual(new Set(["demo", "off"]));
 
+    // 有清单但没命名空间（未挂载）：不入素材。
     const notMounted = collectMaterials(
       manifest([{ ref: "file:ghost" }]),
       new Map(),
     );
     expect(notMounted).toEqual([]);
+
+    // 有命名空间但不在清单（未登记草稿）：不入素材。
+    const notListed = collectMaterials(
+      manifest([{ ref: "file:demo" }]),
+      new Map([
+        ["demo", demoNs],
+        ["stranger", demoNs],
+      ]),
+    );
+    expect(new Set(notListed.map((m) => m.plugin))).toEqual(new Set(["demo"]));
   });
 });

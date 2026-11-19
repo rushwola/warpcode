@@ -97,3 +97,17 @@ export function createSafetyNeedle(options: SafetyNeedleOptions = {}): NeedleHan
     await next();
   };
 }
+
+/**
+ * β4 命名原语：把默认参数的安全针暴露给装配画布素材目录。
+ * 纯增量导出，不改变插件 setup 里既有的内联注册；suggest 指向它的设计挂点，
+ * 用户也可经 bindings 把同一处理逻辑接到别的穴道。
+ */
+export const safetyNeedlePrimitive = {
+  __warpcodePrimitive: "needle" as const,
+  title: "工具安全地板（脱敏 + 截断）",
+  description: "工具 outcome 先脱敏后按 64KB 截断，铺统一安全地板",
+  kind: "wrap" as const,
+  suggest: { meridian: "tool", point: "after:guardedExecute" },
+  handler: createSafetyNeedle(),
+};

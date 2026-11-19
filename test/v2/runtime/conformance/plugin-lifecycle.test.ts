@@ -25,7 +25,7 @@ import {
 
 const PLUGIN_NAME = "life-plugin";
 
-/** 最小 host-only 插件：空 setup，无经络依赖，产物只含类型擦除后的字面量。 */
+/** 最小 host-only 插件：空 setup 加一个命名针原语（β4 素材枚举的载体）。 */
 function lifePluginFiles(): Record<string, string> {
   return {
     "plugin.json": JSON.stringify(
@@ -34,6 +34,12 @@ function lifePluginFiles(): Record<string, string> {
       2,
     ),
     "index.ts": `import type { Plugin } from "warpcode/kernel-types";
+export const lifeNeedle = {
+  __warpcodePrimitive: "needle" as const,
+  title: "生命周期测试针",
+  kind: "observe" as const,
+  handler: async (_qi: unknown, next: () => Promise<void>) => { await next(); },
+};
 const plugin: Plugin = {
   name: ${JSON.stringify(PLUGIN_NAME)},
   setup() {},
@@ -119,6 +125,27 @@ async function runLifecycleScenario(kind: CarrierKind): Promise<{
     "pluginLoaded 到达",
   );
 
+  // 2.5) β4 素材查询：挂载后的命名原语经 materialsResult 回程，两载体同形。
+  await carrier.send({ kind: "materialsQuery", requestId: "life-mat-1" });
+  await trace.waitFor(
+    (events) =>
+      events.some(
+        (e) =>
+          e.event === "materialsResult" &&
+          (e.payload as { requestId?: string }).requestId === "life-mat-1",
+      ),
+    "materialsResult 到达",
+  );
+  const materialsFrame = trace.events.find(
+    (e) =>
+      e.event === "materialsResult" &&
+      (e.payload as { requestId?: string }).requestId === "life-mat-1",
+  );
+  const items = (materialsFrame?.payload as { items?: Array<{ export: string }> }).items ?? [];
+  if (!items.some((item) => item.export === "lifeNeedle")) {
+    throw new Error("materialsResult 未包含 lifeNeedle 命名原语");
+  }
+
   // 3) unmount：内核卸载、描述符保留。
   await carrier.send({ kind: "pluginsUnmount", name: PLUGIN_NAME });
   await trace.waitFor(
@@ -178,6 +205,7 @@ describe("v2 双载体符合性 · β3 插件生命周期四指令", () => {
         "pluginBuildResult",
         "permissionRequested",
         "pluginLoaded",
+        "materialsResult",
         "pluginUnloaded",
         "configResult",
       ];

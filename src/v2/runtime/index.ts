@@ -24,6 +24,7 @@ import {
   type PluginLoaderZang,
 } from "../plugins/loader/index.js";
 import { SYNTH_PLUGIN_NAME, BindingTargetError } from "../plugins/loader/binding-synth.js";
+import type { BuiltinThunkResult } from "../plugins/loader/index.js";
 import type {
   AssemblyDirectoryEntry,
   ClientArtifact,
@@ -93,7 +94,7 @@ export interface CreateV2RuntimeOptions {
   builtins?: (
     kernel: Kernel,
     projection: ProjectionBus,
-  ) => Map<string, () => Promise<Plugin>>;
+  ) => Map<string, () => Promise<Plugin | BuiltinThunkResult>>;
   /**
    * 宿主接缝：替换权限询问网关。
    * 为什么需要它：file 插件的信任询问发生在 createV2Runtime 内部的 loadAssembly 阶段，
