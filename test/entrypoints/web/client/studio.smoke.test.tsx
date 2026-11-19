@@ -261,6 +261,24 @@ describe("v2 web client 工作室冒烟：名录与文件树", () => {
     expect(screen.getByText(/不做 TypeScript 类型检查/)).toBeTruthy();
   });
 
+  it("已登记插件：动作按钮只在展开区，未展开时 header 不被动作挤占", async () => {
+    renderStudio({ manifestCreated: true });
+    await screen.findByText("demo-needle");
+    // 未展开：三个管理动作都不在 DOM，header 只有 chevron+名字。
+    expect(screen.queryByTitle("新建文件")).toBeNull();
+    expect(screen.queryByTitle("移出装配清单但保留磁盘文件（回到草稿分组）")).toBeNull();
+    expect(screen.queryByTitle("删除整个插件（挂载态会被服务端拒绝）")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "展开 demo-needle" }));
+    // 展开后动作条出现，名字按钮带全称 title（截断时悬浮可看全名）。
+    expect(screen.getByTitle("新建文件")).toBeTruthy();
+    expect(screen.getByTitle("移出装配清单但保留磁盘文件（回到草稿分组）")).toBeTruthy();
+    const nameBtn = screen
+      .getAllByRole("button")
+      .find((b) => (b.title ?? "").includes("demo-needle") && b.title.includes("file 插件"));
+    expect(nameBtn).toBeTruthy();
+  });
+
   it("清单已存在时：无隐式分组与横幅，builtin 条目走常规置灰行", async () => {
     renderStudio({ manifestCreated: true });
     expect(await screen.findByText("core-zang")).toBeTruthy();

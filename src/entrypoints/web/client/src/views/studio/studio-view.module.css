@@ -281,12 +281,6 @@
   color: var(--w-accent);
 }
 
-.pluginActions {
-  flex: none;
-  display: flex;
-  gap: 2px;
-}
-
 .miniBtn,
 .miniDangerBtn {
   border: none;
@@ -316,21 +310,29 @@
   white-space: nowrap;
 }
 
-/* 展开后的草稿动作区：与文件列表同缩进，加入装配按钮独占一行不抢名字宽度。 */
-.draftActions {
+/* 展开后的动作条：草稿（加入装配）与已登记插件（＋文件/移出/删除）共用，
+   与文件列表同缩进，动作按钮独占一行不抢 header 里的名字宽度。 */
+.expandedActions {
   display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
   justify-content: flex-start;
   padding: 4px 0 2px 8px;
 }
 
-.draftActions .miniBtn {
-  border: 1px solid var(--w-accent);
-  color: var(--w-accent);
+.expandedActions .miniBtn {
+  border: 1px solid var(--w-border-strong);
   padding: 3px 10px;
 }
 
-.draftActions .miniBtn:hover {
-  background: var(--w-accent-dim);
+/* 草稿的「加入装配」是主行动作，用 accent 描边与已登记的次要管理动作区分。 */
+.expandedActions .miniBtn[title*="assembly.jsonc"] {
+  border-color: var(--w-accent);
+  color: var(--w-accent);
+}
+
+.expandedActions .miniBtn:hover {
+  background: var(--w-bg-hover);
 }
 
 .pluginFiles {

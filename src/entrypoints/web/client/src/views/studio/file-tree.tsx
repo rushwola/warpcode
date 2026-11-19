@@ -152,8 +152,8 @@ export function FileTree({
                       </div>
                     ),
                   )}
-                  {/* A 方案：动作收进展开区，常显行只留名字+标签，长名字不再被按钮挤爆 */}
-                  <div className={styles.draftActions}>
+                  {/* 动作收进展开区，常显行只留名字+标签，长名字不再被按钮挤爆 */}
+                  <div className={styles.expandedActions}>
                     <button
                       type="button"
                       className={styles.miniBtn}
@@ -197,17 +197,22 @@ export function FileTree({
               >
                 {isOpen ? "▾" : "▸"}
               </button>
+              {/* 标签移到按钮外做独立 flex:none，名字独占 flex:1 不再被动作按钮挤爆 */}
               <button
                 type="button"
                 className={styles.pluginNameBtn}
-                title={entry.enabled ? "file 插件，点击展开文件" : "该条目在装配清单中被禁用"}
+                title={`${entry.name}（${entry.enabled ? "file 插件，点击展开文件" : "该条目在装配清单中被禁用"}）`}
                 onClick={() => onToggle(entry.name)}
               >
-                {entry.name}
-                {entry.enabled ? null : <span className={styles.disabledTag}>已禁用</span>}
+                <span className={styles.draftNameText}>{entry.name}</span>
               </button>
-              {isOpen ? (
-                <span className={styles.pluginActions}>
+              {entry.enabled ? null : <span className={styles.disabledTag}>已禁用</span>}
+            </div>
+
+            {isOpen ? (
+              <div className={styles.pluginFiles}>
+                {/* 动作条收进展开区：与草稿的「加入装配」同位，header 任何状态都不挤名字 */}
+                <div className={styles.expandedActions}>
                   <button
                     type="button"
                     className={styles.miniBtn}
@@ -232,12 +237,7 @@ export function FileTree({
                   >
                     删除
                   </button>
-                </span>
-              ) : null}
-            </div>
-
-            {isOpen ? (
-              <div className={styles.pluginFiles}>
+                </div>
                 {loading ? <p className={styles.treeHint}>加载中…</p> : null}
                 {!loading && nodes && nodes.length === 0 ? (
                   <p className={styles.treeHint}>空目录</p>
