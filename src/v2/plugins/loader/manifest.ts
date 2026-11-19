@@ -100,8 +100,11 @@ const NEEDLE_KINDS = new Set(["observe", "wrap", "short-circuit", "insert"]);
 /** central 由 builtin:base 代码定义，配置态声明不许重定义（两个定义源会冲突）。 */
 const RESERVED_MERIDIAN = "central";
 
-/** 插件名同时是目录名，必须封死路径穿越与分隔符。 */
-const SAFE_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]*$/i;
+/**
+ * 插件名同时是目录名，必须封死路径穿越与分隔符。
+ * 插件名/人体名/经络名共用此安全字符集；v2.1-L1 body 校验复用，故导出。
+ */
+export const SAFE_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]*$/i;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
