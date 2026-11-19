@@ -112,25 +112,16 @@ export function FileTree({
                 >
                   {expanded.has(draft.name) ? "▾" : "▸"}
                 </button>
+                {/* 名字与标签同列：名字 flex:1 省略，标签 flex:none 独立占位、不参与截断 */}
                 <button
                   type="button"
                   className={styles.pluginNameBtn}
-                  title="未登记插件：可编辑/构建，但需先加入装配才能装载"
+                  title={`${draft.name}（未登记：可编辑/构建，但需先加入装配才能装载）`}
                   onClick={() => onToggle(draft.name)}
                 >
-                  {draft.name}
-                  <span className={styles.disabledTag}>未登记</span>
+                  <span className={styles.draftNameText}>{draft.name}</span>
                 </button>
-                <span className={styles.pluginActions}>
-                  <button
-                    type="button"
-                    className={styles.miniBtn}
-                    title="登记进 assembly.jsonc（不挂载，要运行再点装载）"
-                    onClick={() => onJoin(draft.name)}
-                  >
-                    加入装配
-                  </button>
-                </span>
+                <span className={styles.disabledTag}>未登记</span>
               </div>
               {expanded.has(draft.name) ? (
                 <div className={styles.pluginFiles}>
@@ -161,6 +152,17 @@ export function FileTree({
                       </div>
                     ),
                   )}
+                  {/* A 方案：动作收进展开区，常显行只留名字+标签，长名字不再被按钮挤爆 */}
+                  <div className={styles.draftActions}>
+                    <button
+                      type="button"
+                      className={styles.miniBtn}
+                      title="登记进 assembly.jsonc（不挂载，要运行再点装载）"
+                      onClick={() => onJoin(draft.name)}
+                    >
+                      加入装配
+                    </button>
+                  </div>
                 </div>
               ) : null}
             </div>

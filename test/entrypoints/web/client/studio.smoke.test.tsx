@@ -439,4 +439,31 @@ describe("v2 web client 工作室冒烟：脚手架向导", () => {
       expect(server.calls.some((c) => c.url.includes("/api/plugins"))).toBe(true),
     );
   });
+
+  it("A 方案：草稿未展开时隐藏「加入装配」，展开后才出现，未登记标签始终完整", async () => {
+    renderStudio();
+    // scaffold 会自动展开新建项，手动收起即可验证常显行只含名字+标签。
+    fireEvent.click(screen.getByTitle(/经模板新建插件/));
+    const dialog = await screen.findByRole("dialog", { name: "新建部件插件" });
+    fireEvent.change(within(dialog).getByLabelText(/插件名/), {
+      target: { value: "a-very-long-draft-plugin-name" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "创建" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // scaffold 自动展开 → 动作在展开区可见。
+    expect(screen.getByRole("button", { name: "加入装配" })).toBeTruthy();
+    // 「未登记」标签文字完整，不被长名字挤成省略（标签独立 flex:none）。
+    expect(screen.getByText("未登记")).toBeTruthy();
+
+    // 收起后动作消失（chevron 切换），但名字与标签仍在。
+    fireEvent.click(screen.getByRole("button", { name: /收起 a-very-long-draft-plugin-name/ }));
+    expect(screen.queryByRole("button", { name: "加入装配" })).toBeNull();
+    expect(screen.getByText("未登记")).toBeTruthy();
+    // 名字按钮带 title，悬浮可看全称（D 方案补救）。
+    const nameBtn = screen
+      .getAllByRole("button")
+      .find((b) => b.title.includes("a-very-long-draft-plugin-name"));
+    expect(nameBtn?.title).toContain("a-very-long-draft-plugin-name");
+  });
 });

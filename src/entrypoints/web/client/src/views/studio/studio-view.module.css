@@ -194,6 +194,12 @@
   margin-left: var(--w-space-1);
 }
 
+/* 草稿行的标签是 header 直接子级：独立占位、永不收缩，名字再长也只省略名字 */
+.pluginGroupHeader > .disabledTag {
+  flex: none;
+  margin-left: var(--w-space-1);
+}
+
 /* 隐式默认装配分组：与可编辑 file 插件视觉分层，整块低对比但保持可读。 */
 .implicitGroup {
   margin: var(--w-space-1) 0 var(--w-space-2);
@@ -300,6 +306,31 @@
 .miniDangerBtn:hover {
   background: var(--w-bg-hover);
   color: var(--w-danger);
+}
+
+/* A 方案：草稿名字独立成可省略的文本节点，标签在按钮外 flex:none 不参与压缩。 */
+.draftNameText {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 展开后的草稿动作区：与文件列表同缩进，加入装配按钮独占一行不抢名字宽度。 */
+.draftActions {
+  display: flex;
+  justify-content: flex-start;
+  padding: 4px 0 2px 8px;
+}
+
+.draftActions .miniBtn {
+  border: 1px solid var(--w-accent);
+  color: var(--w-accent);
+  padding: 3px 10px;
+}
+
+.draftActions .miniBtn:hover {
+  background: var(--w-accent-dim);
 }
 
 .pluginFiles {
