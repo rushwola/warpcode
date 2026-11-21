@@ -126,6 +126,46 @@ describe("v2.1-L1 validateBody 人体校验", () => {
     expect(codes(viaTemplate, ["does-not-exist"])).toContain("unknown_template");
   });
 
+  it("templates 自描述：主脉与元神段可直接来自模板，不必在 body 里重抄槽位", () => {
+    const body: BodyManifest = {
+      name: "std",
+      version: "1.0.0",
+      templates: ["standard-react"],
+      primaryMeridian: "central",
+      spiritSegment: "mou",
+      meridians: [],
+      plugins: [],
+      bindings: [
+        {
+          type: "needle",
+          plugin: "my-tools",
+          export: "trimNeedle",
+          meridian: "central",
+          point: "before:mou",
+          kind: "wrap",
+        },
+      ],
+    };
+    expect(validateBody(body)).toEqual([]);
+
+    // 模板里没有的槽位仍然被元神段校验拦住，证明走的是模板的真实槽位表。
+    expect(codes({ ...body, spiritSegment: "think" })).toContain("spirit_not_on_primary");
+  });
+
+  it("自声明经络与引用模板同名判重（两个定义源会冲突）", () => {
+    const body: BodyManifest = {
+      name: "dup",
+      version: "1.0.0",
+      templates: ["standard-react"],
+      primaryMeridian: "central",
+      spiritSegment: "mou",
+      meridians: [{ name: "central", loop: true, slots: ["x"] }],
+      plugins: [],
+      bindings: [],
+    };
+    expect(codes(body)).toContain("duplicate_meridian");
+  });
+
   it("persona：llm 缺字段、temperature 越界被拒；无 persona 合法", () => {
     const badLlm = validBody();
     badLlm.persona = { llm: { providerId: "", model: "x" } };

@@ -8,7 +8,7 @@
  * 本模块只做"识别 + 读取 + 形态判别"的纯逻辑，不决定如何装载——装载策略
  * （引用→body-store 取清单 vs 旧形态直读）留给 loader，避免存储与编排耦合。
  */
-import { parse, printParseErrorCode, type ParseError } from "jsonc-parser";
+import { parse, type ParseError } from "jsonc-parser";
 import { BodyStore, BodyStoreError } from "./body-store.js";
 import type { BodyManifest, BodyReference } from "./body-manifest.js";
 
@@ -42,16 +42,14 @@ export function isBodyReference(value: unknown): value is BodyReference {
  */
 export function resolveProjectBody(
   text: string,
-  sourceLabel: string,
   store: BodyStore,
 ): { kind: "reference"; manifest: BodyManifest } | { kind: "legacy" } {
   const errors: ParseError[] = [];
   const parsed = parse(text, errors, { allowTrailingComma: true, disallowComments: false });
-  if (errors.length > 0) {
-    const detail = errors.map((e) => printParseErrorCode(e.error)).join(", ");
-    throw new BodyReferenceError("bad_jsonc", `${sourceLabel} JSONC 语法错误：${detail}`);
-  }
-  if (!isBodyReference(parsed)) {
+  // 语法坏的文本无法判定形态：交给 legacy 路径的 parseAssemblyManifest 去报错——
+  // 它的消息带行列定位且已被既有测试/路由锁定（含"不带磁盘绝对路径"纪律），
+  // 形态判别抢着报错会让旧形态用户丢掉行列信息，属于 v2.0 行为回归。
+  if (errors.length > 0 || !isBodyReference(parsed)) {
     return { kind: "legacy" };
   }
   try {

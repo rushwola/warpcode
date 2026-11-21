@@ -231,6 +231,18 @@ export interface PluginWorkspaceOptions {
   cacheDir: string;
   /** 装配清单绝对路径（脚手架/删除插件时做受控 AST 编辑）。 */
   assemblyPath: string;
+  /**
+   * v2.1-L1：当前生效的 file 插件根（每次现取）。绑定人体时指向人体自带的 plugins/，
+   * 缺省沿用工作区 <root>/.warpcode/plugins/。动态而非常量，因为用户切换人体后
+   * 工作室的文件树/读写/脚手架必须立刻跟随，不允许缓存启动时的路径。
+   */
+  pluginsRoot?: () => string;
+  /**
+   * v2.1-L1：工作区绑定人体时返回其引用（如 "writer@1.0.0"），否则 undefined。
+   * 绑定态下项目清单只是一行引用，一切清单写操作若不拦截会把引用覆盖坏，
+   * 因此 join/leave/save/应用模板在绑定态一律 loud fail（编辑人体归阶段 7 的人体级入口）。
+   */
+  boundBody?: () => string | undefined;
   /** loader 闭包提供的挂载态查询；workspace 不直接持有 mountedObjects 表。 */
   isMounted(name: string): boolean;
   /**
@@ -242,13 +254,27 @@ export interface PluginWorkspaceOptions {
 }
 
 export function createPluginWorkspace(options: PluginWorkspaceOptions): PluginWorkspaceZang {
-  const pluginsRoot = join(options.root, ".warpcode", "plugins");
+  /** 每次现取的插件根：绑定人体后切换，不缓存。 */
+  const getPluginsRoot = options.pluginsRoot ?? (() => join(options.root, ".warpcode", "plugins"));
+
+  /**
+   * 清单写保护：绑定人体时项目清单只是一行引用，写清单会覆盖掉它。
+   * 在每个会落盘 assembly.jsonc 的入口最前面调用，错误文案告诉用户该去哪里改。
+   */
+  function assertAssemblyWritable(): void {
+    const bound = options.boundBody?.();
+    if (bound !== undefined) {
+      throw new PluginStateError(
+        `当前工作区已绑定人体 "${bound}"，装配请在该人体上编辑；项目清单只保存人体引用，不能直接改写`,
+      );
+    }
+  }
 
   /** 定位插件目录并确认存在；不存在按 404 语义报错，不回显磁盘绝对路径。 */
   function resolveExistingPluginDir(name: string): string {
     let pluginDir: string;
     try {
-      pluginDir = resolvePluginFile(pluginsRoot, name, "");
+      pluginDir = resolvePluginFile(getPluginsRoot(), name, "");
     } catch (error) {
       // 名字白名单失败是普通 Error（400 语义），路径穿越是 PathEscapeError（403 语义）；
       // server 半按 error.name 映射状态码且看不见 loader 内部，脏腑边界必须先把名字改对。
@@ -288,6 +314,7 @@ export function createPluginWorkspace(options: PluginWorkspaceOptions): PluginWo
    * 保注释保格式）。已存在同名条目时幂等跳过；文件缺失则创建最小清单。
    */
   function appendAssemblyEntry(name: string): boolean {
+    assertAssemblyWritable();
     const ref = `file:${name}`;
     if (!existsSync(options.assemblyPath)) {
       mkdirSync(dirname(options.assemblyPath), { recursive: true });
@@ -326,6 +353,7 @@ export function createPluginWorkspace(options: PluginWorkspaceOptions): PluginWo
 
   /** 从 assembly.jsonc 删除同名 file 条目；清单缺失或本无条目都是幂等无操作。 */
   function removeAssemblyEntry(name: string): void {
+    assertAssemblyWritable();
     if (!existsSync(options.assemblyPath)) return;
     const text = readFileSync(options.assemblyPath, "utf8");
     const manifest = parseAssemblyManifest(text, options.assemblyPath);
@@ -387,6 +415,11 @@ export function createPluginWorkspace(options: PluginWorkspaceOptions): PluginWo
 
   return {
     listAssembly() {
+      // 绑定人体时清单文件只是一行引用，parseAssemblyManifest 会把 body 字段当未知字段炸掉；
+      // 改走 loader 注入的有效装配（已投影人体），名录语义不变。
+      if (options.boundBody?.() !== undefined) {
+        return toDirectoryEntries(options.readEffectiveAssembly().manifest, false);
+      }
       // 清单缺失 = 还没有任何装配（脚手架会创建它）：空名录是合法初态。
       if (!existsSync(options.assemblyPath)) return [];
       const text = readFileSync(options.assemblyPath, "utf8");
@@ -403,6 +436,7 @@ export function createPluginWorkspace(options: PluginWorkspaceOptions): PluginWo
 
     listDraftPlugins() {
       // 目录缺失（全新工作区）= 没有任何草稿，合法空态。
+      const pluginsRoot = getPluginsRoot();
       if (!existsSync(pluginsRoot)) return [];
       const listed = new Set(
         toDirectoryEntries(options.readEffectiveAssembly().manifest, false)
@@ -447,6 +481,7 @@ export function createPluginWorkspace(options: PluginWorkspaceOptions): PluginWo
     },
 
     saveAssembly(sections) {
+      assertAssemblyWritable();
       // 写前权威校验：三段整体过 parser，坏形状直接抛（含 JSON path 的 ManifestValidationError）。
       parseAssemblyManifest(JSON.stringify(sections, null, 2), "assembly.jsonc");
       const formatting = { formattingOptions: { insertSpaces: true, tabSize: 2, eol: "\n" as const } };
@@ -471,6 +506,7 @@ export function createPluginWorkspace(options: PluginWorkspaceOptions): PluginWo
     },
 
     applyTemplate(id) {
+      assertAssemblyWritable();
       if (id !== "empty" && id !== "builtin-body") {
         throw new PluginFileShapeError(
           `未知装配模板："${id}"（可选：empty / builtin-body）`,
@@ -503,7 +539,7 @@ export function createPluginWorkspace(options: PluginWorkspaceOptions): PluginWo
     readFile(name, rel) {
       resolveExistingPluginDir(name);
       // 内层再走一次两段锁定：路由层的校验不被信任为唯一防线。
-      const absolutePath = resolvePluginFile(pluginsRoot, name, rel);
+      const absolutePath = resolvePluginFile(getPluginsRoot(), name, rel);
       if (!existsSync(absolutePath) || !statSync(absolutePath).isFile()) {
         throw new PluginNotFoundError(`插件 "${name}" 中没有文件：${rel}`);
       }
@@ -544,7 +580,7 @@ export function createPluginWorkspace(options: PluginWorkspaceOptions): PluginWo
         assertWritablePath(rel);
       }
 
-      const absolutePath = resolvePluginFile(pluginsRoot, name, rel);
+      const absolutePath = resolvePluginFile(getPluginsRoot(), name, rel);
       mkdirSync(dirname(absolutePath), { recursive: true });
       writeFileSync(absolutePath, content, "utf8");
       return { path: rel, bytes };
@@ -557,7 +593,7 @@ export function createPluginWorkspace(options: PluginWorkspaceOptions): PluginWo
         throw new PluginFileShapeError("plugin.json 不允许单文件删除，请使用删除整插件动作");
       }
       assertWritablePath(rel);
-      const absolutePath = resolvePluginFile(pluginsRoot, name, rel);
+      const absolutePath = resolvePluginFile(getPluginsRoot(), name, rel);
       if (!existsSync(absolutePath)) {
         throw new PluginNotFoundError(`插件 "${name}" 中没有文件：${rel}`);
       }
@@ -580,6 +616,7 @@ export function createPluginWorkspace(options: PluginWorkspaceOptions): PluginWo
           `未知脚手架模板："${template}"（可选：${SCAFFOLD_TEMPLATE_IDS.join(", ")}）`,
         );
       }
+      const pluginsRoot = getPluginsRoot();
       const pluginDir = resolvePluginFile(pluginsRoot, name, "");
       if (existsSync(pluginDir)) {
         throw new PluginExistsError(`插件 "${name}" 已存在，脚手架拒绝覆盖`);

@@ -35,6 +35,11 @@ import {
   type PluginManifest,
 } from "./manifest.js";
 import { resolvePluginFile } from "./plugin-paths.js";
+import { BodyStore } from "./body-store.js";
+import { BodyReferenceError, resolveProjectBody } from "./body-reference.js";
+import { projectBodyToAssembly } from "./body-project.js";
+import { validateBody } from "./body-validate.js";
+import type { BodyManifest } from "./body-manifest.js";
 import { TrustGate, type PermissionRequester } from "./trust.js";
 import { createPluginWorkspace, PluginNotListedError, type PluginWorkspaceZang } from "./workspace.js";
 import {
@@ -156,6 +161,12 @@ export interface LoaderDeps {
   builtins: Map<string, () => Promise<Plugin | BuiltinThunkResult>>;
   /** 装配清单路径；缺省 <root>/.warpcode/assembly.jsonc。 */
   assemblyPath?: string;
+  /**
+   * v2.1-L1 全局人体库。项目 assembly 写成 `{ "body": "name@version" }` 时据此解析；
+   * 缺省 new BodyStore()（~/.warpcode/bodies），只在真的遇到引用形态时才会触碰磁盘，
+   * 旧形态清单与无清单的工作区完全不受影响。
+   */
+  bodyStore?: BodyStore;
   /** esbuild 产物缓存目录；缺省 <root>/node_modules/.cache/warpcode-plugins。 */
   cacheDir?: string;
   /** 信任记录文件；缺省 <root>/.warpcode/plugins/trust.json。 */
@@ -320,7 +331,7 @@ export function createLoaderPlugin(deps: LoaderDeps): Plugin {
   /** file 来源完整流水线：清单 → 双半构建 → 联合信任 → 动态 import → 形状校验 → 汇聚 mount。 */
   async function materializeFile(ref: string, name: string): Promise<void> {
     assertSafePluginName(name, "assembly ref");
-    const pluginsRoot = join(deps.root, ".warpcode", "plugins");
+    const pluginsRoot = activePluginsRoot();
     // 空串定位插件目录本身：顺带完成名字白名单 + 目录 symlink 两段锁定。
     const pluginDir = resolvePluginFile(pluginsRoot, name, "");
     const manifestPath = join(pluginDir, "plugin.json");
@@ -571,7 +582,7 @@ export function createLoaderPlugin(deps: LoaderDeps): Plugin {
 
     try {
       assertSafePluginName(name, "plugin name");
-      const pluginsRoot = join(deps.root, ".warpcode", "plugins");
+      const pluginsRoot = activePluginsRoot();
       const manifestPath = join(pluginsRoot, name, "plugin.json");
       if (!existsSync(manifestPath)) {
         emitResult(
@@ -814,10 +825,55 @@ export function createLoaderPlugin(deps: LoaderDeps): Plugin {
     },
   };
 
+  /** 项目装配的解析结果：投影后的装配清单 + 绑定的人体（若是引用形态）。 */
+  interface ProjectAssembly {
+    manifest: AssemblyManifest;
+    /** 引用形态才有：人体引用串与完整清单，供插件根切换、写保护与引擎参数读取。 */
+    body?: { ref: string; manifest: BodyManifest };
+  }
+
+  /**
+   * 读项目装配的单一漏斗（v2.1-L1）：三种形态在此归一，下游流水线只认 AssemblyManifest。
+   * - 无清单文件 → 默认装配（隐式七件套；阶段 8 废除，届时这里改为"需先选人体"）；
+   * - 引用形态 { "body": "name@version" } → 全局库取人体、validateBody 校验、投影成装配；
+   * - 旧完整三段清单 → v2.0 原路径，行为零变化。
+   * 引用解析/校验失败一律抛 BodyReferenceError（带 JSON path），绝不静默回退默认人体。
+   */
+  function readProject(): ProjectAssembly {
+    if (!existsSync(assemblyPath)) return { manifest: DEFAULT_ASSEMBLY };
+    const text = readFileSync(assemblyPath, "utf8");
+    const resolved = resolveProjectBody(text, (deps.bodyStore ??= new BodyStore()));
+    if (resolved.kind === "legacy") {
+      // 刻意不传 sourceLabel：readProject 同时服务 loader 启动与文件面名录，后者的错误
+      // 会经 HTTP 500 信封离进程，默认的相对名 "assembly.jsonc" 才不泄漏磁盘绝对路径
+      // （spec §4.2 错误体纪律，由 workspace.test 的"消息不带磁盘绝对路径"锁定）。
+      return { manifest: parseAssemblyManifest(text) };
+    }
+    const issues = validateBody(resolved.manifest);
+    if (issues.length > 0) {
+      const detail = issues.map((issue) => `${issue.path} [${issue.code}]：${issue.message}`);
+      throw new BodyReferenceError("invalid_body", `人体清单校验失败：\n  - ${detail.join("\n  - ")}`);
+    }
+    const ref = `${resolved.manifest.name}@${resolved.manifest.version}`;
+    return {
+      manifest: projectBodyToAssembly(resolved.manifest),
+      body: { ref, manifest: resolved.manifest },
+    };
+  }
+
   /** 读装配清单；文件缺失回退默认人体，语法/形状错误直接抛（见 loadAssembly 注释）。 */
   function readAssembly(): AssemblyManifest {
-    if (!existsSync(assemblyPath)) return DEFAULT_ASSEMBLY;
-    return parseAssemblyManifest(readFileSync(assemblyPath, "utf8"), assemblyPath);
+    return readProject().manifest;
+  }
+
+  /**
+   * 当前生效的 file 插件根：绑定人体时是该人体自带的 plugins/，否则是工作区 .warpcode/plugins/。
+   * 每次现取而非启动时固定——用户切换绑定的人体后，materialize/构建/文件面必须立刻跟随。
+   */
+  function activePluginsRoot(): string {
+    const body = readProject().body;
+    if (body && deps.bodyStore) return join(deps.bodyStore.resolve(body.ref).directory, "plugins");
+    return join(deps.root, ".warpcode", "plugins");
   }
 
   // β3 文件面脏腑：与 loader 同插件、共享 root/cacheDir/assemblyPath 三个闭包路径。
@@ -826,6 +882,8 @@ export function createLoaderPlugin(deps: LoaderDeps): Plugin {
     root: deps.root,
     cacheDir,
     assemblyPath,
+    pluginsRoot: activePluginsRoot,
+    boundBody: () => readProject().body?.ref,
     isMounted: (name) => mountedObjects.has(name),
     // 有效装配真相单点：readAssembly 的"无清单回退默认人体"规则不允许在
     // workspace 里复制第二份；implicit 即"磁盘上没有清单文件"这一事实。

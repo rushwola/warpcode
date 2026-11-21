@@ -113,6 +113,10 @@ const WORKSPACE_ERROR_STATUS: Record<string, number> = {
   PluginFileShapeError: 400,
   // β4 接线跨引用错误（导出缺失、穴道非法等），画布据此定位节点。
   BindingTargetError: 400,
+  // v2.1-L1 人体引用解析/校验失败、人体库存取错误：用户配置问题（引用缺失、人体违反拓扑
+  // 不变量），按 400 回给客户端，错误消息已带 JSON path，不能当 500 伪装成服务端故障。
+  BodyReferenceError: 400,
+  BodyStoreError: 400,
   // 穿越类：路径逃出插件目录、symlink、扩展名白名单外。
   PathEscapeError: 403,
   // 插件或文件不存在。

@@ -5,6 +5,9 @@
  * 与 binding-synth 的 BindingIssue 同构，web 画布可定位到具体节点。
  * 跨引用（插件是否挂载、导出是否存在）属于运行时校验，仍归 binding-synth，
  * 本模块只保证 body 自身声明自洽——导入期就能拒绝坏包，不必等到装载。
+ *
+ * 有效经络表 = 引用模板的经络 ∪ 人体自己声明的经络。主脉/元神段/接线闭合都基于它判定，
+ * 因此"主脉直接来自 standard-react 模板"是合法写法，不必在 body 里重复抄一遍槽位。
  */
 import { SAFE_NAME_PATTERN } from "./manifest.js";
 import type { BodyManifest, BodyMeridianDeclaration } from "./body-manifest.js";
@@ -17,13 +20,41 @@ export interface BodyIssue {
   message: string;
 }
 
+type Push = (path: string, code: string, message: string) => void;
+
 /** 合法槽位名：字母数字与 -_，点号留给完整穴道（meridian.slot），槽位本身不含点。 */
 const SLOT_PATTERN = /^[a-z0-9][a-z0-9_-]*$/i;
 
 /**
+ * 展开人体的有效经络表：模板经络在前、人体自己声明在后（声明顺序即定义顺序）。
+ * 装载投影（body-project）与校验共用，避免两处各算一遍而漂移。
+ *
+ * @param extraTemplateIds 调用方额外指定的模板（兼容 stage 3 的外部参数用法）
+ * @returns meridians 有效经络表；unknown 是找不到的模板 id（由校验转成错误）
+ */
+export function expandMeridians(
+  body: Pick<BodyManifest, "templates" | "meridians">,
+  extraTemplateIds: readonly string[] = [],
+): { meridians: BodyMeridianDeclaration[]; unknown: string[] } {
+  const ids = [...new Set([...(body.templates ?? []), ...extraTemplateIds])];
+  const meridians: BodyMeridianDeclaration[] = [];
+  const unknown: string[] = [];
+  for (const id of ids) {
+    const template = MERIDIAN_TEMPLATES[id];
+    if (!template) {
+      unknown.push(id);
+      continue;
+    }
+    meridians.push(...template.meridians);
+  }
+  meridians.push(...body.meridians);
+  return { meridians, unknown };
+}
+
+/**
  * 校验人体清单。
  * @param body 待校验清单
- * @param templateIds 本 body 引用的拓扑模板 id（其经络并入可用经络表）
+ * @param templateIds 额外引用的拓扑模板 id（与 body.templates 取并集）
  * @returns 全部问题；空数组即通过（不短路，一次报全）
  */
 export function validateBody(
@@ -31,24 +62,26 @@ export function validateBody(
   templateIds: readonly string[] = [],
 ): BodyIssue[] {
   const issues: BodyIssue[] = [];
-  const push = (path: string, code: string, message: string): void => {
+  const push: Push = (path, code, message) => {
     issues.push({ path, code, message });
   };
 
+  const { meridians: effective, unknown } = expandMeridians(body, templateIds);
+  for (const id of unknown) {
+    push("templates", "unknown_template", `引用了不存在的拓扑模板 "${id}"`);
+  }
+
   validateMeta(body, push);
-  const slotTable = validateMeridians(body, push);
-  validateInvariants(body, slotTable, push);
-  validateBindingsClosure(body, slotTable, templateIds, push);
+  const slotTable = validateMeridians(body, effective, push);
+  validateInvariants(body, effective, slotTable, push);
+  validateBindingsClosure(body, slotTable, push);
   validatePersona(body, push);
 
   return issues;
 }
 
 /** 元数据：name/version 是全局人体库的定位键，必须安全且非空。 */
-function validateMeta(
-  body: BodyManifest,
-  push: (path: string, code: string, message: string) => void,
-): void {
+function validateMeta(body: BodyManifest, push: Push): void {
   if (typeof body.name !== "string" || !SAFE_NAME_PATTERN.test(body.name)) {
     push("name", "bad_name", `人体名必须匹配 ${SAFE_NAME_PATTERN}，收到 "${String(body.name)}"`);
   }
@@ -58,15 +91,24 @@ function validateMeta(
 }
 
 /**
- * 经络声明校验，返回 经络名 → 槽位表 供后续不变量/闭合判定复用。
- * 名字唯一且安全、槽位非空且不重复、槽位命名合法。
+ * 经络声明校验，返回 有效经络名 → 槽位表 供后续不变量/闭合判定复用。
+ * 逐条检查的是人体自己声明的经络（路径指向 body.meridians[i]）；模板经络是平台内置的
+ * 可信数据，只并入表、不重复校验，但声明与模板同名会被判重（两个定义源会冲突）。
  */
 function validateMeridians(
   body: BodyManifest,
-  push: (p: string, c: string, m: string) => void,
+  effective: BodyMeridianDeclaration[],
+  push: Push,
 ): Map<string, readonly string[]> {
   const table = new Map<string, readonly string[]>();
   const seen = new Set<string>();
+
+  // 模板经络先入表占位：它们排在 effective 前部，数量 = effective 总数 - 自声明数。
+  const templateCount = effective.length - body.meridians.length;
+  for (const meridian of effective.slice(0, templateCount)) {
+    seen.add(meridian.name);
+    table.set(meridian.name, meridian.slots);
+  }
 
   body.meridians.forEach((meridian, index) => {
     const path = `meridians[${index}]`;
@@ -75,7 +117,7 @@ function validateMeridians(
       return;
     }
     if (seen.has(meridian.name)) {
-      push(`${path}.name`, "duplicate_meridian", `经络名 "${meridian.name}" 重复`);
+      push(`${path}.name`, "duplicate_meridian", `经络名 "${meridian.name}" 重复（含与引用模板同名）`);
       return;
     }
     seen.add(meridian.name);
@@ -104,14 +146,15 @@ function validateMeridians(
 /** 两条拓扑不变量：主脉存在且唯一成圈、元神段是主脉上的真实槽位。 */
 function validateInvariants(
   body: BodyManifest,
+  effective: BodyMeridianDeclaration[],
   slotTable: Map<string, readonly string[]>,
-  push: (p: string, c: string, m: string) => void,
+  push: Push,
 ): void {
   const primary = body.primaryMeridian;
-  const primaryEntry = body.meridians.find((m) => m.name === primary);
+  const primaryEntry = effective.find((m) => m.name === primary);
 
   if (!primaryEntry) {
-    push("primaryMeridian", "primary_not_found", `主循环脉 "${primary}" 不在 meridians 声明中`);
+    push("primaryMeridian", "primary_not_found", `主循环脉 "${primary}" 不在 meridians 声明或引用模板中`);
     return; // 后续主脉相关判定无意义。
   }
   if (primaryEntry.loop !== true) {
@@ -119,10 +162,14 @@ function validateInvariants(
   }
 
   // 只允许主脉成圈：多条 loop 会让"哪个 turn 状态机在跑"失去唯一归属。
-  body.meridians.forEach((meridian, index) => {
-    if (meridian.name !== primary && meridian.loop === true) {
-      push(`meridians[${index}].loop`, "multiple_loops", `只有主脉能成圈，子经络 "${meridian.name}" 不得声明 loop: true`);
-    }
+  effective.forEach((meridian) => {
+    if (meridian.name === primary || meridian.loop !== true) return;
+    const declaredIndex = body.meridians.indexOf(meridian);
+    push(
+      declaredIndex >= 0 ? `meridians[${declaredIndex}].loop` : "templates",
+      "multiple_loops",
+      `只有主脉能成圈，子经络 "${meridian.name}" 不得声明 loop: true`,
+    );
   });
 
   const spirit = body.spiritSegment;
@@ -137,48 +184,30 @@ function validateInvariants(
 }
 
 /**
- * 闭合性：binding 引用的经络必须在本 body 或其拓扑模板里存在。
+ * 闭合性：binding 引用的经络必须在有效经络表（人体声明 ∪ 模板）里存在。
  * 穴道/槽位合法性的完整矩阵由 binding-synth 在装载期复核（它还掌握代码经络表）。
  */
 function validateBindingsClosure(
   body: BodyManifest,
   slotTable: Map<string, readonly string[]>,
-  templateIds: readonly string[],
-  push: (p: string, c: string, m: string) => void,
+  push: Push,
 ): void {
-  // 模板经络并入可用表（仅用于存在性判定，不回写 body）。
-  const available = new Map(slotTable);
-  for (const id of templateIds) {
-    const template = MERIDIAN_TEMPLATES[id];
-    if (!template) {
-      push("meridianTemplates", "unknown_template", `引用了不存在的拓扑模板 "${id}"`);
-      continue;
-    }
-    for (const meridian of template.meridians) {
-      available.set(meridian.name, meridian.slots);
-    }
-  }
-
   body.bindings.forEach((binding, index) => {
     const path = `bindings[${index}]`;
     // service binding 只注册脏腑、不挂经络，没有 meridian 字段，跳过闭合判定。
     if (binding.type === "service") return;
-    const meridianName = binding.meridian;
-    if (!available.has(meridianName)) {
+    if (!slotTable.has(binding.meridian)) {
       push(
         `${path}.meridian`,
         "meridian_unknown",
-        `接线引用的经络 "${meridianName}" 既不在 body 声明也不在引用模板中`,
+        `接线引用的经络 "${binding.meridian}" 既不在 body 声明也不在引用模板中`,
       );
     }
   });
 }
 
 /** persona 形状：可选，但写了就要有最小可用的模型定位。 */
-function validatePersona(
-  body: BodyManifest,
-  push: (p: string, c: string, m: string) => void,
-): void {
+function validatePersona(body: BodyManifest, push: Push): void {
   const persona = body.persona;
   if (!persona) return;
   if (persona.llm) {
@@ -199,9 +228,4 @@ function validatePersona(
 /** 便捷判定：无问题即合法。 */
 export function isValidBody(body: BodyManifest, templateIds: readonly string[] = []): boolean {
   return validateBody(body, templateIds).length === 0;
-}
-
-/** 类型守卫：让 BodyMeridianDeclaration 的循环约束在调用处可读。 */
-export function isLoopMeridian(meridian: BodyMeridianDeclaration): boolean {
-  return meridian.loop === true;
 }

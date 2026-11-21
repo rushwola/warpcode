@@ -24,6 +24,7 @@ import {
   type PluginLoaderZang,
 } from "../plugins/loader/index.js";
 import { SYNTH_PLUGIN_NAME, BindingTargetError } from "../plugins/loader/binding-synth.js";
+import { BodyStore } from "../plugins/loader/body-store.js";
 import type { BuiltinThunkResult } from "../plugins/loader/index.js";
 import type {
   AssemblyDirectoryEntry,
@@ -83,6 +84,11 @@ export interface CreateV2RuntimeOptions {
   cacheDir?: string;
   /** 信任记录文件覆盖。 */
   trustFile?: string;
+  /**
+   * v2.1-L1 全局人体库根；缺省 ~/.warpcode/bodies。
+   * 只在项目 assembly 写成 `{ "body": "name@version" }` 引用形态时才会被读取。
+   */
+  bodiesRoot?: string;
   /** config 脏腑轮询间隔覆盖（测试调小）。 */
   configPollIntervalMs?: number;
   /**
@@ -251,6 +257,10 @@ export async function createV2Runtime(options: CreateV2RuntimeOptions = {}): Pro
     ...(options.cacheDir !== undefined ? { cacheDir: options.cacheDir } : {}),
     ...(options.trustFile !== undefined ? { trustFile: options.trustFile } : {}),
     ...(options.autoTrust ? { autoTrust: true } : {}),
+    // 生产缺省走 ~/.warpcode/bodies；显式给了库根（测试/多环境）才覆盖。
+    ...(options.bodiesRoot !== undefined
+      ? { bodyStore: new BodyStore({ bodiesRoot: options.bodiesRoot }) }
+      : {}),
   });
   await kernel.mount(loaderPlugin);
 

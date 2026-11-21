@@ -53,6 +53,12 @@ export interface BodyManifest {
   spiritSegment: string;
   /** 空转保护圈数上限；引擎强制，缺省由运行时填默认值。 */
   maxSteps?: number;
+  /**
+   * 引用的纯数据拓扑模板 id（meridian-templates.ts）。模板经络并入本人体的有效经络表，
+   * 让主脉/元神段可以直接指向模板里的经络（如 standard-react 的 central）。
+   * 人体自描述而不靠外部参数：装载、校验、导出三处读到同一份真相。
+   */
+  templates?: string[];
   meridians: BodyMeridianDeclaration[];
   plugins: AssemblyEntry[];
   bindings: AssemblyBinding[];

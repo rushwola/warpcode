@@ -45,11 +45,7 @@ describe("v2.1-L1 isBodyReference 类型守卫", () => {
 describe("v2.1-L1 resolveProjectBody", () => {
   it("引用形态解析出全局库中的完整人体清单", () => {
     const { store } = makeStoreWith(makeBody());
-    const result = resolveProjectBody(
-      '{ "body": "writer@1.0.0" }',
-      "assembly.jsonc",
-      store,
-    );
+    const result = resolveProjectBody('{ "body": "writer@1.0.0" }', store);
     expect(result.kind).toBe("reference");
     if (result.kind === "reference") {
       expect(result.manifest.name).toBe("writer");
@@ -59,22 +55,20 @@ describe("v2.1-L1 resolveProjectBody", () => {
   it("旧的完整三段清单识别为 legacy，不强制迁移", () => {
     const { store } = makeStoreWith(makeBody());
     const legacy = '{ "plugins": [], "meridians": [], "bindings": [] }';
-    expect(resolveProjectBody(legacy, "assembly.jsonc", store)).toEqual({
-      kind: "legacy",
-    });
+    expect(resolveProjectBody(legacy, store)).toEqual({ kind: "legacy" });
   });
 
   it("引用的人体不在库中时抛错，不静默回退默认", () => {
     const { store } = makeStoreWith(makeBody());
-    expect(() =>
-      resolveProjectBody('{ "body": "ghost@9.9.9" }', "assembly.jsonc", store),
-    ).toThrow(BodyReferenceError);
+    expect(() => resolveProjectBody('{ "body": "ghost@9.9.9" }', store)).toThrow(
+      BodyReferenceError,
+    );
   });
 
-  it("坏 JSONC 转 BodyReferenceError", () => {
+  it("语法坏的文本无法判定形态，交还 legacy 由旧解析器报带行列的错（不抢报）", () => {
+    // v2.0 的 parseAssemblyManifest 错误带行列且已被路由/既有测试锁定，
+    // 形态判别若抢着报错会让旧形态用户丢失定位信息，所以这里必须返回 legacy。
     const { store } = makeStoreWith(makeBody());
-    expect(() =>
-      resolveProjectBody("{ broken", "assembly.jsonc", store),
-    ).toThrow(BodyReferenceError);
+    expect(resolveProjectBody("{ broken", store)).toEqual({ kind: "legacy" });
   });
 });

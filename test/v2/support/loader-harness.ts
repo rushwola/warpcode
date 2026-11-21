@@ -17,6 +17,7 @@ import {
   type PluginLoaderZang,
 } from "../../../src/v2/plugins/loader/index.js";
 import type { PluginWorkspaceZang } from "../../../src/v2/plugins/loader/workspace.js";
+import type { BodyStore } from "../../../src/v2/plugins/loader/body-store.js";
 import type {
   PermissionPrompt,
   PermissionRequester,
@@ -68,6 +69,8 @@ export interface MakeLoaderOptions {
   assemblyPath?: string;
   trustFile?: string;
   cacheDir?: string;
+  /** v2.1-L1：注入临时人体库；缺省走 loader 默认（~/.warpcode/bodies，仅遇引用形态才会触碰）。 */
+  bodyStore?: BodyStore;
 }
 
 export async function makeLoaderHarness(options: MakeLoaderOptions): Promise<LoaderHarness> {
@@ -84,6 +87,7 @@ export async function makeLoaderHarness(options: MakeLoaderOptions): Promise<Loa
     ...(options.assemblyPath !== undefined ? { assemblyPath: options.assemblyPath } : {}),
     ...(options.trustFile !== undefined ? { trustFile: options.trustFile } : {}),
     ...(options.cacheDir !== undefined ? { cacheDir: options.cacheDir } : {}),
+    ...(options.bodyStore !== undefined ? { bodyStore: options.bodyStore } : {}),
   });
 
   // 宿主级 mount：loader 是唯一的宿主例外，测试与 createV2Runtime 走同一条装配路径。
