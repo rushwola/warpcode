@@ -230,6 +230,10 @@ export async function createV2Runtime(options: CreateV2RuntimeOptions = {}): Pro
   const permissionGate = new PermissionGate(projection);
   const permission: PermissionRequester = options.permissionRequester ?? permissionGate;
 
+  // v2.1-L1：引擎参数惰性桥。内置 thunk 的构造早于 loader 创建（loader 要吃 builtins），
+  // 直接传 loader 会成环；这里先留一个可变槽位，loader 取得后赋值，turn 运行期才真正读取。
+  let loaderForEngine: PluginLoaderZang | undefined;
+
   const builtins = options.builtins
     ? options.builtins(kernel, projection)
     : createBuiltinThunks({
@@ -238,6 +242,8 @@ export async function createV2Runtime(options: CreateV2RuntimeOptions = {}): Pro
         root,
         // α3：工具脉权限针经此网关发起 tool_confirm 询问（生产即上面的 PermissionGate）。
         permission,
+        // 槽位未就绪（loader 尚未取得）时返回 undefined，等价"未绑定人体"，回退 central。
+        engineParams: () => loaderForEngine?.getBodyEngineParams(),
         ...(options.authFilePath !== undefined ? { authFilePath: options.authFilePath } : {}),
         ...(options.configPollIntervalMs !== undefined
           ? { configPollIntervalMs: options.configPollIntervalMs }
@@ -274,6 +280,7 @@ export async function createV2Runtime(options: CreateV2RuntimeOptions = {}): Pro
   try {
     pluginLoader = loaderSnap.zang.pluginLoader as PluginLoaderZang;
     workspaceZang = loaderSnap.zang.pluginWorkspace as PluginWorkspaceZang;
+    loaderForEngine = pluginLoader; // 此后 turn-runner 每个 turn 现取当前人体的引擎参数。
   } finally {
     loaderSnap.release();
   }

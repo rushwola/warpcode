@@ -111,6 +111,12 @@ export interface PluginLoaderZang {
   /** β4 画布保存前的跨引用预检，返回问题数组（空=通过）。 */
   validateProspective(manifest: AssemblyManifest): BindingIssue[];
   /**
+   * v2.1-L1 当前绑定人体的引擎参数（每次现取，用户切换人体后立即生效）。
+   * 未绑定人体（无清单/旧三段清单）返回 undefined，驱动据此回退 central 旧行为。
+   * 只读窄视图：turn-runner 只需要主脉名与步数上限，不应拿到整份人体清单。
+   */
+  getBodyEngineParams(): { primaryMeridian: string; maxSteps?: number } | undefined;
+  /**
    * β4 画布保存后的全量重装载：逆序卸载当前业务插件与合成插件，再从磁盘清单
    * 重新跑 loadAssembly。file 插件 hash 不变时不重新询问信任。
    */
@@ -776,6 +782,17 @@ export function createLoaderPlugin(deps: LoaderDeps): Plugin {
      * 用当前已挂载模块的命名空间。有问题即抛 BindingTargetError，调用方整单拒绝、
      * 不写盘——保证 assemblySave 不会落一份加载即报错的清单。
      */
+    getBodyEngineParams() {
+      // 现取现算：readProject 对引用形态会 validateBody，坏人体在这里同样 loud fail，
+      // 不会让 turn 带着一份不自洽的主脉去跑。
+      const body = readProject().body;
+      if (!body) return undefined;
+      return {
+        primaryMeridian: body.manifest.primaryMeridian,
+        ...(body.manifest.maxSteps !== undefined ? { maxSteps: body.manifest.maxSteps } : {}),
+      };
+    },
+
     validateProspective(manifest: AssemblyManifest): BindingIssue[] {
       const listedEnabled = new Set(
         manifest.plugins

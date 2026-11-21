@@ -33,6 +33,12 @@ export interface BuiltinThunkOptions {
    * 缺件会在工具脉 thunk 构造处直接暴露，而不是等第一次工具调用才炸。
    */
   permission: PermissionRequester;
+  /**
+   * v2.1-L1：每个 turn 现取的引擎参数（当前绑定人体的主脉名/步数）。
+   * 惰性回调而非 loader 引用本身——内置 thunk 的构造早于 loader 创建（loader 要吃 builtins），
+   * 直接传 loader 会成环；闭包里引用稍后才赋值的 loader，运行期才真正取值，构造期无依赖。
+   */
+  engineParams?: () => { primaryMeridian: string; maxSteps?: number } | undefined;
 }
 
 /** 构造内置插件的 thunk 目录；键与 loader 的 DEFAULT_ASSEMBLY_REFS 严格对齐。 */
@@ -98,7 +104,13 @@ export function createBuiltinThunks(options: BuiltinThunkOptions): Map<string, (
   thunks.set("builtin:turn-runner", async () => {
     const module = await import("../plugins/turn-runner/index.js");
     // 驱动是内核的直接使用者，kernel 经闭包注入而非脏腑查找。
-    return { plugin: module.createTurnRunnerPlugin({ kernel: options.kernel }), module };
+    return {
+      plugin: module.createTurnRunnerPlugin({
+        kernel: options.kernel,
+        ...(options.engineParams ? { engineParams: options.engineParams } : {}),
+      }),
+      module,
+    };
   });
 
   // 防御：默认清单与 thunk 键一旦漂移，启动即 loud fail，不把缺件留到运行期。

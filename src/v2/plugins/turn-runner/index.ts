@@ -47,10 +47,22 @@ export interface TurnRunnerZang {
   readonly active: boolean;
 }
 
+/** 引擎运行参数：当前 turn 该跑哪条主脉、最多跑几圈。 */
+export interface TurnEngineParams {
+  primaryMeridian: string;
+  maxSteps?: number;
+}
+
 export interface TurnRunnerOptions {
   kernel: Kernel;
   /** 测试可调小的步数上限；生产用 DEFAULT_MAX_STEPS。 */
   maxSteps?: number;
+  /**
+   * v2.1-L1：每个 turn 开始时现取的引擎参数（来自当前绑定人体的声明）。
+   * 返回 undefined 表示未绑定人体，回退 central + 构造期 maxSteps——v2.0 行为逐字不变。
+   * 回调而非静态值：用户切换人体后下一个 turn 必须立刻跟随，不能缓存启动时的主脉名。
+   */
+  engineParams?: () => TurnEngineParams | undefined;
 }
 
 export function createTurnRunnerPlugin(options: TurnRunnerOptions): Plugin {
@@ -115,12 +127,15 @@ export function createTurnRunnerPlugin(options: TurnRunnerOptions): Plugin {
 
             try {
               // 神气相合循环下沉为内核 runBody（v2.1-L1 引擎等价迁移）：
-              // 本适配层只保留 central 名、TurnQi 形状与三分流投影，循环/步数/abort
+              // 本适配层只保留 TurnQi 形状与三分流投影，循环/步数/abort
               // 收口由引擎按 outcome 表达。续圈只读 mou 段写入的标准位 qi.spirit，
               // 引擎因此不认识 decision/toolCalls 等业务结构（阶段 2 收口）。
+              // 主脉名与步数上限每个 turn 现取自当前绑定人体；未绑定时回退 central，
+              // 与 v2.0 行为逐字一致（这是"自定义主脉能跑 turn"的唯一接入点）。
+              const params = options.engineParams?.();
               const outcome = await kernel.runBody(qi, {
-                primaryMeridian: CENTRAL_MERIDIAN,
-                maxSteps,
+                primaryMeridian: params?.primaryMeridian ?? CENTRAL_MERIDIAN,
+                maxSteps: params?.maxSteps ?? maxSteps,
                 signal: ac.signal,
                 onStep: (turnQi, step) => {
                   turnQi.step.index = step;
