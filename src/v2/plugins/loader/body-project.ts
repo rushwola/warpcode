@@ -13,11 +13,22 @@ import type { BodyManifest } from "./body-manifest.js";
 import { expandMeridians } from "./body-validate.js";
 
 export function projectBodyToAssembly(body: BodyManifest): AssemblyManifest {
-  // 模板经络并入；loop 标记是人体层语义，合成插件只需要 name+slots，投影时剥掉。
-  const { meridians } = expandMeridians(body);
+  const { meridians, templateDefiners } = expandMeridians(body);
+
+  // 模板经络若已由人体挂载的内置插件在代码里定义（如 builtin:base 定义 central），
+  // 合成插件必须跳过，否则内核对重名经络直接抛错。没挂载定义者的模板经络仍按声明定义。
+  const mountedRefs = new Set(
+    body.plugins.filter((entry) => entry.enabled !== false).map((entry) => entry.ref),
+  );
+  const toDefine = meridians.filter((meridian) => {
+    const definer = templateDefiners.get(meridian.name);
+    return definer === undefined || !mountedRefs.has(definer);
+  });
+
+  // loop 标记是人体层语义，合成插件只需要 name+slots，投影时剥掉。
   return {
     plugins: body.plugins,
-    meridians: meridians.map(({ name, slots }) => ({ name, slots: [...slots] })),
+    meridians: toDefine.map(({ name, slots }) => ({ name, slots: [...slots] })),
     bindings: body.bindings,
   };
 }

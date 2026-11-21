@@ -30,15 +30,22 @@ const SLOT_PATTERN = /^[a-z0-9][a-z0-9_-]*$/i;
  * 装载投影（body-project）与校验共用，避免两处各算一遍而漂移。
  *
  * @param extraTemplateIds 调用方额外指定的模板（兼容 stage 3 的外部参数用法）
- * @returns meridians 有效经络表；unknown 是找不到的模板 id（由校验转成错误）
+ * @returns meridians 有效经络表；unknown 是找不到的模板 id（由校验转成错误）；
+ *          templateDefiners 是 经络名 → 代码定义它的内置插件 ref（仅模板带 definedBy 的经络），
+ *          投影据此判断"定义者已挂载则跳过，避免重名定义"。
  */
 export function expandMeridians(
   body: Pick<BodyManifest, "templates" | "meridians">,
   extraTemplateIds: readonly string[] = [],
-): { meridians: BodyMeridianDeclaration[]; unknown: string[] } {
+): {
+  meridians: BodyMeridianDeclaration[];
+  unknown: string[];
+  templateDefiners: Map<string, string>;
+} {
   const ids = [...new Set([...(body.templates ?? []), ...extraTemplateIds])];
   const meridians: BodyMeridianDeclaration[] = [];
   const unknown: string[] = [];
+  const templateDefiners = new Map<string, string>();
   for (const id of ids) {
     const template = MERIDIAN_TEMPLATES[id];
     if (!template) {
@@ -46,9 +53,12 @@ export function expandMeridians(
       continue;
     }
     meridians.push(...template.meridians);
+    if (template.definedBy) {
+      for (const meridian of template.meridians) templateDefiners.set(meridian.name, template.definedBy);
+    }
   }
   meridians.push(...body.meridians);
-  return { meridians, unknown };
+  return { meridians, unknown, templateDefiners };
 }
 
 /**

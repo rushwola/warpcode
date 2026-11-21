@@ -16,6 +16,12 @@ export interface MeridianTemplate {
   /** 人类可读名称，供 web 模板下拉展示。 */
   label: string;
   meridians: BodyMeridianDeclaration[];
+  /**
+   * 目前由哪个内置插件在代码里定义这些经络（阶段 5 的 defineMeridian 收敛推迟，见 roadmap-body）。
+   * 投影规则：人体若挂载了该插件，经络由它的代码定义，合成插件必须跳过（内核对重名经络直接抛错）；
+   * 没挂载则由合成插件按声明定义。收敛完成后本字段随之删除。
+   */
+  definedBy?: string;
 }
 
 /**
@@ -25,6 +31,7 @@ export interface MeridianTemplate {
 export const STANDARD_REACT_TEMPLATE: MeridianTemplate = {
   id: "standard-react",
   label: "标准 ReAct 六段主脉",
+  definedBy: "builtin:base",
   meridians: [
     { name: "central", loop: true, slots: ["ru", "cai", "mou", "xing", "fu", "he"] },
   ],
@@ -34,6 +41,7 @@ export const STANDARD_REACT_TEMPLATE: MeridianTemplate = {
 export const TOOL_LOOP_TEMPLATE: MeridianTemplate = {
   id: "tool-loop",
   label: "工具脉（claim/guardedExecute/record）",
+  definedBy: "builtin:tool-meridian",
   meridians: [
     { name: "tool", loop: false, slots: ["claim", "guardedExecute", "record"] },
   ],
