@@ -35,6 +35,7 @@ import type {
   PluginWorkspaceZang,
   ScaffoldResult,
 } from "../plugins/loader/workspace.js";
+import type { BodyLibraryZang } from "../plugins/loader/body-library.js";
 import type { PermissionRequester } from "../plugins/loader/trust.js";
 import type { TurnRunnerZang } from "../plugins/turn-runner/index.js";
 import type { ConfigZang } from "../plugins/core-zang/config.js";
@@ -175,6 +176,24 @@ export type V2PluginWorkspace = {
   getClientArtifact(name: string): Promise<ClientArtifact | undefined>;
 };
 
+/**
+ * v2.1-L1 人体库门面（server 半可见的 async 形状）。
+ * 错误经底层 BodyLibraryError/BodyStoreError/BodyPackageError 的 name 映 HTTP 状态码。
+ */
+export type V2BodyLibrary = {
+  listBodies(): Promise<import("../plugins/loader/body-library.js").BodyLibraryEntry[]>;
+  readBody(ref: string): Promise<import("../plugins/loader/body-manifest.js").BodyManifest>;
+  createFromTemplate(
+    templateId: string,
+    identity: { name: string; version: string },
+  ): Promise<import("../plugins/loader/body-store.js").StoredBody>;
+  bindWorkspace(ref: string): Promise<{ ok: true; ref: string }>;
+  currentBinding(): Promise<string | undefined>;
+  importArchive(archive: Uint8Array): Promise<import("../plugins/loader/body-store.js").StoredBody>;
+  exportArchive(ref: string): Promise<Buffer>;
+  readiness(ref: string): Promise<{ missingProviders: string[] }>;
+};
+
 export interface V2Runtime {
   /** 传输中立入口：指令进、事件出。 */
   carrier: Carrier;
@@ -182,6 +201,8 @@ export interface V2Runtime {
   kernel: Kernel;
   /** β3 浏览器工作室文件面：loader 插件注册的第四 service key 的 async 门面。 */
   pluginWorkspace: V2PluginWorkspace;
+  /** v2.1-L1 人体库门面（第五 service key：bodyLibrary）。 */
+  bodyLibrary: V2BodyLibrary;
   /**
    * 环切片只读门面：供 web server 半在不触碰内核/脏腑内部路径的前提下取环形帧
    *（边界规则五 a 只许 server 依赖本 barrel）。同步方法——hub 的总线 drain 在
@@ -273,13 +294,16 @@ export async function createV2Runtime(options: CreateV2RuntimeOptions = {}): Pro
   // loader 自身不参与热替换（不在装配清单里），脏腑引用启动时取一次即可；
   // turnRunner/config 等业务脏腑可被 reload 替换，路由里每次现取现快照。
   // 两个 key 同属 loader 插件，一次 preheat 同时构造，一个快照取出。
-  await kernel.preheat("pluginLoader", "pluginWorkspace");
+  // 三个 key 同属 loader 插件，一次 preheat 同时构造（bodyLibrary 是 v2.1-L1 新增）。
+  await kernel.preheat("pluginLoader", "pluginWorkspace", "bodyLibrary");
   const loaderSnap = kernel.snapshot();
   let pluginLoader: PluginLoaderZang;
   let workspaceZang: PluginWorkspaceZang;
+  let bodyLibraryZang: BodyLibraryZang;
   try {
     pluginLoader = loaderSnap.zang.pluginLoader as PluginLoaderZang;
     workspaceZang = loaderSnap.zang.pluginWorkspace as PluginWorkspaceZang;
+    bodyLibraryZang = loaderSnap.zang.bodyLibrary as BodyLibraryZang;
     loaderForEngine = pluginLoader; // 此后 turn-runner 每个 turn 现取当前人体的引擎参数。
   } finally {
     loaderSnap.release();
@@ -303,6 +327,19 @@ export async function createV2Runtime(options: CreateV2RuntimeOptions = {}): Pro
     scaffold: async (name, template) => workspaceZang.scaffold(name, template),
     removePlugin: async (name) => workspaceZang.removePlugin(name),
     getClientArtifact: async (name) => workspaceZang.getClientArtifact(name),
+  };
+
+  // v2.1-L1 人体库门面：server 半只依赖 barrel，看不见 loader 内部类型。
+  const bodyLibrary: V2BodyLibrary = {
+    listBodies: async () => bodyLibraryZang.listBodies(),
+    readBody: async (ref) => bodyLibraryZang.readBody(ref),
+    createFromTemplate: async (templateId, identity) =>
+      bodyLibraryZang.createFromTemplate(templateId, identity),
+    bindWorkspace: async (ref) => bodyLibraryZang.bindWorkspace(ref),
+    currentBinding: async () => bodyLibraryZang.currentBinding(),
+    importArchive: async (archive) => bodyLibraryZang.importArchive(archive),
+    exportArchive: async (ref) => bodyLibraryZang.exportArchive(ref),
+    readiness: async (ref) => bodyLibraryZang.readiness(ref),
   };
 
   /**
@@ -539,6 +576,7 @@ export async function createV2Runtime(options: CreateV2RuntimeOptions = {}): Pro
     carrier,
     kernel,
     pluginWorkspace,
+    bodyLibrary,
     replayRing(afterSeq) {
       // serviceKeys 守卫：观测插件可卸载，缺席是合法装配形态，回 available:false。
       if (!kernel.serviceKeys().includes("debug")) return { available: false };

@@ -70,6 +70,7 @@ export function createWebServer(options: CreateWebServerOptions): Promise<WebSer
           carrier: options.runtime.carrier,
           port,
           pluginWorkspace: options.runtime.pluginWorkspace,
+          bodyLibrary: options.runtime.bodyLibrary,
         }),
       );
       resolve({

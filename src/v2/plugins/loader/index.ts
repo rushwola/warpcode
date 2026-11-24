@@ -39,6 +39,7 @@ import { BodyStore } from "./body-store.js";
 import { BodyReferenceError, resolveProjectBody } from "./body-reference.js";
 import { projectBodyToAssembly } from "./body-project.js";
 import { validateBody } from "./body-validate.js";
+import { createBodyLibrary, type BodyLibraryZang } from "./body-library.js";
 import type { BodyManifest, BodyPersona } from "./body-manifest.js";
 import { checkBodyReadiness } from "./body-persona.js";
 import { TrustGate, type PermissionRequester } from "./trust.js";
@@ -216,6 +217,9 @@ const DEFAULT_ASSEMBLY: AssemblyManifest = {
 export function createLoaderPlugin(deps: LoaderDeps): Plugin {
   const { kernel, projection } = deps;
   const assemblyPath = deps.assemblyPath ?? join(deps.root, ".warpcode", "assembly.jsonc");
+  // v2.1-L1：人体库实例在插件作用域稳定持有（readProject 与 bodyLibrary 共用），
+  // 生产缺省 ~/.warpcode/bodies，测试经 deps 注入临时库。
+  const bodyStore = deps.bodyStore ?? new BodyStore();
   const cacheDir = deps.cacheDir ?? join(deps.root, "node_modules", ".cache", "warpcode-plugins");
   const trustFile = deps.trustFile ?? join(deps.root, ".warpcode", "plugins", "trust.json");
   const trustGate = new TrustGate(trustFile);
@@ -886,7 +890,7 @@ export function createLoaderPlugin(deps: LoaderDeps): Plugin {
   function readProject(): ProjectAssembly {
     if (!existsSync(assemblyPath)) return { manifest: DEFAULT_ASSEMBLY };
     const text = readFileSync(assemblyPath, "utf8");
-    const resolved = resolveProjectBody(text, (deps.bodyStore ??= new BodyStore()));
+    const resolved = resolveProjectBody(text, bodyStore);
     if (resolved.kind === "legacy") {
       // 刻意不传 sourceLabel：readProject 同时服务 loader 启动与文件面名录，后者的错误
       // 会经 HTTP 500 信封离进程，默认的相对名 "assembly.jsonc" 才不泄漏磁盘绝对路径
@@ -916,7 +920,7 @@ export function createLoaderPlugin(deps: LoaderDeps): Plugin {
    */
   function activePluginsRoot(): string {
     const body = readProject().body;
-    if (body && deps.bodyStore) return join(deps.bodyStore.resolve(body.ref).directory, "plugins");
+    if (body) return join(bodyStore.resolve(body.ref).directory, "plugins");
     return join(deps.root, ".warpcode", "plugins");
   }
 
@@ -937,6 +941,24 @@ export function createLoaderPlugin(deps: LoaderDeps): Plugin {
     }),
   });
 
+  // v2.1-L1 人体库：全局人体生命周期门面。凭证查询经内核快照现取，
+  // core-zang 未挂载（如纯 loader 单测）时按"无凭证"处理，不抛错。
+  const bodyLibrary = createBodyLibrary({
+    bodyStore,
+    assemblyPath,
+    hasCredential: (providerId) => {
+      const snap = kernel.snapshot();
+      try {
+        const credentials = snap.zang.try("credentials") as
+          | { getApiKey(id: string): string | undefined }
+          | undefined;
+        return Boolean(credentials?.getApiKey(providerId));
+      } finally {
+        snap.release();
+      }
+    },
+  });
+
   return {
     name: "plugin-loader",
     setup(ctx) {
@@ -947,6 +969,8 @@ export function createLoaderPlugin(deps: LoaderDeps): Plugin {
       ctx.service("pluginLoader", () => loader);
       // β3 浏览器工作室的文件面：CRUD/脚手架/删除/构件查询，内层自带路径两段锁定。
       ctx.service("pluginWorkspace", () => workspace);
+      // v2.1-L1 人体库：列表/新建/绑定/导入导出/就绪检查。
+      ctx.service("bodyLibrary", () => bodyLibrary);
     },
   };
 }

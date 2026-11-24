@@ -13,7 +13,12 @@
  * 围栏两份纯函数——ws-hub 与既有测试从本路径导入的形状保持不变，围栏实现只此一份。
  */
 import type { IncomingMessage, ServerResponse, Server as HttpServer } from "node:http";
-import type { Carrier, RuntimeCommand, V2PluginWorkspace } from "../../../v2/runtime/index.js";
+import type {
+  Carrier,
+  RuntimeCommand,
+  V2BodyLibrary,
+  V2PluginWorkspace,
+} from "../../../v2/runtime/index.js";
 import {
   isAllowedHost,
   isAllowedOrigin,
@@ -23,6 +28,7 @@ import {
   type BodyErrorFactory,
 } from "./http-util.js";
 import { createPluginFilesRouter } from "./plugin-files-routes.js";
+import { createBodyRouter } from "./body-routes.js";
 import { createStaticServer, type StaticServer } from "./static.js";
 
 // ws-hub 与 http-routes 测试经本路径取围栏函数：re-export 保导入面稳定，实现单一来源。
@@ -130,6 +136,11 @@ export interface WebRoutesDeps {
    * 此时插件七路由不挂载——与 staticServer 的可选注入同构，缺件不影响指令/静态面。
    */
   pluginWorkspace?: V2PluginWorkspace;
+  /**
+   * v2.1-L1 人体库门面。生产组装（server/index.ts）必传；指令通道分层单测不传，
+   * 此时 /api/bodies 不挂载——与 pluginWorkspace 的可选注入同构。
+   */
+  bodyLibrary?: V2BodyLibrary;
 }
 
 /** 构造 node:http 请求监听器；WS 升级在 ws-hub 经 server 的 upgrade 事件单独接管。 */
@@ -138,6 +149,10 @@ export function createRequestListener(deps: WebRoutesDeps) {
   // 文件面路由是独立 if 链：传入 workspace 才构造，返回 false 时落回本文件的指令/静态分派。
   const pluginFilesRoute = deps.pluginWorkspace
     ? createPluginFilesRouter({ port: deps.port, pluginWorkspace: deps.pluginWorkspace })
+    : undefined;
+  // v2.1-L1 人体库路由，同样可选注入。
+  const bodyRoute = deps.bodyLibrary
+    ? createBodyRouter({ port: deps.port, bodyLibrary: deps.bodyLibrary })
     : undefined;
 
   return async function listener(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -157,6 +172,11 @@ export function createRequestListener(deps: WebRoutesDeps) {
 
     // —— β3 插件文件面七路由：命中即全权响应，未命中返回 false 落回下方分派 ——
     if (pluginFilesRoute && (await pluginFilesRoute(req, res, url))) {
+      return;
+    }
+
+    // —— v2.1-L1 人体库路由：命中即全权响应，未命中继续落回指令/静态分派 ——
+    if (bodyRoute && (await bodyRoute(req, res, url))) {
       return;
     }
 

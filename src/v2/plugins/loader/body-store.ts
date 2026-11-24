@@ -13,11 +13,19 @@
  * - 人体引用格式固定 name@version，目录名即定位键，封死路径穿越（不允许 / 与 ..）。
  */
 import { homedir } from "node:os";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { join, relative, sep } from "node:path";
 import { parse, printParseErrorCode, type ParseError } from "jsonc-parser";
 import { SAFE_NAME_PATTERN } from "./manifest.js";
 import type { BodyManifest } from "./body-manifest.js";
+import { checkArchivePath } from "./zip.js";
 
 /** 人体引用（项目 assembly 里写的 "name@version"）。 */
 export type BodyRef = string;
@@ -132,6 +140,62 @@ export class BodyStore {
   deleteBody(ref: BodyRef): void {
     const stored = this.resolve(ref);
     rmSync(stored.directory, { recursive: true, force: true });
+  }
+
+  /**
+   * 落库一个带插件源码的完整人体（.warpbody 导入与"另存为人体"共用）。
+   * files 的路径相对人体根（body.jsonc 由本方法写，不允许调用方自带），
+   * 同名同版本沿用 saveManifest 的拒绝语义，防止静默覆盖可分享产物。
+   */
+  saveBodyWithFiles(
+    manifest: BodyManifest,
+    files: { path: string; data: Uint8Array }[],
+  ): StoredBody {
+    const stored = this.saveManifest(manifest); // 先建目录、写 body.jsonc、做重名保护
+    for (const file of files) {
+      // 包内路径纪律与 zip 层同源：拒穿越、拒绝对位置，落盘前再守一次。
+      const problem = checkArchivePath(file.path);
+      if (problem) {
+        rmSync(stored.directory, { recursive: true, force: true });
+        throw new BodyStoreError("bad_path", `人体文件路径 "${file.path}" 非法：${problem}`);
+      }
+      const target = join(stored.directory, file.path);
+      const inside = relative(stored.directory, target);
+      if (inside.startsWith("..") || inside.split(sep).includes("..")) {
+        rmSync(stored.directory, { recursive: true, force: true });
+        throw new BodyStoreError("path_escape", `人体文件 "${file.path}" 逃出人体目录`);
+      }
+      mkdirSync(join(target, ".."), { recursive: true });
+      writeFileSync(target, file.data);
+    }
+    return stored;
+  }
+
+  /**
+   * 读出人体全部文件（body.jsonc 除外，它由 readManifest 单独提供），
+   * 路径相对人体根，供 .warpbody 导出复用。目录遍历拒绝 symlink，与工作区 walk 同纪律。
+   */
+  readBodyFiles(ref: BodyRef): { path: string; data: Uint8Array }[] {
+    const stored = this.resolve(ref);
+    const result: { path: string; data: Uint8Array }[] = [];
+    const walk = (dir: string, relPrefix: string): void => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        if (entry.isSymbolicLink()) {
+          throw new BodyStoreError("symlink_rejected", `人体目录不允许符号链接：${entry.name}`);
+        }
+        const absolute = join(dir, entry.name);
+        const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) {
+          walk(absolute, rel);
+        } else if (entry.isFile()) {
+          result.push({ path: rel, data: readFileSync(absolute) });
+        }
+      }
+    };
+    walk(stored.directory, "");
+    // body.jsonc 由 exportBody 从清单单独写入，归档文件只收 plugins/ 等其余内容，
+    // 否则导出侧会出现两个 body.jsonc（zip 层重名拒绝）。
+    return result.filter((file) => file.path !== "body.jsonc");
   }
 }
 

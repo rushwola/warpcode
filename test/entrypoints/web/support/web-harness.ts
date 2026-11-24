@@ -41,6 +41,8 @@ export interface StartWebHarnessOptions {
   llmFactory?: ServiceFactory<LlmZang>;
   /** 工作区路径前缀（仍走 mkdtemp，仅前缀可定制）。 */
   prefix?: string;
+  /** v2.1-L1：注入临时人体库根，避免测试触碰真实 ~/.warpcode/bodies。 */
+  bodiesRoot?: string;
 }
 
 export interface WebHarness {
@@ -73,6 +75,7 @@ export async function startWebHarness(
   const runtime = await createV2Runtime({
     root: tmp.dir,
     ...(assemblyPath ? { assemblyPath } : {}),
+    ...(options.bodiesRoot ? { bodiesRoot: options.bodiesRoot } : {}),
     builtins: makeFakeBuiltins({
       root: tmp.dir,
       llmFactory: options.llmFactory ?? textLlmFactory(),

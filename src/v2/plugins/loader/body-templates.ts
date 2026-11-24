@@ -43,11 +43,15 @@ export const BODY_TEMPLATES: BodyTemplateInfo[] = [
 /**
  * 以给定名字/版本实例化模板，返回可直接 saveManifest 的人体。
  * 名字版本由调用方决定（用户复制模板时自己命名），模板内容本身不含身份。
+ * 入参收 string（runtime barrel 的形状），未知 id 显式报错，不静默落到默认分支。
  */
 export function instantiateBodyTemplate(
-  id: BodyTemplateInfo["id"],
+  id: string,
   identity: { name: string; version: string },
 ): BodyManifest {
+  if (id !== "builtin-body" && id !== "empty-body") {
+    throw new Error(`未知人体模板："${id}"（可选：${BODY_TEMPLATES.map((t) => t.id).join(", ")}）`);
+  }
   if (id === "builtin-body") {
     return {
       ...identity,
