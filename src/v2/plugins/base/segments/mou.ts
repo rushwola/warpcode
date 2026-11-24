@@ -49,6 +49,9 @@ export async function mouSegment(qi: TurnQi): Promise<void> {
 
   const stream = llm.streamChat(qi.messages, {
     signal: qi.turn.abort,
+    // v2.1-L1：绑定人体的 persona 指定了模型时覆盖 config 的默认模型；
+    // 未声明则 undefined，llm 脏腑自行回退 config.llm.model，v2.0 行为不变。
+    ...(qi.persona?.llm?.model ? { model: qi.persona.llm.model } : {}),
     // 空数组同样不传：部分兼容 provider 对空 tools 语义处理不一，守空责任在调用方。
     ...(toolSchemas && toolSchemas.length > 0 ? { tools: toolSchemas } : {}),
   });

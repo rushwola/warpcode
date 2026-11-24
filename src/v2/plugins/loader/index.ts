@@ -39,7 +39,8 @@ import { BodyStore } from "./body-store.js";
 import { BodyReferenceError, resolveProjectBody } from "./body-reference.js";
 import { projectBodyToAssembly } from "./body-project.js";
 import { validateBody } from "./body-validate.js";
-import type { BodyManifest } from "./body-manifest.js";
+import type { BodyManifest, BodyPersona } from "./body-manifest.js";
+import { checkBodyReadiness } from "./body-persona.js";
 import { TrustGate, type PermissionRequester } from "./trust.js";
 import { createPluginWorkspace, PluginNotListedError, type PluginWorkspaceZang } from "./workspace.js";
 import {
@@ -113,9 +114,16 @@ export interface PluginLoaderZang {
   /**
    * v2.1-L1 当前绑定人体的引擎参数（每次现取，用户切换人体后立即生效）。
    * 未绑定人体（无清单/旧三段清单）返回 undefined，驱动据此回退 central 旧行为。
-   * 只读窄视图：turn-runner 只需要主脉名与步数上限，不应拿到整份人体清单。
+   * 只读窄视图：turn-runner 只需要主脉名、步数上限与人格，不应拿到整份人体清单。
    */
-  getBodyEngineParams(): { primaryMeridian: string; maxSteps?: number } | undefined;
+  getBodyEngineParams():
+    | { primaryMeridian: string; maxSteps?: number; persona?: BodyPersona }
+    | undefined;
+  /**
+   * v2.1-L1 凭证就绪检查：返回人体声明需要但当前环境缺失的 provider。
+   * 导入人体不做这一步（导入成功 ≠ 能跑），web 在用户发起对话前据此给引导。
+   */
+  getBodyReadiness(): { missingProviders: string[] };
   /**
    * β4 画布保存后的全量重装载：逆序卸载当前业务插件与合成插件，再从磁盘清单
    * 重新跑 loadAssembly。file 插件 hash 不变时不重新询问信任。
@@ -790,7 +798,26 @@ export function createLoaderPlugin(deps: LoaderDeps): Plugin {
       return {
         primaryMeridian: body.manifest.primaryMeridian,
         ...(body.manifest.maxSteps !== undefined ? { maxSteps: body.manifest.maxSteps } : {}),
+        ...(body.manifest.persona !== undefined ? { persona: body.manifest.persona } : {}),
       };
+    },
+
+    getBodyReadiness() {
+      const body = readProject().body;
+      if (!body) return { missingProviders: [] };
+      // 经内核快照读 credentials：loader 不持有脏腑引用，与 turn 内的定位方式同源。
+      const snap = kernel.snapshot();
+      try {
+        const credentials = snap.zang.try("credentials") as
+          | { getApiKey(id: string): string | undefined }
+          | undefined;
+        const readiness = checkBodyReadiness(body.manifest, (id) =>
+          Boolean(credentials?.getApiKey(id)),
+        );
+        return { missingProviders: readiness.missingProviders };
+      } finally {
+        snap.release();
+      }
     },
 
     validateProspective(manifest: AssemblyManifest): BindingIssue[] {

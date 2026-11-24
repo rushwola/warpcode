@@ -292,6 +292,37 @@ describe("v2 base 中脉 六段默认实现", () => {
     }
   });
 
+  it("v2.1-L1 persona 模型覆盖：qi.persona.llm.model 透传给 streamChat，无 persona 时为 undefined", async () => {
+    const harness = await makeBaseHarness();
+    try {
+      const fake = createFakeLlm(textScript({ message: assistantMessage("ok") }));
+      await harness.mountLlm(fake.zang);
+
+      // 带 persona 的 qi：mou 必须把模型选择透传，其余请求形状不变。
+      const withPersona = await harness.makeQi("用指定模型");
+      withPersona.qi.persona = {
+        llm: { providerId: "openai", model: "persona-model-x" },
+      };
+      try {
+        await harness.kernel.runMeridian("central", withPersona.qi);
+      } finally {
+        withPersona.handle.release();
+      }
+      expect(fake.requests[0].model).toBe("persona-model-x");
+
+      // 无 persona 的 v2.0 路径：opts.model 缺省，由 llm 脏腑回退 config。
+      const plain = await harness.makeQi("默认模型");
+      try {
+        await harness.kernel.runMeridian("central", plain.qi);
+      } finally {
+        plain.handle.release();
+      }
+      expect(fake.requests[1].model).toBeUndefined();
+    } finally {
+      await harness.cleanup();
+    }
+  });
+
   it("fu 折回工具结果（α3）：role=user 单消息多 tool_result 块，落桶后清空 results", async () => {
     const harness = await makeBaseHarness();
     try {

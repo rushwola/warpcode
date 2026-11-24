@@ -24,6 +24,11 @@ export interface LlmStreamChatOptions {
    * 与 α2 纯对话行为逐字节一致；adapter 侧早已消费该字段，此处只做透传。
    */
   tools?: LlmToolDefinition[];
+  /**
+   * v2.1-L1 人格级模型覆盖（persona.llm.model）。缺省走 config 的 llm.model；
+   * provider/baseUrl 仍由 config 决定，人格只选择该 provider 下的具体模型。
+   */
+  model?: string;
 }
 
 /** llm 对外窄接口：段体只看见 streamChat 与 contextWindowSize，看不见 provider 工厂细节。 */
@@ -80,7 +85,7 @@ export function createLlmZang(): ServiceFactory<LlmZang> {
         const active = resolveProvider();
         // LlmChatRequest 要求 model 字面值；signal 透传实现 abort 全链路。
         return active.streamChat({
-          model: currentModel(),
+          model: opts?.model ?? currentModel(),
           messages,
           ...(opts?.signal ? { signal: opts.signal } : {}),
           // 空数组也不传：空 tools 在部分兼容 provider 处语义不一，统一靠调用方守空。

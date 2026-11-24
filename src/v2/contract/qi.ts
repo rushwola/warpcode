@@ -62,6 +62,16 @@ export interface SpiritState {
   hasNext: boolean;
 }
 
+/**
+ * 一次 turn 携带的人格（v2.1-L1）。结构上与 loader 的 BodyPersona 兼容——
+ * contract 层不反向依赖 plugins/loader，只声明 turn 实际消费的字段。
+ */
+export interface TurnPersona {
+  systemPrompt?: string;
+  llm?: { providerId: string; model: string };
+  temperature?: number;
+}
+
 /** α2 的气：中脉六段里唯一流动的数据形状。 */
 export interface TurnQi extends Qi<LlmMessage> {
   /** turnRunner 造气时写入的用户原文；ru 段认领后封装成 user message。 */
@@ -77,4 +87,6 @@ export interface TurnQi extends Qi<LlmMessage> {
    * 避免默认 true 直接撞 maxSteps 且难以排查。
    */
   spirit?: SpiritState;
+  /** 当前绑定人体的人格（v2.1-L1）；未绑定/无 persona 时缺省。 */
+  persona?: TurnPersona;
 }

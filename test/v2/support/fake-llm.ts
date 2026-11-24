@@ -25,6 +25,8 @@ export interface FakeLlmRequest {
   signal?: AbortSignal;
   /** α3：mou 段透传的工具 schema 协议轨，undefined 表示该轮无工具。 */
   tools?: LlmToolDefinition[];
+  /** v2.1-L1：persona 的模型覆盖；undefined 表示走 config 默认模型。 */
+  model?: string;
 }
 
 export interface FakeLlm {
@@ -62,6 +64,8 @@ export function createFakeLlm(script: ScriptedStreamEvent[]): FakeLlm {
         signal: opts?.signal,
         // 记录协议轨快照：α3 双轨一致性测试据此断言 tools 字段与目录消息 schema 相等。
         tools: opts?.tools,
+        // v2.1-L1：记录 persona 模型覆盖。
+        model: opts?.model,
       });
       for (const event of script) {
         if (event === GATE) {

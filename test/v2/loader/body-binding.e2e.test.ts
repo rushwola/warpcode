@@ -158,6 +158,31 @@ describe("v2.1-L1 阶段4：项目引用人体的装载", () => {
     expect(alphaDir).toContain("alpha@1.0.0");
   });
 
+  it("getBodyReadiness：无 credentials 脏腑时全部 provider 报缺失；未绑定人体时空数组", async () => {
+    const { store } = setup();
+    // 给人体加 provider 需求。
+    const withRequires: BodyManifest = {
+      ...makeBody("alpha", "alpha-part"),
+      requires: { providers: ["openai", "deepseek"] },
+    };
+    // 直接覆盖同名人体不行（saveManifest 拒重复），用新版本号。
+    const v2 = { ...withRequires, version: "2.0.0" };
+    saveBodyWithPlugin(store, v2, "alpha-part");
+    tmp.write(".warpcode/assembly.jsonc", '{ "body": "alpha@2.0.0" }');
+    harness = await makeLoaderHarness({ root: tmp.dir, autoTrust: true, bodyStore: store });
+
+    // loader 支架不挂 core-zang，try("credentials") 为 undefined → 两个 provider 都缺失。
+    expect(harness.loader.getBodyReadiness()).toEqual({
+      missingProviders: ["openai", "deepseek"],
+    });
+  });
+
+  it("未绑定人体（无清单）：就绪检查为空，不制造伪需求", async () => {
+    const { store } = setup();
+    harness = await makeLoaderHarness({ root: tmp.dir, autoTrust: true, bodyStore: store });
+    expect(harness.loader.getBodyReadiness()).toEqual({ missingProviders: [] });
+  });
+
   it("旧完整三段清单（v2.0 形态）完全不受影响，仍走原路径", async () => {
     tmp = makeTmpWorkspace();
     tmp.writePlugin("legacy-part", markerPlugin("legacy-part"));

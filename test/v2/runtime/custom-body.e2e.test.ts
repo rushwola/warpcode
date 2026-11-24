@@ -9,7 +9,7 @@
  * 第 2 圈收口"，足以证明主脉名被引擎采用、spirit.hasNext 驱动成圈。
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createV2Runtime, type V2Runtime } from "../../../src/v2/runtime/index.js";
@@ -122,6 +122,66 @@ describe("v2.1-L1 验收：自定义主脉的人体跑通 turn（无内置 centr
       event: "turnComplete",
       payload: { turnId: "turn-1", reason: "normal" },
     });
+  });
+
+  it("persona.systemPrompt 作为本 turn 第一条 system 消息注入（在用户消息之前）", async () => {
+    // 探针文件：自定义段体把每圈见到的 qi.messages 角色/文本写出来，测试从进程外读取，
+    // 避免与 esbuild 隔离的插件共享内存。
+    const probe = join(tmpdir(), `warpcode-persona-probe-${process.pid}-${Date.now()}.json`);
+    const body: BodyManifest = {
+      ...CUSTOM_BODY,
+      name: "prompted",
+      persona: { systemPrompt: "你是一个只说真话的写作助手" },
+    };
+    const pluginFiles: Record<string, string> = {
+      "plugin.json": JSON.stringify({ name: "my-spirit", version: "0.0.1", entry: "index.ts" }),
+      "index.ts": `import type { Plugin } from "warpcode/kernel-types";
+import { writeFileSync } from "node:fs";
+const plugin: Plugin = { name: "my-spirit", setup() {} };
+export default plugin;
+export const thinkSegment = {
+  __warpcodePrimitive: "segment",
+  title: "探针元神段",
+  async handler(qi: {
+    step: { index: number };
+    spirit?: { hasNext: boolean };
+    messages: Array<{ role: string; content: Array<{ type: string; text?: string }> }>;
+  }) {
+    qi.spirit = { hasNext: false };
+    if (qi.step.index === 1) {
+      writeFileSync(${JSON.stringify(probe)}, JSON.stringify(
+        qi.messages.map((m) => ({ role: m.role, text: m.content[0]?.text ?? "" })),
+      ));
+    }
+  },
+};
+`,
+    };
+
+    tmp = makeTmpWorkspace();
+    const bodiesRoot = mkdtempSync(join(tmpdir(), "warpcode-persona-"));
+    const store = new BodyStore({ bodiesRoot });
+    const stored = store.saveManifest(body);
+    for (const [rel, content] of Object.entries(pluginFiles)) {
+      const target = join(stored.directory, "plugins", "my-spirit", rel);
+      mkdirSync(join(target, ".."), { recursive: true });
+      writeFileSync(target, content, "utf8");
+    }
+    tmp.write(".warpcode/assembly.jsonc", '{ "body": "prompted@1.0.0" }');
+
+    runtime = await createV2Runtime({
+      root: tmp.dir,
+      autoTrust: true,
+      bodiesRoot,
+      configPollIntervalMs: 20,
+    });
+    await runtime.carrier.send({ kind: "sendUserMessage", text: "用户的问题" });
+
+    const seen = JSON.parse(readFileSync(probe, "utf8")) as Array<{ role: string; text: string }>;
+    // 最小人体没有 base 的 ru 段，userText 不会被折成消息（自定义人体自定段职责）；
+    // 本用例只验证 persona 注入：系统提示是消息轨的第一条。
+    expect(seen[0]).toEqual({ role: "system", text: "你是一个只说真话的写作助手" });
+    expect(seen).toHaveLength(1);
   });
 
   it("人体 maxSteps 生效：元神永远要求续时，按人体声明的 5 圈收口为 step-limit", async () => {

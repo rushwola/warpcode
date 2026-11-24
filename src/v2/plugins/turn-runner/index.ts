@@ -47,10 +47,11 @@ export interface TurnRunnerZang {
   readonly active: boolean;
 }
 
-/** 引擎运行参数：当前 turn 该跑哪条主脉、最多跑几圈。 */
+/** 引擎运行参数：当前 turn 该跑哪条主脉、最多跑几圈、带什么人格。 */
 export interface TurnEngineParams {
   primaryMeridian: string;
   maxSteps?: number;
+  persona?: TurnQi["persona"];
 }
 
 export interface TurnRunnerOptions {
@@ -116,6 +117,20 @@ export function createTurnRunnerPlugin(options: TurnRunnerOptions): Plugin {
               results: [],
             };
 
+            // v2.1-L1 人格注入：系统提示作为本 turn 的第一条消息，ru 段随后折入用户消息。
+            // 仅当绑定人体且声明了 systemPrompt 时存在，v2.0 无 persona 路径零变化。
+            const engineParams = options.engineParams?.();
+            if (engineParams?.persona) {
+              qi.persona = engineParams.persona;
+              if (engineParams.persona.systemPrompt) {
+                qi.messages.push({
+                  id: `${turnId}-system`,
+                  role: "system",
+                  content: [{ type: "text", text: engineParams.persona.systemPrompt }],
+                });
+              }
+            }
+
             // 用户文本先于 turnStarted 上总线：环回放按发射序到达客户端，用户气泡
             // 天然排在助手"思考中"气泡之前，与真实对话时序一致。β2 dogfood 前用户
             // 文本只存在于客户端本地乐观态，刷新即失忆；本帧让它进入环形缓冲，获得与
@@ -132,10 +147,10 @@ export function createTurnRunnerPlugin(options: TurnRunnerOptions): Plugin {
               // 引擎因此不认识 decision/toolCalls 等业务结构（阶段 2 收口）。
               // 主脉名与步数上限每个 turn 现取自当前绑定人体；未绑定时回退 central，
               // 与 v2.0 行为逐字一致（这是"自定义主脉能跑 turn"的唯一接入点）。
-              const params = options.engineParams?.();
+              // 复用上方已读取的 engineParams：一个 turn 内参数固定，不二次回调。
               const outcome = await kernel.runBody(qi, {
-                primaryMeridian: params?.primaryMeridian ?? CENTRAL_MERIDIAN,
-                maxSteps: params?.maxSteps ?? maxSteps,
+                primaryMeridian: engineParams?.primaryMeridian ?? CENTRAL_MERIDIAN,
+                maxSteps: engineParams?.maxSteps ?? maxSteps,
                 signal: ac.signal,
                 onStep: (turnQi, step) => {
                   turnQi.step.index = step;
