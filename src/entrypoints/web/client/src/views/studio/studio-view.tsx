@@ -32,6 +32,7 @@ import {
 } from "../../lib/studio-draft-store.js";
 import type { EditorJump } from "./code-editor.js";
 import { CodeEditor } from "./code-editor.js";
+import { BodyBindingBanner } from "../body/body-binding-banner.js";
 import { EditorTabs } from "./editor-tabs.js";
 import { FileTree } from "./file-tree.js";
 import { BuildPanel } from "./build-panel.js";
@@ -378,6 +379,7 @@ export function StudioView() {
 
   return (
     <div className={styles.view}>
+      <BodyBindingBanner />
       {notice ? (
         <p
           className={`${styles.statusBanner} ${notice.kind === "error" ? styles.statusError : styles.statusInfo}`}

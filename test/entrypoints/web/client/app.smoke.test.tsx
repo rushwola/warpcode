@@ -71,11 +71,11 @@ afterEach(() => {
 });
 
 describe("v2 web client 冒烟：壳与空态", () => {
-  it("首渲染显示欢迎态与分两区的四个工作区导航，StrictMode 双挂载不炸", () => {
+  it("首渲染显示欢迎态与分两区的五个工作区导航，StrictMode 双挂载不炸", () => {
     renderApp();
     expect(screen.getByText(/Warpcode v2 · 经络观测台/)).toBeTruthy();
-    // C1：侧栏只留四个全屏视图，按 使用/创作 两区组织；观测入口移到底栏全局开关。
-    for (const label of ["对话", "装配树", "部件", "画布"]) {
+    // v2.1-L1：创作组首位新增人体库，侧栏共五个全屏视图。
+    for (const label of ["对话", "人体", "装配树", "部件", "画布"]) {
       expect(screen.getByRole("button", { name: new RegExp(label) })).toBeTruthy();
     }
     expect(screen.getByRole("heading", { name: "使用" })).toBeTruthy();

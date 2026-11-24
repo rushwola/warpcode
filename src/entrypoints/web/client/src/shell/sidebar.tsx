@@ -36,6 +36,14 @@ const USE_ITEMS: NavItem[] = [
 
 const CREATE_ITEMS: NavItem[] = [
   {
+    key: "body",
+    icon: "🧍",
+    label: "人体",
+    title: "人体库：新建/绑定/导入导出可复用的 agent 定义（v2.1-L1）",
+    apply: (store) => store.setView({ main: "body" }),
+    isActive: (view) => view.main === "body",
+  },
+  {
     key: "studio",
     icon: "🧩",
     label: "部件",

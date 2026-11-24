@@ -1,0 +1,146 @@
+/* v2.1-L1 人体库页：复用全局 design tokens，只放布局类。 */
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px;
+  height: 100%;
+  overflow-y: auto;
+}
+
+.header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.title {
+  margin: 0;
+  font-size: 20px;
+}
+
+.subtitle {
+  margin: 4px 0 0;
+  color: var(--w-text-dim, #888);
+  font-size: 13px;
+}
+
+.current {
+  border: 1px solid var(--w-border, #333);
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+
+.currentRef {
+  font-family: var(--w-font-mono, monospace);
+  font-weight: 600;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.button {
+  padding: 7px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--w-border, #444);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.button:hover {
+  border-color: var(--w-accent, #6cf);
+}
+
+.buttonPrimary {
+  border-color: var(--w-accent, #6cf);
+  color: var(--w-accent, #6cf);
+}
+
+.button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.card {
+  border: 1px solid var(--w-border, #333);
+  border-radius: 10px;
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cardBound {
+  border-color: var(--w-accent, #6cf);
+}
+
+.ref {
+  font-family: var(--w-font-mono, monospace);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.meta {
+  color: var(--w-text-dim, #888);
+  font-size: 12px;
+  font-family: var(--w-font-mono, monospace);
+}
+
+.cardActions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.notice {
+  border-radius: 8px;
+  padding: 10px 14px;
+  font-size: 13px;
+}
+
+.noticeError {
+  border: 1px solid #e57373;
+  color: #e57373;
+}
+
+.noticeInfo {
+  border: 1px solid var(--w-border, #444);
+  color: var(--w-text-dim, #aaa);
+}
+
+.form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.input,
+.select {
+  background: transparent;
+  border: 1px solid var(--w-border, #444);
+  border-radius: 8px;
+  color: inherit;
+  padding: 7px 10px;
+  font-size: 13px;
+}
+
+.empty {
+  color: var(--w-text-dim, #888);
+  font-size: 13px;
+  padding: 24px 0;
+  text-align: center;
+}

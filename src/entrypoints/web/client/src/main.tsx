@@ -13,6 +13,8 @@ import { applyFontScale, loadSettings, resolveFontScale } from "./lib/settings.j
 // 文件面 REST 客户端与 WS store 并列组装一次，经 context 下发工作室子树。
 import { PluginFilesClient } from "../lib/plugin-files-client.js";
 import { FilesClientContext } from "./views/studio/studio-client-context.js";
+import { BodyClient } from "../lib/body-client.js";
+import { BodyClientContext } from "./views/body/body-client-context.js";
 import "./styles/tokens.css";
 
 // 首帧之前先落地持久化字号：tokens.css 只给 scale=1 的静态阶梯，若等 React 挂载后
@@ -29,6 +31,7 @@ const store = createClientStore(window.location.origin, {
 });
 // 文件面客户端与 store 同 origin：生产由 loopback server 同源托管，dev 走 Vite proxy。
 const filesClient = new PluginFilesClient(window.location.origin);
+const bodyClient = new BodyClient(window.location.origin);
 
 // 挂载期快照失败不阻塞渲染：对话面不依赖观测人体，空态由各视图自行表达。
 void store.mount().catch((error: unknown) => {
@@ -41,7 +44,9 @@ if (!container) throw new Error("#root 挂载点缺失");
 createRoot(container).render(
   <StrictMode>
     <FilesClientContext.Provider value={filesClient}>
-      <App store={store} />
+      <BodyClientContext.Provider value={bodyClient}>
+        <App store={store} />
+      </BodyClientContext.Provider>
     </FilesClientContext.Provider>
   </StrictMode>,
 );

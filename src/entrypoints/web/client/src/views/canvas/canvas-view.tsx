@@ -12,6 +12,7 @@ import { useFilesClient } from "../studio/studio-client-context.js";
 import type { MaterialEntry } from "../../lib/contract.js";
 import { computeBindingDiff, type CanvasBinding, type CanvasDraft, type CanvasMeridian } from "./binding-diff.js";
 import { validateCanvasDraft, legalAcupoints, CODE_MERIDIAN_SLOTS } from "./canvas-validation.js";
+import { BodyBindingBanner } from "../body/body-binding-banner.js";
 import styles from "./canvas-view.module.css";
 
 export function CanvasView() {
@@ -142,6 +143,7 @@ export function CanvasView() {
 
   return (
     <div className={styles.canvasShell}>
+      <BodyBindingBanner />
       <aside className={styles.materialsPanel} aria-label="素材面板">
         <h3 className={styles.panelTitle}>素材（已挂载插件的命名原语）</h3>
         {state.materials.length === 0 ? (

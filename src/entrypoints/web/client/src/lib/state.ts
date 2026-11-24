@@ -19,8 +19,8 @@ import type {
 
 /** 侧栏两态：展开 240px / 收缩 56px 图标轨。 */
 export type RailMode = "expanded" | "rail";
-/** 主区四态互斥：对话常驻，装配树、部件工作室、装配画布各自全屏独占。 */
-export type MainView = "chat" | "assembly" | "studio" | "canvas";
+/** 主区五态互斥：对话常驻，人体库/装配树/部件工作室/装配画布各自全屏独占。 */
+export type MainView = "chat" | "body" | "assembly" | "studio" | "canvas";
 /** 右抽屉四态：关闭 / 事件流 / 时间线 / 插件挂卡（后三者互斥 tab）。 */
 export type DrawerView = "closed" | "events" | "timeline" | "plugins";
 
