@@ -12,7 +12,7 @@
 
 | 文档 | 适合谁 | 读完能做什么 |
 |---|---|---|
-| [v2-getting-started.md](v2-getting-started.md) | 第一次接触 Warpcode v2 的用户 | 启动平台、看懂六个界面、从零做出并装载第一个插件、配置模型跑对话 |
+| [v2-getting-started.md](v2-getting-started.md) | 第一次接触 Warpcode v2 的用户 | 启动平台、看懂界面、从零做出并装载第一个插件、配置模型跑对话、定义并分享自定义人体（v2.1-L1 第 11 章） |
 
 > 命名约定：v2 指南带 `v2-` 前缀，与冻结的 v1.x 顶层文档（quickstart/usage/faq）区分版本，
 > 避免新手拿错文档。

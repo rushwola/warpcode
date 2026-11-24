@@ -1,7 +1,10 @@
 # 自定义人体与可分享 Harness 设计（元神 · 主循环引擎 · 人体包）
 
-> 状态：**设计提案（未排期、未动代码）**。本文整理围绕"从零 DIY 一个人"的讨论结论，
-> 是 v2.0（β4 装配工作台）之后的方向探索，对应 roadmap-v2 中 v2.1 候选的前置设计。
+> 状态：**L1 已落地（2026-11），L2-L4 仍为设计提案**。本文整理围绕"从零 DIY 一个人"的
+> 讨论结论，是 v2.0（β4 装配工作台）之后的方向探索，对应 roadmap-v2 中 v2.1 候选的前置设计。
+> L1 的实际实现以 [stages/v2.1-l1-execution-plan.md](stages/v2.1-l1-execution-plan.md)
+> 与 [dogfood/v2.1-l1-body-package.md](dogfood/v2.1-l1-body-package.md) 为准；
+> 本文与实现有出入处（如双路径收敛、隐式默认保留）以 execution-plan 的偏差表为准。
 > 阅读前置：[jingluo-system.md](jingluo-system.md)（经络/针/段/脏腑心智模型）、
 > [roadmap-v2.md](roadmap-v2.md)（v2.0 的平台边界与 v2.1 候选）。
 >

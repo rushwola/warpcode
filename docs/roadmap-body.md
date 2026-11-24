@@ -1,8 +1,11 @@
 # 自定义人体路线图（Body Harness Roadmap）
 
-> 状态：**方向规划，未排期**。本文把 [body-package-design.md](body-package-design.md) 的 L1-L4 愿景
+> 状态：**L1 已落地（2026-11，分支 v1.3/jingluo-system），L2-L4 方向规划、未排期**。
+> 本文把 [body-package-design.md](body-package-design.md) 的 L1-L4 愿景
 > 拆成可交付的阶段路线：每个里程碑做什么、明确不做什么、验收标准与准入条件。
 > v2.0（经络式 Harness，β4 已落地）是本路线的地基而非终点。
+> L1 的实际落地范围与偏差见 [stages/v2.1-l1-execution-plan.md](stages/v2.1-l1-execution-plan.md)
+> 的"落地状态"表。
 
 ## 文档分工
 
@@ -49,10 +52,12 @@ docker 式标准化生态
 
 ---
 
-## L1 — 可自定义人体与本地包（首个里程碑）
+## L1 — 可自定义人体与本地包（首个里程碑）✅ 已落地
 
 > 施工规格：[stages/v2.1-l1-custom-body.md](stages/v2.1-l1-custom-body.md)
 > （11 步实现顺序、引擎接口草案、测试计划与验收细则）。
+> 落地状态：2512 测试通过、内核阶段 3 起冻结；本层 8 项范围全部交付，其中第 8 项
+> （经络双路径收敛）以 `definedBy` 投影规则过渡而非完全迁移，详见 execution-plan 偏差表。
 
 ### 目标
 

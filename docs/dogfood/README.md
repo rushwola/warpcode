@@ -30,3 +30,4 @@
 | [v2.0-alpha3-tool-meridian.md](v2.0-alpha3-tool-meridian.md) | v2.0-α3 工具脉（做功回路 / 权限三态 / DIY 工具） | [stages/v2.0-alpha3-tool-meridian.md](../stages/v2.0-alpha3-tool-meridian.md) |
 | [v2.0-beta2-observability.md](v2.0-beta2-observability.md) | v2.0-β2 观测与调试（HTTP/WS carrier / web 最小壳 / 观测三面） | [stages/v2.0-beta2-observability.md](../stages/v2.0-beta2-observability.md) |
 | [v2.0-beta3-browser-programming.md](v2.0-beta3-browser-programming.md) | v2.0-β3 浏览器编程（工作室闭环 / 沙箱 iframe / 七路由 / 信任重询） | [stages/v2.0-beta3-browser-programming.md](../stages/v2.0-beta3-browser-programming.md) |
+| [v2.1-l1-body-package.md](v2.1-l1-body-package.md) | v2.1-L1 自定义人体（引擎 / 全局人体库 / .warpbody / 人体库页） | [stages/v2.1-l1-custom-body.md](../stages/v2.1-l1-custom-body.md) |
